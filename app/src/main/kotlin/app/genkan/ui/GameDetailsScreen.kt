@@ -42,10 +42,10 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -58,12 +58,13 @@ import androidx.tv.material3.Text
 import app.genkan.download.DownloadState
 import app.genkan.launch.LocalShelves
 import app.genkan.library.Favourites
+import app.genkan.library.FocusedGame
 import coil3.compose.AsyncImage
+import java.io.File
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
-import java.io.File
 
 /**
  * Whether a game's fan art, when it has one, is the backdrop instead of its blurred cover.
@@ -81,6 +82,7 @@ private const val DELETE_ARMED_MS = 4_000L
 @Composable
 fun GameDetailsScreen(viewModel: GameDetailsViewModel, onShowReader: () -> Unit) {
     val details by viewModel.details.collectAsStateWithLifecycle()
+    val ahead by viewModel.ahead.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
     // Each game's details start at the top.
     val scroll = remember(details?.focus?.game?.id) { ScrollState(0) }
@@ -93,6 +95,7 @@ fun GameDetailsScreen(viewModel: GameDetailsViewModel, onShowReader: () -> Unit)
         onToggleFavourite = viewModel::toggleFavourite,
         notice = notice,
         factsScroll = scroll,
+        focusNow = ahead,
     )
     val manual by viewModel.manual.collectAsStateWithLifecycle()
     manual?.let { file -> ManualFile(file, onClose = viewModel::closeManual) }
@@ -145,14 +148,22 @@ fun GameDetailsContent(
     notice: String? = null,
     initialScreenshot: Int? = null,
     factsScroll: ScrollState = rememberScrollState(),
+    /**
+     * The shelf's focus while [details] wait for it to rest (a quick move), else null: its title
+     * shows at once, over the last game's details dimmed.
+     */
+    focusNow: FocusedGame.Focus? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val current = details ?: return Box(Modifier.fillMaxSize().background(colors.background))
     val game = current.focus.game
+    val ahead = focusNow?.takeIf { it.game.id != game.id }
+    // Only while the details wait: a layer for the dimming would cost every update otherwise.
+    val dim = if (ahead != null) Modifier.alpha(STALE_ALPHA) else Modifier
     var viewing by remember(game.id) { mutableStateOf(initialScreenshot) }
 
     Box(Modifier.fillMaxSize().background(colors.background)) {
-        Backdrop(current)
+        if (ahead != null) Box(dim) { Backdrop(current) } else Backdrop(current)
         Column(Modifier.fillMaxSize()) {
             Row(
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
@@ -160,7 +171,7 @@ fun GameDetailsContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    current.focus.platformName,
+                    (ahead ?: current.focus).platformName,
                     style = MaterialTheme.typography.titleMedium,
                     color = colors.onSurfaceVariant,
                     maxLines = 1,
@@ -172,8 +183,8 @@ fun GameDetailsContent(
                 Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                ArtAndActions(current, notice, onPlay, onOpenManual, onDelete, onToggleFavourite, Modifier.width(176.dp).fillMaxHeight())
-                Facts(current, factsScroll, onScreenshot = { viewing = it }, Modifier.weight(1f).fillMaxHeight())
+                ArtAndActions(current, notice, onPlay, onOpenManual, onDelete, onToggleFavourite, Modifier.width(176.dp).fillMaxHeight().then(dim))
+                Facts(current, factsScroll, onScreenshot = { viewing = it }, Modifier.weight(1f).fillMaxHeight(), title = ahead?.game?.name, dim = dim)
             }
         }
         viewing?.let { start ->
@@ -181,6 +192,9 @@ fun GameDetailsContent(
         }
     }
 }
+
+/** The pane's alpha under the new title while the details are a game behind the focus. */
+private const val STALE_ALPHA = 0.35f
 
 /** Fan art dimmed, or the cover blurred, under a scrim dark enough to read text over. */
 @Composable
@@ -315,7 +329,16 @@ private fun DetailsButton(label: String, style: ButtonStyle, onClick: () -> Unit
 
 /** The title, what the game is, what you've done with it, its summary and its screenshots. */
 @Composable
-private fun Facts(details: GameDetails, scroll: ScrollState, onScreenshot: (Int) -> Unit, modifier: Modifier) {
+private fun Facts(
+    details: GameDetails,
+    scroll: ScrollState,
+    onScreenshot: (Int) -> Unit,
+    modifier: Modifier,
+    /** The title to show instead of the details' own, while they wait for the focus. */
+    title: String? = null,
+    /** For everything under the title: the dimming while the details are a game behind, else nothing. */
+    dim: Modifier = Modifier,
+) {
     val colors = MaterialTheme.colorScheme
     val game = details.focus.game
     val played = listOfNotNull(
@@ -335,7 +358,8 @@ private fun Facts(details: GameDetails, scroll: ScrollState, onScreenshot: (Int)
 
     Box(modifier.topFade(scroll.value > 0)) {
         Column(Modifier.fillMaxSize().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(game.name, style = MaterialTheme.typography.headlineSmall, color = colors.primary)
+            Text(title ?: game.name, style = MaterialTheme.typography.headlineSmall, color = colors.primary)
+            Column(dim, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             GameDetailsFormat.detailLine(game)?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
             }
@@ -384,6 +408,7 @@ private fun Facts(details: GameDetails, scroll: ScrollState, onScreenshot: (Int)
                         )
                     }
                 }
+            }
             }
         }
     }

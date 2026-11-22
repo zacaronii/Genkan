@@ -212,6 +212,18 @@ class ScreenshotTest {
         )
     }
 
+    /** The focus moved on quickly (a held D-pad): the new title at once, the last game's details dimmed until it rests. */
+    @Test
+    @Config(qualifiers = BOTTOM_SCREEN)
+    fun gameDetailsWaiting() = shoot("game_details_waiting", BOTTOM_PIXELS) {
+        val next = FakeData.psxGames[1]
+        GameDetailsContent(
+            details = FakeData.fullDetails,
+            onShowReader = {},
+            focusNow = app.genkan.library.FocusedGame.Focus(next, "PlayStation", null),
+        )
+    }
+
     /** A game with everything: artwork, RomM's details, your play, reading and save. */
     @Test
     @Config(qualifiers = BOTTOM_SCREEN)

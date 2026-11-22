@@ -123,7 +123,21 @@ class GameDetailsViewModel @Inject constructor(
         combine(launcher.inFront, focusedGame.focus) { inFront, focus -> inFront && focus != null }
             .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
+    private val _ahead = MutableStateFlow<FocusedGame.Focus?>(null)
+
+    /**
+     * The focus the details are being held back from while the shelf moves quickly, for its
+     * title, which never waits; null when the details are up to date (always, for single steps).
+     */
+    val ahead: StateFlow<FocusedGame.Focus?> = _ahead.asStateFlow()
+
+    /**
+     * The focused game's details. A single step along the shelf updates them at once; quick
+     * steps (a held D-pad) wait until the focus rests ([DETAILS_REST_MS]), so the pane isn't
+     * rebuilt for every game passed on the way.
+     */
     val details: StateFlow<GameDetails?> = focusedGame.focus
+        .restThrottle(DETAILS_REST_MS, onHeld = { _ahead.value = it })
         .flatMapLatest { focus ->
             if (focus == null) return@flatMapLatest flowOf(null)
             val game = focus.game
