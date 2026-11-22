@@ -72,7 +72,11 @@ import app.genkan.library.CaseStyle
 import app.genkan.library.GameCase
 import app.genkan.library.GameEntity
 import app.genkan.library.MediaKind
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
 import kotlin.math.abs
 import kotlin.math.sign
 import kotlinx.coroutines.delay
@@ -100,6 +104,9 @@ internal object ShelfDefaults {
     const val STACK_STEP = 0.27f
     /** Cases composed either side of the focused one; the rest of the shelf isn't drawn. */
     const val WINDOW = 7
+
+    /** How many covers past each end of the window are read ahead. */
+    const val PREFETCH = 3
     /** Cases this far out start to fade, and are gone at [WINDOW]. */
     const val FADE_FROM = 5f
     /**
@@ -171,7 +178,31 @@ internal object ShelfGeometry {
     /** Which cases are drawn around [focused] out of [count]. */
     fun window(focused: Int, count: Int): IntRange =
         if (count == 0) IntRange.EMPTY else (focused - ShelfDefaults.WINDOW).coerceAtLeast(0)..(focused + ShelfDefaults.WINDOW).coerceAtMost(count - 1)
+
+    /**
+     * The games just past the drawn [window]'s ends, [reach] either side, out of [count]: their
+     * covers are read ahead, so a case stepping into the window has its cover in memory.
+     */
+    fun prefetch(window: IntRange, count: Int, reach: Int = ShelfDefaults.PREFETCH): List<Int> {
+        if (window.isEmpty()) return emptyList()
+        val before = (window.first - reach).coerceAtLeast(0) until window.first
+        val after = (window.last + 1)..(window.last + reach).coerceAtMost(count - 1)
+        // Nearest first: the next step's case before the ones after it.
+        return (after.toList() + before.toList().reversed()).sortedBy { minOf(abs(it - window.first), abs(it - window.last)) }
+    }
 }
+
+/**
+ * A cover read ahead for the shelf: at the slot's size ([widthPx] × [heightPx], which every
+ * case's cover fits in, so the case's own request is served from memory) and from the disk cache
+ * only, never the network: no request the shelf wouldn't make anyway.
+ */
+internal fun prefetchRequest(context: coil3.PlatformContext, model: Any, widthPx: Int, heightPx: Int): ImageRequest =
+    ImageRequest.Builder(context)
+        .data(model)
+        .size(widthPx, heightPx)
+        .networkCachePolicy(CachePolicy.DISABLED)
+        .build()
 
 /**
  * One console's games as a row of cases, face-out, with the focused one stepped forward and its
@@ -276,6 +307,19 @@ internal fun GameShelf(
         val density = LocalDensity.current
         val maxCaseHeight = maxHeight * ShelfDefaults.CASE_HEIGHT
         val maxCaseWidth = maxWidth * ShelfDefaults.CASE_WIDTH
+        // The covers just past the window's ends, read ahead from the disk cache; a new shelf or
+        // focus starts over (the effect's restart cancels what's in flight).
+        val context = LocalPlatformContext.current
+        val slotPx = with(density) { maxCaseWidth.roundToPx() to maxCaseHeight.roundToPx() }
+        LaunchedEffect(shelfId, games, focused, slotPx, local) {
+            if (local) return@LaunchedEffect
+            val loader = SingletonImageLoader.get(context)
+            for (index in ShelfGeometry.prefetch(ShelfGeometry.window(focused, games.size), games.size)) {
+                val game = games[index]
+                val model = artModel(game.coverLargePath) ?: coverModel(game) ?: continue
+                loader.execute(prefetchRequest(context, model, slotPx.first, slotPx.second))
+            }
+        }
         // The cases stand on a shelf edge a little above the bottom, leaving room for their shadows.
         val floorFromBottom = 22.dp
         val stepPx = with(density) { ShelfDefaults.STEP_FORWARD.toPx() }

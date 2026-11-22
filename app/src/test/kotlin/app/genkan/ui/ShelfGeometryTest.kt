@@ -90,4 +90,17 @@ class ShelfGeometryTest {
         val apps = listOf(game(1, LocalShelves.APPS_SLUG, LocalShelves.APPS_ID))
         assertEquals(1f, ShelfGeometry.slotAspect(apps, 0), 0f)
     }
+
+    @Test
+    fun `the three covers past each end of the window are read ahead, nearest first`() {
+        // 24 games, focus 0: the window is 0..7, so 8, 9, 10 come next; nothing before 0.
+        assertEquals(listOf(8, 9, 10), ShelfGeometry.prefetch(ShelfGeometry.window(0, 24), 24))
+        // Mid-shelf: both ends, the nearest of each side first.
+        val mid = ShelfGeometry.prefetch(ShelfGeometry.window(10, 24), 24)
+        assertEquals(setOf(0, 1, 2, 18, 19, 20), mid.toSet())
+        assertEquals(setOf(2, 18), mid.take(2).toSet())
+        // A short shelf drawn whole: nothing to read ahead.
+        assertEquals(emptyList<Int>(), ShelfGeometry.prefetch(ShelfGeometry.window(2, 6), 6))
+        assertEquals(emptyList<Int>(), ShelfGeometry.prefetch(IntRange.EMPTY, 0))
+    }
 }
