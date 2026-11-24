@@ -92,7 +92,7 @@ import javax.inject.Inject
  * (hands the line to the built-in player's text source as if OCR had read it)
  *   adb shell am broadcast -a app.genkan.debug.PLAYER_REGIONS -n app.genkan/.debug.DictionaryDebugReceiver
  * (logs the memory regions the built-in player's core describes)
- *   adb shell am broadcast -a app.genkan.debug.PLAYER_DUMP -n app.genkan/.debug.DictionaryDebugReceiver --es name line1
+ *   adb shell am broadcast -a app.genkan.debug.PLAYER_RAM -n app.genkan/.debug.DictionaryDebugReceiver --es name line1
  * (writes each region of the built-in player's game memory, as it is, to files/debug-ram/<name>-<start>.bin, to search
  *  off the device; it holds script text, so it goes nowhere else and is deleted after)
  *   adb shell am broadcast -a app.genkan.debug.DOWNLOAD -n app.genkan/.debug.DictionaryDebugReceiver --el rom ID
@@ -296,7 +296,7 @@ class DictionaryDebugReceiver : BroadcastReceiver() {
                     "app.genkan.debug.PLAYER_REGIONS" -> player.memory()?.regions.orEmpty().forEach {
                         Log.i(TAG, "  region 0x%08x-0x%08x".format(it.first, it.last))
                     }
-                    "app.genkan.debug.PLAYER_DUMP" -> {
+                    "app.genkan.debug.PLAYER_RAM" -> {
                         val memory = player.memory()
                         val name = intent.getStringExtra("name").orEmpty().filter { it.isLetterOrDigit() || it == '-' }.ifEmpty { "dump" }
                         val dir = File(context.filesDir, "debug-ram").apply { mkdirs() }
