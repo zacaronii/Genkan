@@ -1,5 +1,7 @@
 package app.genkan.core
 
+import app.genkan.BuildConfig
+
 /**
  * A libretro core bundled with Genkan, by its native library's file name (the linker finds it in
  * the APK). [pointerMask] folds the addresses a game's pointers hold onto the ones its memory
@@ -95,6 +97,18 @@ object CoreCatalog {
             pointerMask = 0xFFFFFFL,
             extensions = setOf("sfc", "smc", "bml"),
         ),
+    ) + listOfNotNull(
+        // A test of GameCube on the Thor, debug builds only: the core and its Sys zip are in
+        // src/debug, untracked (the buildbot's arm64 build, sha256 9589cbb5…dc7c).
+        CoreDef(
+            id = "dolphin", displayName = "Dolphin", library = "libdolphin_libretro_android.so",
+            platforms = setOf("ngc"),
+            variables = mapOf("dolphin_renderer" to "Hardware", "dolphin_efb_scale" to "1"),
+            // MEM1 is mapped at 0x80000000, as games see it cached; 0xC0000000 is the same RAM uncached.
+            pointerMask = 0x81FFFFFFL,
+            assets = "dolphin.zip" to "dolphin-emu",
+            extensions = setOf("rvz", "iso", "gcm", "gcz", "ciso"),
+        ).takeIf { BuildConfig.DEBUG },
     )
 
     fun forPlatform(platformSlug: String): CoreDef? = cores.firstOrNull { platformSlug in it.platforms }
