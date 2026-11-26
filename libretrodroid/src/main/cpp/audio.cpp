@@ -18,6 +18,8 @@
 #include "log.h"
 
 #include "audio.h"
+
+#include <chrono>
 #include "genkantap.h"
 #include <cmath>
 #include <memory>
@@ -113,7 +115,20 @@ void Audio::stop() {
 }
 
 void Audio::write(const int16_t *data, size_t frames) {
-    fifoBuffer->write(data, frames * 2);
+    int32_t taken = fifoBuffer->write(data, frames * 2);
+    // TRIAL: the core's sound per wall-clock second, against its own rate.
+    static int64_t trialStart = 0, trialWritten = 0, trialDropped = 0, trialCalls = 0;
+    int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (trialStart == 0) trialStart = now;
+    trialWritten += (int64_t) frames;
+    trialDropped += (int64_t) frames - taken / 2;
+    trialCalls++;
+    if (now - trialStart >= 10000) {
+        LOGI("TRIAL audio in: %.1f frames/s over %.1f s, %.1f dropped/s, %lld writes, core rate %.0f",
+             trialWritten * 1000.0 / (now - trialStart), (now - trialStart) / 1000.0,
+             trialDropped * 1000.0 / (now - trialStart), (long long) trialCalls, (double) inputSampleRate);
+        trialStart = now; trialWritten = 0; trialDropped = 0; trialCalls = 0;
+    }
 }
 
 void Audio::setPlaybackSpeed(const double newPlaybackSpeed) {
