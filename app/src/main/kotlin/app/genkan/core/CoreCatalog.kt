@@ -187,6 +187,7 @@ object CoreCatalog {
             extensions = setOf("chd", "cdi", "gdi", "cue", "m3u"),
             // On shared storage, where the save sync watches it (WatchedEmulator.BUILT_IN).
             savesFolder = "Genkan/saves/flycast",
+            portDevices = listOf(RETRO_DEVICE_JOYPAD), // TRIAL
         ),
         CoreDef(
             // libretro's PCSX2 with native ARM64 recompilers, built from source. The PS2's own

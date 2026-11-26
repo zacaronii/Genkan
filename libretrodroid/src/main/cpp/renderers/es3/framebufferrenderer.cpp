@@ -16,6 +16,8 @@
  */
 
 #include "framebufferrenderer.h"
+
+#include <algorithm>
 #include "../framefill.h"
 #include "es3utils.h"
 #include "../../log.h"
@@ -40,6 +42,11 @@ FramebufferRenderer::FramebufferRenderer(
 
 void FramebufferRenderer::onNewFrame(const void *data, unsigned width, unsigned height, size_t pitch) {
     Renderer::onNewFrame(data, width, height, pitch);
+
+    // TRIAL: a frame larger than the framebuffer grows it.
+    if (width > this->width || height > this->height) {
+        updateRenderedResolution(std::max(width, this->width), std::max(height, this->height));
+    }
 
     if (isDirty) {
         initializeBuffers();
