@@ -15,7 +15,10 @@ import javax.inject.Singleton
 class NowPlaying @Inject constructor() {
 
     /** [platform] is the library's platform slug; [rommRomId] is set for RomM games. */
-    data class Game(val key: String, val title: String, val platform: String? = null, val rommRomId: Long? = null, val test: Boolean = false)
+    data class Game(val key: String, val title: String, val platform: String? = null, val rommRomId: Long? = null, val test: Boolean = false) {
+        /** Whether lines are kept (and shown) for it: never with no game playing, whose lines belong to nothing. */
+        val keepsLines: Boolean get() = key != NONE.key
+    }
 
     private val _game = MutableStateFlow(NONE)
     val game: StateFlow<Game> = _game.asStateFlow()

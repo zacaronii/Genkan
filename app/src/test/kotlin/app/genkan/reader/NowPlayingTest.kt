@@ -35,4 +35,14 @@ class NowPlayingTest {
         assertEquals("game:7", playing.game.value.key)
         assertTrue(playing.game.value.test)
     }
+
+    @Test
+    fun `lines are kept for a game, never with no game playing`() {
+        val playing = NowPlaying()
+        assertFalse(playing.game.value.keepsLines)
+        playing.started(7, "Made-up Quest", "snes")
+        assertTrue(playing.game.value.keepsLines)
+        playing.startedTest("homebrew.nds", "nds")
+        assertTrue(playing.game.value.keepsLines)
+    }
 }
