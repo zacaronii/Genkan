@@ -91,6 +91,43 @@ class ScreenshotTest {
         library(LibraryView.GRID, platformIndex = 2, FakeData.games, gameIndex = 2)
     }
 
+    /** The strip's "Apps" focused on the shelf: where the games would be, the prompt that opens the drawer. */
+    @Test
+    @Config(qualifiers = TOP_SCREEN)
+    fun shelfApps() = shoot("shelf_apps", TOP_PIXELS) {
+        // The fake strip's last entry is "Apps".
+        library(LibraryView.SHELF, platformIndex = FakeData.platforms.lastIndex, emptyList(), gameIndex = 0, pane = LibraryPane.PLATFORMS)
+    }
+
+    /** The app drawer with two apps pinned: Favorites first, then the Thor's tools, emulators, media and the rest; the pad on a pinned app. */
+    @Test
+    @Config(qualifiers = TOP_SCREEN)
+    fun appDrawer() = shoot("app_drawer", TOP_PIXELS) {
+        AppDrawerScreen(drawerState(listOf("com.example.reader", "org.azahar_emu.azahar"), app.genkan.launch.AppDrawer.Focus(0, 1)), iconOf = { null }, onTap = { _, _ -> }, onLongPress = {}, onClose = {})
+    }
+
+    /** The app drawer with nothing pinned: no Favorites row, the pad on the Thor's first tool. */
+    @Test
+    @Config(qualifiers = TOP_SCREEN)
+    fun appDrawerNoFavorites() = shoot("app_drawer_no_favorites", TOP_PIXELS) {
+        AppDrawerScreen(drawerState(emptyList(), app.genkan.launch.AppDrawer.Focus(0, 0)), iconOf = { null }, onTap = { _, _ -> }, onLongPress = {}, onClose = {})
+    }
+
+    private fun drawerState(pinned: List<String>, focus: app.genkan.launch.AppDrawer.Focus): DrawerState {
+        val apps = listOf(
+            app.genkan.launch.DrawerApp("Azahar", "org.azahar_emu.azahar"),
+            app.genkan.launch.DrawerApp("Dual-screen", "com.odin.dualscreen.assistant/com.odin.dualscreen.assistant.activities.MainActivity"),
+            app.genkan.launch.DrawerApp("Game assistant", "com.odin.gameassistant/com.ro.gameassistant.activity.MainActivity"),
+            app.genkan.launch.DrawerApp("Made-up Music", "com.example.music", android.content.pm.ApplicationInfo.CATEGORY_AUDIO),
+            app.genkan.launch.DrawerApp("Made-up Reader", "com.example.reader"),
+            app.genkan.launch.DrawerApp("Made-up Video", "com.example.video", android.content.pm.ApplicationInfo.CATEGORY_VIDEO),
+            app.genkan.launch.DrawerApp("RetroArch", "com.retroarch.aarch64"),
+            app.genkan.launch.DrawerApp("Thor settings", "com.odin.settings/com.ro.settings.activity.MainSettingsActivity"),
+        )
+        val rows = app.genkan.launch.AppDrawer.rows(apps, pinned, app.genkan.launch.EmulatorCatalog.emulators.map { it.packageName }.toSet())
+        return DrawerState(rows, focus, pinned.toSet())
+    }
+
     /** PlayStation jewel cases, with real spines on most and the download states on the neighbours. */
     @Test
     @Config(qualifiers = TOP_SCREEN)

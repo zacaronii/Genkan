@@ -11,6 +11,10 @@ import app.genkan.download.DownloadState
 import app.genkan.input.PadKey
 import app.genkan.launch.GameLauncher
 import app.genkan.launch.GameNative
+import app.genkan.launch.AppDrawer
+import app.genkan.launch.AppFavorites
+import app.genkan.launch.DrawerApp
+import app.genkan.launch.DrawerRow
 import app.genkan.launch.EmulatorCatalog
 import app.genkan.launch.EmulatorDef
 import android.app.ActivityManager
@@ -107,9 +111,79 @@ class LibraryViewModel @Inject constructor(
     private val launcherPresence: LauncherPresence,
     private val artLoaders: ArtLoaders,
     private val shelfPrefetch: ShelfPrefetch,
+    private val appFavorites: AppFavorites,
 ) : ViewModel() {
 
     private val local = MutableStateFlow(LocalShelves.Shelves(emptyList(), emptyMap()))
+
+    private val _drawerOpen = MutableStateFlow(false)
+    /** Whether the app drawer is open over the library (from the strip's "Apps"). */
+    val drawerOpen: StateFlow<Boolean> = _drawerOpen.asStateFlow()
+
+    private val _drawerFocus = MutableStateFlow(AppDrawer.Focus())
+    /** The app the pad is on in the drawer. */
+    val drawerFocus: StateFlow<AppDrawer.Focus> = _drawerFocus.asStateFlow()
+
+    private val drawerPins: StateFlow<List<String>> = appFavorites.pinned.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** The apps pinned to Favorites, by target. */
+    val drawerPinned: StateFlow<List<String>> get() = drawerPins
+
+    /** The drawer's rows (AppDrawer.rows): Favorites first, then the Thor's tools, emulators, media and the rest; empty ones left out. */
+    val drawerRows: StateFlow<List<Pair<DrawerRow, List<DrawerApp>>>> =
+        combine(local, drawerPins) { shelves, pins ->
+            AppDrawer.rows(shelves.apps, pins, EmulatorCatalog.emulators.map { it.packageName }.toSet())
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** An app's icon for a drawer tile, the same picture each time. */
+    fun drawerIcon(app: DrawerApp): Any? = localShelves.iconOf(app.target)
+
+    fun openDrawer() {
+        if (drawerRows.value.isEmpty()) return
+        _drawerFocus.value = AppDrawer.Focus()
+        _drawerOpen.value = true
+    }
+
+    fun closeDrawer() {
+        _drawerOpen.value = false
+    }
+
+    /** Opens [app] on the top screen; the drawer closes behind it. */
+    fun openApp(app: DrawerApp) {
+        if (localShelves.launchApp(app.target)) {
+            _drawerOpen.value = false
+            show("Opening ${app.label}…")
+        } else {
+            show("Couldn't open ${app.label}")
+        }
+    }
+
+    /** Pins [app] to Favorites, or unpins it. */
+    fun togglePin(app: DrawerApp) {
+        val pinned = app.target in drawerPins.value
+        viewModelScope.launch { appFavorites.toggle(app.target) }
+        show(if (pinned) "${app.label}: off Favorites" else "${app.label}: on Favorites")
+    }
+
+    /** The drawer has the pad while open: arrows move, A opens, X pins, B closes. */
+    private fun onDrawerKey(key: PadKey): Boolean {
+        val rows = drawerRows.value
+        val focus = _drawerFocus.value
+        val focused = rows.getOrNull(focus.row)?.second?.getOrNull(focus.column)
+        when (key) {
+            PadKey.B -> closeDrawer()
+            PadKey.A -> focused?.let(::openApp)
+            PadKey.X -> focused?.let(::togglePin)
+            else -> AppDrawer.move(focus, key, rows.map { it.second.size })?.let { _drawerFocus.value = it }
+        }
+        return true
+    }
+
+    /** A tap on a drawer tile: focus it and open it. */
+    fun tapDrawerApp(row: Int, column: Int) {
+        _drawerFocus.value = AppDrawer.Focus(row, column)
+        drawerRows.value.getOrNull(row)?.second?.getOrNull(column)?.let(::openApp)
+    }
 
     val downloads: StateFlow<Map<Long, DownloadEntity>> = downloadQueue.downloads
 
@@ -371,8 +445,16 @@ class LibraryViewModel @Inject constructor(
     fun onKey(key: PadKey, repeatCount: Int = 0): Boolean {
         // The activity decides what a key does to the insert animation; nothing else moves under it.
         if (_insert.value != null) return true
-        // The "Sort & filter" panel has the pad while it is open.
+        // The "Sort & filter" panel has the pad while it is open, the app drawer likewise.
         _orderPanel.value?.let { row -> return onOrderPanelKey(row, key, repeatCount) }
+        if (_drawerOpen.value) return onDrawerKey(key)
+        // "Apps" on the strip opens the drawer: A, or the key that would go down into a console's games.
+        if (_focus.value.pane == LibraryPane.PLATFORMS && platforms.value.getOrNull(_focus.value.platformIndex)?.id == LocalShelves.APPS_ID &&
+            repeatCount == 0 && (key == PadKey.A || key == if (view.value == LibraryView.SHELF) PadKey.DOWN else PadKey.RIGHT)
+        ) {
+            openDrawer()
+            return true
+        }
         if (key == PadKey.L2) {
             if (repeatCount == 0) _orderPanel.value = 0
             return true

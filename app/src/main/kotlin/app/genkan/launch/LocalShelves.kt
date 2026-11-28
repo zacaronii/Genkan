@@ -20,7 +20,8 @@ import javax.inject.Singleton
 class LocalShelves @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
-    data class Shelves(val platforms: List<PlatformEntity>, val games: Map<Long, List<GameEntity>>)
+    /** The local shelves, and [apps] for the drawer (the Apps shelf's entries with Android's category for each). */
+    data class Shelves(val platforms: List<PlatformEntity>, val games: Map<Long, List<GameEntity>>, val apps: List<DrawerApp> = emptyList())
 
     suspend fun load(): Shelves = withContext(Dispatchers.IO) {
         // An app updated since may have a new icon.
@@ -30,14 +31,17 @@ class LocalShelves @Inject constructor(
                 entry(id = -game.appId.toLong() - APP_ID_OFFSET, platformId = PC_ID, slug = PC_SLUG, name = game.title, cover = game.coverUrl, fsName = game.appId.toString())
             }
         } else emptyList()
-        val apps = launchableApps().map { app ->
+        val entries = launchableApps()
+        val drawer = entries.map { app -> DrawerApp(app.label, app.target, categoryOf(AppsShelf.component(app.target)?.first ?: app.target)) }
+        val apps = entries.map { app ->
             entry(id = -(app.target.hashCode().toLong() and 0x7fffffff) - 1, platformId = APPS_ID, slug = APPS_SLUG, name = app.label, cover = null, fsName = app.target)
         }
         val platforms = listOfNotNull(
             PlatformEntity(PC_ID, PC_SLUG, null, "PC", pc.size, null).takeIf { pc.isNotEmpty() },
             PlatformEntity(APPS_ID, APPS_SLUG, null, "Apps", apps.size, null).takeIf { apps.isNotEmpty() },
         )
-        Shelves(platforms, mapOf(PC_ID to pc, APPS_ID to apps))
+        // The apps are the drawer's, opened from the strip's "Apps": none in the games list.
+        Shelves(platforms, mapOf(PC_ID to pc, APPS_ID to emptyList()), drawer)
     }
 
     /** The intent that opens a local shelf entry, or null for a RomM game. */
@@ -50,6 +54,19 @@ class LocalShelves @Inject constructor(
         }?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         else -> null
     }
+
+    /** Opens an app by its target (AppEntry.target) on the top screen. False when it's gone. */
+    fun launchApp(target: String): Boolean {
+        val intent = (AppsShelf.component(target)?.let { (pkg, cls) -> Intent(Intent.ACTION_MAIN).setClassName(pkg, cls) }
+            ?: context.packageManager.getLaunchIntentForPackage(target))?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) ?: return false
+        return runCatching { context.startActivity(intent, topScreenOptions()) }.isSuccess
+    }
+
+    /** An app's icon by its target, for the drawer's tiles: the same picture each time (IconCache). */
+    fun iconOf(target: String): android.graphics.drawable.Drawable? = icons.get(target)
+
+    private fun categoryOf(pkg: String): Int =
+        runCatching { context.packageManager.getApplicationInfo(pkg, 0).category }.getOrDefault(android.content.pm.ApplicationInfo.CATEGORY_UNDEFINED)
 
     /** Opens a PC game or app on the top screen. False when its launcher is gone. */
     fun launch(game: GameEntity): Boolean {
