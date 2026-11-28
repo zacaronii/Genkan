@@ -1,5 +1,7 @@
 package app.genkan.reader
 
+import android.util.Log
+import kotlinx.coroutines.flow.flowOf
 import app.genkan.stats.ReadingStats
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,8 +49,9 @@ class ReaderSession @Inject constructor(
     val status: StateFlow<HookStatus> get() = client.status
     val game: StateFlow<NowPlaying.Game> get() = nowPlaying.game
 
+    /** The backlog of what's playing; none with no game, whose lines aren't kept. */
     val lines: StateFlow<List<ReaderLineEntity>> = nowPlaying.game
-        .flatMapLatest { dao.recent(it.key, BACKLOG) }
+        .flatMapLatest { if (it.keepsLines) dao.recent(it.key, BACKLOG) else flowOf(emptyList()) }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     val chosenThread: StateFlow<HookThreadEntity?> = nowPlaying.game
@@ -123,7 +126,13 @@ class ReaderSession @Inject constructor(
         sourceId: String? = null,
         ruby: List<Ruby> = emptyList(),
     ) {
-        val key = nowPlaying.game.value.key
+        val game = nowPlaying.game.value
+        // A line with no game playing belongs to nothing: it isn't kept, or counted.
+        if (!game.keepsLines) {
+            Log.i(TAG, "A line with no game playing: not kept")
+            return
+        }
+        val key = game.key
         val now = System.currentTimeMillis()
         val last = out.takesBack?.let { dao.last(key) }
         if (last != null && last.text == out.takesBack) {
@@ -166,3 +175,5 @@ class ReaderSession @Inject constructor(
         const val BACKLOG = 300
     }
 }
+
+private const val TAG = "ReaderSession"
