@@ -46,6 +46,15 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- ...but no home screen, which could take over as home (AppsShelf). -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+        <!-- The Thor's own tools, offered on the Apps shelf by plain names (AppsShelf.THOR_TOOLS). -->
+        <package android:name="com.odin.gameassistant" />
+        <package android:name="com.odin.settings" />
+        <package android:name="com.odin.dualscreen.assistant" />
     </queries>
 
     <!--
