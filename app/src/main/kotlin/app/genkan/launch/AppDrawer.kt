@@ -66,6 +66,27 @@ object AppDrawer {
         }
     }
 
+    /**
+     * Where [target] is in [rows], kept in the row it was in ([row]) when it's still there, else
+     * the first row that has it: pinning or unpinning adds or takes away Favorites above, and the
+     * pad stays on the app rather than on whatever took its place. Null when it's gone.
+     */
+    fun focusOf(rows: List<Pair<DrawerRow, List<DrawerApp>>>, target: String, row: DrawerRow?): Focus? {
+        val inRow = rows.indexOfFirst { it.first == row }.takeIf { it >= 0 }?.let { r -> rows[r].second.indexOfFirst { it.target == target }.takeIf { it >= 0 }?.let { Focus(r, it) } }
+        if (inRow != null) return inRow
+        rows.forEachIndexed { r, (_, apps) -> apps.indexOfFirst { it.target == target }.takeIf { it >= 0 }?.let { return Focus(r, it) } }
+        return null
+    }
+
+    /**
+     * Whether [key] opens the drawer: on the strip's "Apps" ([onApps]), A wherever the pad is (on
+     * the strip, or left on the games pane by R1 from a console's games, of which Apps has none), or
+     * on the strip ([onStrip]) the key that goes into a console's games (down on the [shelf], right
+     * on the grid). Not a held key's repeat.
+     */
+    fun opens(onApps: Boolean, onStrip: Boolean, key: PadKey, shelf: Boolean, repeatCount: Int): Boolean =
+        onApps && repeatCount == 0 && (key == PadKey.A || (onStrip && key == if (shelf) PadKey.DOWN else PadKey.RIGHT))
+
     /** [favorites] with [target] pinned at the end, or taken out when it was pinned. */
     fun togglePin(favorites: List<String>, target: String): List<String> =
         if (target in favorites) favorites - target else favorites + target

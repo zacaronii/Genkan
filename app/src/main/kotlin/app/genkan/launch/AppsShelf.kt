@@ -26,7 +26,8 @@ object AppsShelf {
     /**
      * The shelf from the [launchable] apps (label, package), less Genkan itself ([own]), every
      * package with a home screen ([homes]) and the tools' own packages, which come as [tools] for
-     * those [installed]; by name.
+     * those [installed] that the device lets another app open ([opens]: some of the Thor's are
+     * reached only from its own launcher); by name.
      */
     fun entries(
         launchable: List<Pair<String, String>>,
@@ -34,13 +35,14 @@ object AppsShelf {
         own: String,
         installed: (String) -> Boolean,
         tools: List<Tool> = THOR_TOOLS,
+        opens: (Tool) -> Boolean = { true },
     ): List<AppEntry> {
         val toolPackages = tools.map { it.packageName }.toSet()
         val apps = launchable
             .filter { (_, pkg) -> pkg != own && pkg !in homes && pkg !in toolPackages }
             .distinctBy { it.second }
             .map { (label, pkg) -> AppEntry(label, pkg) }
-        val own = tools.filter { installed(it.packageName) && it.packageName !in homes }.map { AppEntry(it.label, it.target) }
+        val own = tools.filter { installed(it.packageName) && it.packageName !in homes && opens(it) }.map { AppEntry(it.label, it.target) }
         return (apps + own).sortedBy { it.label.lowercase() }
     }
 

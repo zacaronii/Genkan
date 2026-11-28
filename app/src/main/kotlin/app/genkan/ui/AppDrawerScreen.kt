@@ -44,6 +44,8 @@ data class DrawerState(
     val rows: List<Pair<DrawerRow, List<DrawerApp>>>,
     val focus: AppDrawer.Focus,
     val favorites: Set<String> = emptySet(),
+    /** A short message (an app that couldn't open, a pin), shown in the drawer over the library's. */
+    val notice: String? = null,
 )
 
 /**
@@ -100,6 +102,7 @@ fun AppDrawerScreen(
                 }
             }
         }
+        state.notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         HintRow(
             listOfNotNull(
                 ButtonHint(PadButton.A, "Open").takeIf { focused != null },

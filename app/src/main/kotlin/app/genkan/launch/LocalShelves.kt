@@ -92,7 +92,9 @@ class LocalShelves @Inject constructor(
         val homes = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_ALL)
             .map { it.activityInfo.packageName }
             .toSet()
-        return AppsShelf.entries(launchable, homes, context.packageName, ::isInstalled)
+        // A tool another app can't open (its activity doesn't resolve for anyone but its own launcher) is left out.
+        val opens = { tool: AppsShelf.Tool -> pm.resolveActivity(Intent(Intent.ACTION_MAIN).setClassName(tool.packageName, tool.className), 0) != null }
+        return AppsShelf.entries(launchable, homes, context.packageName, ::isInstalled, opens = opens)
     }
 
     private fun isInstalled(pkg: String) = try {
