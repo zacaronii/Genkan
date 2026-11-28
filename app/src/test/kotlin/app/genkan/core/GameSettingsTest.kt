@@ -17,9 +17,9 @@ class GameSettingsTest {
         val rows = rows(
             ResolvedTuning(lrps2.default, Source.DEFAULT),
             console = mapOf("pcsx2_upscale_multiplier" to "2x", "pcsx2_mtvu" to "disabled"),
-            game = mapOf("pcsx2_upscale_multiplier" to "4x"),
+            game = mapOf("pcsx2_upscale_multiplier" to "1x (Native)"),
         )
-        assertEquals("4×" to SettingSource.GAME, rows["pcsx2_upscale_multiplier"])
+        assertEquals("1×" to SettingSource.GAME, rows["pcsx2_upscale_multiplier"])
         assertEquals("Off" to SettingSource.CONSOLE, rows["pcsx2_mtvu"])
         assertEquals("Basic" to SettingSource.DEFAULT, rows["pcsx2_blending_accuracy"])
     }

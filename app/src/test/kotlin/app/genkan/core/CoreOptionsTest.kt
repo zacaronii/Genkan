@@ -14,22 +14,34 @@ class CoreOptionsTest {
     private val dolphin = TuningLadders.of("dolphin")!!
 
     @Test
-    fun `each core's options are its own, keyed once, each default one of its values, and none offered until measured`() {
+    fun `each core's options are its own, keyed once, each default one of its values`() {
         CoreOptions.all.groupBy { it.core }.forEach { (core, options) ->
             assertEquals(core, options.size, options.map { it.key }.toSet().size)
             assertTrue(core, CoreCatalog.cores.any { it.id == core })
         }
         assertTrue(CoreOptions.of("lrps2").isNotEmpty())
-        assertTrue(CoreOptions.offered("lrps2").isEmpty())
+    }
+
+    @Test
+    fun `the PS2 offers what the Thor measured, and holds the speed hacks back`() {
+        assertEquals(
+            listOf("pcsx2_upscale_multiplier", "pcsx2_blending_accuracy", "pcsx2_texture_filtering", "pcsx2_widescreen_hint"),
+            CoreOptions.offered("lrps2").map { it.key },
+        )
+        // 4× ran into the 85 °C stop: never offered.
+        assertEquals(listOf("1x (Native)", "2x"), CoreOptions.option("lrps2", "pcsx2_upscale_multiplier")!!.values.map { it.value })
+        listOf("pcsx2_ee_cycle_rate", "pcsx2_ee_cycle_skip", "pcsx2_mtvu", "pcsx2_instant_vu1", "pcsx2_hw_download_mode").forEach {
+            assertEquals(it, false, CoreOptions.option("lrps2", it)!!.measured)
+        }
     }
 
     @Test
     fun `a press moves an option through unset and each of its values`() {
         val option = CoreOptions.option("lrps2", "pcsx2_upscale_multiplier")!!
         var at: String? = null
-        val seen = List(4) { option.next(at).also { at = it } }
-        assertEquals(listOf("1x (Native)", "2x", "4x", null), seen)
-        assertEquals("1x (Native)", option.next("8x"))
+        val seen = List(3) { option.next(at).also { at = it } }
+        assertEquals(listOf("1x (Native)", "2x", null), seen)
+        assertEquals("1x (Native)", option.next("4x"))
     }
 
     @Test
