@@ -34,6 +34,13 @@ bool at(const MemoryDescriptor &d, uint64_t address, uint64_t offset) {
 }
 
 int main() {
+    // A 3DS's FCRAM read whole at 0x14000000: its map's linear heap there is covered, its heap and VRAM aren't.
+    check(libretrodroid::rangesOverlap(0x14000000, 0x3000000, 0x14000000, 0x8000000), "a block inside the stretch is covered");
+    check(!libretrodroid::rangesOverlap(0x08000000, 0xCF0000, 0x14000000, 0x8000000), "the heap below it isn't");
+    check(!libretrodroid::rangesOverlap(0x1F000000, 0x600000, 0x14000000, 0x8000000), "the VRAM above it isn't");
+    check(!libretrodroid::rangesOverlap(0x1C000000, 0x10, 0x14000000, 0x8000000), "a block starting where it ends isn't");
+    check(libretrodroid::rangesOverlap(0x1BFFFFF0, 0x20, 0x14000000, 0x8000000), "one straddling its end is");
+
     check(reduceAddress(0x018000, 0x8000) == 0x8000, "a disconnected bit is taken out, the bits above move down");
     check(reduceAddress(0x7FFF, 0x8000) == 0x7FFF, "bits under a disconnected one stay");
 

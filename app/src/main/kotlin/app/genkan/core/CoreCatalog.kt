@@ -27,6 +27,11 @@ data class CoreDef(
      */
     val ramStretches: List<RamStretch> = emptyList(),
     /**
+     * Its [ramStretches] are read even though the core gives a memory map, the map's blocks outside
+     * them after: a 3DS, whose map has only the part of the FCRAM the game's linear heap uses.
+     */
+    val ramOverMap: Boolean = false,
+    /**
      * The core keeps its memory (that RAM, or the blocks of its memory map) as words of this many
      * bytes in the host's order, where the console has them big-endian: 2, reads swap each byte pair
      * back (a Saturn's); 4, they reverse each word's four bytes (an N64's). 0: as it is.
@@ -313,9 +318,15 @@ object CoreCatalog {
             lowerOnTop = true,
             // The lower screen is 320 wide, centred in the 400 of the upper one.
             lowerCrop = 40f / 400f,
-            // The patch gives the FCRAM as the system RAM: the linear heap's addresses, page for
-            // page, from 0x14000000 (Yomikata's 3DS base).
-            ramBase = 0x14000000L,
+            // Its sound comes in lumps too big for the low-latency buffer: in two minutes of a
+            // courtroom on the Thor, 67-71 dry reads with it, none without, at the same speed.
+            lowLatencySound = false,
+            // The patch gives the FCRAM as the system RAM: read whole at the linear heap's addresses,
+            // page for page from 0x14000000, as Yomikata's harness does (256 MB on a New 3DS, cut to
+            // what the core gives), and the core's map for the application's heap (0x08000000) and
+            // the VRAM (0x1F000000). The map's addresses are the console's own: no base.
+            ramStretches = listOf(RamStretch(0x14000000L, 0L, 0x10000000L)),
+            ramOverMap = true,
             extensions = setOf("3ds", "cci", "cxi", "3dsx", "app", "elf", "axf"),
             // OpenGL ES for now: Vulkan is offered only on a ladder step that asks for it, and the
             // 3DS has no ladder until its round on the Thor.

@@ -32,4 +32,12 @@ class ScriptRetryTest {
             assertFalse(error, ScriptRetry.again(error, nowMs = 1, startedMs = 0, stateLoadedMs = null))
         }
     }
+
+    @Test
+    fun `a script asked for before the core has loaded the game is tried again through the first minute, a cartridge's too`() {
+        assertTrue(ScriptRetry.again(ScriptRetry.NO_GAME, nowMs = 1_000, startedMs = 0, stateLoadedMs = null, fromStart = true))
+        assertTrue(ScriptRetry.again(ScriptRetry.NO_GAME, nowMs = 59_999, startedMs = 0, stateLoadedMs = null))
+        assertFalse(ScriptRetry.again(ScriptRetry.NO_GAME, nowMs = 60_000, startedMs = 0, stateLoadedMs = null))
+        assertFalse(ScriptRetry.anotherBuild(ScriptRetry.NO_GAME))
+    }
 }

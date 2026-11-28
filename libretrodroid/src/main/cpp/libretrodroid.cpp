@@ -212,6 +212,8 @@ void LibretroDroid::onSurfaceCreated() {
     core->retro_get_system_av_info(&system_av_info);
 
     video = nullptr;
+    // Genkan: a new surface is a new context; the old one's pixel buffers went with it.
+    forgetGlFrames();
 
     Video::RenderingOptions renderingOptions {
         Environment::getInstance().isUseHwAcceleration(),
@@ -546,16 +548,49 @@ void LibretroDroid::step() {
 }
 
 void LibretroDroid::keepGlFrame(unsigned width, unsigned height) {
-    glFrame.resize(static_cast<size_t>(width) * height * 4);
-    GLint read = 0, alignment = 4;
+    if (glFramePixels[0] == 0) glGenBuffers(2, glFramePixels);
+    GLint read = 0, alignment = 4, pack = 0;
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
     glGetIntegerv(GL_PACK_ALIGNMENT, &alignment);
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack);
+    size_t size = static_cast<size_t>(width) * height * 4;
+
+    // This frame into the next buffer, read when the GPU gets to it.
+    int now = glFrameNext;
     glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint) video->getCurrentFramebuffer());
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, glFramePixels[now]);
+    if (glFrameWidth[now] != width || glFrameHeight[now] != height) {
+        glBufferData(GL_PIXEL_PACK_BUFFER, (GLsizeiptr) size, nullptr, GL_STREAM_READ);
+    }
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(0, 0, (GLsizei) width, (GLsizei) height, GL_RGBA, GL_UNSIGNED_BYTE, glFrame.data());
+    glReadPixels(0, 0, (GLsizei) width, (GLsizei) height, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    bool queued = glGetError() == GL_NO_ERROR;
+    glFrameWidth[now] = queued ? width : 0;
+    glFrameHeight[now] = queued ? height : 0;
+
+    // The frame before, read by now: into the tap.
+    int before = 1 - now;
+    if (glFrameWidth[before] != 0) {
+        size_t beforeSize = static_cast<size_t>(glFrameWidth[before]) * glFrameHeight[before] * 4;
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, glFramePixels[before]);
+        auto *pixels = static_cast<const uint8_t *>(glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr) beforeSize, GL_MAP_READ_BIT));
+        if (pixels != nullptr) {
+            GenkanTap::getInstance().keepGlFrame(pixels, glFrameWidth[before], glFrameHeight[before]);
+            glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+        }
+    }
+    glFrameNext = before;
+
     glPixelStorei(GL_PACK_ALIGNMENT, alignment);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint) pack);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint) read);
-    if (glGetError() == GL_NO_ERROR) GenkanTap::getInstance().keepGlFrame(glFrame.data(), width, height);
+}
+
+void LibretroDroid::forgetGlFrames() {
+    glFramePixels[0] = glFramePixels[1] = 0;
+    glFrameWidth[0] = glFrameWidth[1] = 0;
+    glFrameHeight[0] = glFrameHeight[1] = 0;
+    glFrameNext = 0;
 }
 
 float LibretroDroid::getAspectRatio() {

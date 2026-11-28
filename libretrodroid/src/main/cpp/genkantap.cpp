@@ -88,6 +88,27 @@ std::vector<GenkanTap::Region> GenkanTap::regions() {
 }
 
 std::vector<GenkanTap::Region> GenkanTap::coreRegions() {
+    // A core whose system RAM is read whole at its own address (a 3DS's FCRAM, where its map has only
+    // the part the game's linear heap uses): those stretches, then the map's blocks outside them.
+    if (stretchesOverMap && systemRamData != nullptr && !stretches.empty()) {
+        std::vector<Region> out;
+        auto *data = static_cast<uint8_t *>(systemRamData(RETRO_MEMORY_SYSTEM_RAM));
+        size_t size = systemRamSize(RETRO_MEMORY_SYSTEM_RAM);
+        if (data != nullptr) {
+            for (const auto &s : stretches) {
+                if (s.offset >= size) continue;
+                out.push_back(Region { s.start, std::min<uint64_t>(s.length, size - s.offset), data + s.offset, false, 0, 0, wordSize });
+            }
+        }
+        size_t own = out.size();
+        for (const auto &r : memory) {
+            bool covered = std::any_of(out.begin(), out.begin() + own, [&](const Region &s) {
+                return rangesOverlap(r.start, r.length, s.start, s.length);
+            });
+            if (!covered) out.push_back(r);
+        }
+        return out;
+    }
     // A memory map, when the core gave one, says more than the bare system RAM.
     if (!memory.empty() || systemRamData == nullptr) return memory;
     auto *data = static_cast<uint8_t *>(systemRamData(RETRO_MEMORY_SYSTEM_RAM));
@@ -232,6 +253,11 @@ void GenkanTap::setSplitScreens(bool split) {
 
 bool GenkanTap::isSplitScreens() {
     return splitScreens;
+}
+
+void GenkanTap::setStretchesOverMap(bool overMap) {
+    std::lock_guard<std::mutex> lock(memoryLock);
+    stretchesOverMap = overMap;
 }
 
 void GenkanTap::setLowerOnTop(bool onTop) {
