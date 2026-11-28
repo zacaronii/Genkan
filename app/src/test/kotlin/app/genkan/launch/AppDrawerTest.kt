@@ -49,6 +49,30 @@ class AppDrawerTest {
     }
 
     @Test
+    fun `A opens the drawer on Apps from the strip or the games pane, the way in only from the strip`() {
+        assertEquals(true, AppDrawer.opens(onApps = true, onStrip = true, PadKey.A, shelf = true, repeatCount = 0))
+        // Arrived with R1 from a console's games: the pad is still on the games pane.
+        assertEquals(true, AppDrawer.opens(onApps = true, onStrip = false, PadKey.A, shelf = true, repeatCount = 0))
+        assertEquals(true, AppDrawer.opens(onApps = true, onStrip = true, PadKey.DOWN, shelf = true, repeatCount = 0))
+        assertEquals(true, AppDrawer.opens(onApps = true, onStrip = true, PadKey.RIGHT, shelf = false, repeatCount = 0))
+        assertEquals(false, AppDrawer.opens(onApps = true, onStrip = false, PadKey.DOWN, shelf = true, repeatCount = 0))
+        assertEquals(false, AppDrawer.opens(onApps = true, onStrip = true, PadKey.A, shelf = true, repeatCount = 1))
+        assertEquals(false, AppDrawer.opens(onApps = false, onStrip = true, PadKey.A, shelf = true, repeatCount = 0))
+    }
+
+    @Test
+    fun `pinned or unpinned, the pad stays on the same app as Favorites comes and goes`() {
+        val emulatorsRow = AppDrawer.rows(apps, emptyList(), emulators)
+        assertEquals(AppDrawer.Focus(1, 0), AppDrawer.focusOf(emulatorsRow, azahar.target, DrawerRow.EMULATORS))
+        // Pinned from its own row: Favorites comes above, it stays in its own row, now one lower.
+        val pinned = AppDrawer.rows(apps, listOf(azahar.target), emulators)
+        assertEquals(AppDrawer.Focus(2, 0), AppDrawer.focusOf(pinned, azahar.target, DrawerRow.EMULATORS))
+        // Unpinned from Favorites: found again in its own row.
+        assertEquals(AppDrawer.Focus(1, 0), AppDrawer.focusOf(emulatorsRow, azahar.target, null))
+        assertNull(AppDrawer.focusOf(emulatorsRow, "com.example.gone", null))
+    }
+
+    @Test
     fun `X pins an app at the end, and again takes it out`() {
         assertEquals(listOf("a", "b"), AppDrawer.togglePin(listOf("a"), "b"))
         assertEquals(listOf("b"), AppDrawer.togglePin(listOf("a", "b"), "a"))

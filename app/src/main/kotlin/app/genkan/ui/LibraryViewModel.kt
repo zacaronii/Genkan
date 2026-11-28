@@ -158,9 +158,16 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
-    /** Pins [app] to Favorites, or unpins it. */
+    /**
+     * Pins [app] to Favorites, or unpins it. The pad stays on it: Favorites comes or goes above the
+     * row it's in, so the rows move under the focus (AppDrawer.focusOf).
+     */
     fun togglePin(app: DrawerApp) {
         val pinned = app.target in drawerPins.value
+        val row = drawerRows.value.getOrNull(_drawerFocus.value.row)?.first
+        val after = AppDrawer.rows(local.value.apps, AppDrawer.togglePin(drawerPins.value, app.target), EmulatorCatalog.emulators.map { it.packageName }.toSet())
+        // In its own row it stays there; from Favorites (unpinned) it's found again in its own row.
+        AppDrawer.focusOf(after, app.target, row?.takeIf { it != DrawerRow.FAVORITES })?.let { _drawerFocus.value = it }
         viewModelScope.launch { appFavorites.toggle(app.target) }
         show(if (pinned) "${app.label}: off Favorites" else "${app.label}: on Favorites")
     }
@@ -448,10 +455,11 @@ class LibraryViewModel @Inject constructor(
         // The "Sort & filter" panel has the pad while it is open, the app drawer likewise.
         _orderPanel.value?.let { row -> return onOrderPanelKey(row, key, repeatCount) }
         if (_drawerOpen.value) return onDrawerKey(key)
-        // "Apps" on the strip opens the drawer: A, or the key that would go down into a console's games.
-        if (_focus.value.pane == LibraryPane.PLATFORMS && platforms.value.getOrNull(_focus.value.platformIndex)?.id == LocalShelves.APPS_ID &&
-            repeatCount == 0 && (key == PadKey.A || key == if (view.value == LibraryView.SHELF) PadKey.DOWN else PadKey.RIGHT)
-        ) {
+        // "Apps" on the strip opens the drawer: A wherever the pad is (arriving there with R1 from a
+        // console's games leaves it on the games, of which Apps has none), or from the strip the key
+        // that would go down into a console's games.
+        val onApps = platforms.value.getOrNull(_focus.value.platformIndex)?.id == LocalShelves.APPS_ID
+        if (AppDrawer.opens(onApps, onStrip = _focus.value.pane == LibraryPane.PLATFORMS, key, view.value == LibraryView.SHELF, repeatCount)) {
             openDrawer()
             return true
         }

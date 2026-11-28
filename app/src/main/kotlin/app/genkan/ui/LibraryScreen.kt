@@ -88,7 +88,7 @@ fun LibraryScreen(viewModel: LibraryViewModel) {
     val drawerFocus by viewModel.drawerFocus.collectAsStateWithLifecycle()
     val drawerPins by viewModel.drawerPinned.collectAsStateWithLifecycle()
     LibraryContent(
-        drawer = DrawerState(drawerRows, drawerFocus, drawerPins.toSet()).takeIf { drawerOpen },
+        drawer = DrawerState(drawerRows, drawerFocus, drawerPins.toSet(), notice).takeIf { drawerOpen },
         drawerIcon = viewModel::drawerIcon,
         onDrawerTap = viewModel::tapDrawerApp,
         onDrawerPin = viewModel::togglePin,

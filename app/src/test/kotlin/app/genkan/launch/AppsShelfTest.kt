@@ -48,4 +48,11 @@ class AppsShelfTest {
         assertNull(AppsShelf.component("com.example.reader"))
         assertNull(AppsShelf.component("com.example/"))
     }
+
+    @Test
+    fun `a tool no other app can open is left out, as the Thor's game assistant and dual-screen app are`() {
+        val installed = setOf("com.odin.gameassistant", "com.odin.settings", "com.odin.dualscreen.assistant")
+        val shelf = AppsShelf.entries(emptyList(), emptySet(), own, installed = { it in installed }, opens = { it.packageName == "com.odin.settings" })
+        assertEquals(listOf("Thor settings"), shelf.map { it.label })
+    }
 }
