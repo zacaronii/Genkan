@@ -103,8 +103,11 @@ object Hints {
         /** The focused game's full box can be turned round (it has a back), and whether it is now. */
         canTurn: Boolean = false,
         turned: Boolean = false,
+        /** The strip's "Apps" is focused: A opens the app drawer. */
+        apps: Boolean = false,
     ): List<ButtonHint> =
         buildList {
+            if (apps) add(ButtonHint(PadButton.A, "Open apps"))
             if (game != null && onGames) {
                 primary(game, download, emulatorFor)?.let { add(ButtonHint(PadButton.A, it)) }
                 if (download?.state == DownloadState.INSTALLED) add(ButtonHint(PadButton.X, "Delete"))
