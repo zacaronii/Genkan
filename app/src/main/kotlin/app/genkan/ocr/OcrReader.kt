@@ -127,7 +127,7 @@ class OcrReader @Inject constructor(
         job = scope.launch {
             while (isActive) {
                 delay(INTERVAL_MS)
-                if (runCatching { Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, "debug.genkan.flick") as String }.getOrDefault("")) == "noocr") continue
+                if ((runCatching { Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, "debug.genkan.flick") as String }.getOrDefault("")) == "noocr") continue
                 // Nothing to read while Genkan's own launcher is on the top screen; nor any boxes
                 // to draw for a game that isn't in view.
                 if (!capture.running.value || launcher.inFront.value) {
