@@ -110,6 +110,9 @@ public:
 
     void refreshAspectRatio();
     float getAspectRatio();
+    /** Genkan: a GL core's frame of [width] x [height] from its framebuffer's origin, read back into the tap. */
+    void keepGlFrame(unsigned width, unsigned height);
+    std::vector<uint8_t> glFrame;
 
     bool requiresVideoRefresh() const;
     void clearRequiresVideoRefresh();

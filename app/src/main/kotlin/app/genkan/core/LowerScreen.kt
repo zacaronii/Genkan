@@ -24,9 +24,16 @@ import java.nio.ByteBuffer
  * ([BottomCycle]). The frames come from the core's stacked
  * frame, whose bottom half this draws at each vsync.
  */
-class LowerScreen(context: Context, display: Display) : Presentation(context, display) {
+class LowerScreen(
+    context: Context,
+    display: Display,
+    /** The lower screen is the frame's upper half (a 3DS's, swapped: CoreDef.lowerOnTop). */
+    onTop: Boolean = false,
+    /** The share of its width on each side that is bars, left out (CoreDef.lowerCrop). */
+    crop: Float = 0f,
+) : Presentation(context, display) {
 
-    private val screen = ScreenView(context)
+    private val screen = ScreenView(context, onTop, crop)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,10 +54,11 @@ class LowerScreen(context: Context, display: Display) : Presentation(context, di
         super.onStop()
     }
 
-    private class ScreenView(context: Context) : View(context), Choreographer.FrameCallback {
+    private class ScreenView(context: Context, private val onTop: Boolean, private val crop: Float) : View(context), Choreographer.FrameCallback {
         private var bitmap: Bitmap? = null
         private var pixels: ByteBuffer? = null
         private val target = Rect()
+        private val source = Rect()
         private val paint = Paint().apply { isFilterBitmap = false }
 
         var running = false
@@ -76,7 +84,7 @@ class LowerScreen(context: Context, display: Display) : Presentation(context, di
                 }
             val buffer = pixels ?: return
             buffer.rewind()
-            if (!GenkanTap.copyFrame(buffer, half, half)) return
+            if (!GenkanTap.copyFrame(buffer, if (onTop) 0 else half, half)) return
             buffer.rewind()
             bmp.copyPixelsFromBuffer(buffer)
             invalidate()
@@ -84,12 +92,14 @@ class LowerScreen(context: Context, display: Display) : Presentation(context, di
 
         override fun onDraw(canvas: Canvas) {
             val bmp = bitmap ?: return
-            // As large as fits, its shape kept, centred.
-            val scale = minOf(width.toFloat() / bmp.width, height.toFloat() / bmp.height)
-            val w = (bmp.width * scale).toInt()
-            val h = (bmp.height * scale).toInt()
+            // The screen without its bars, as large as fits, its shape kept, centred.
+            val bars = (bmp.width * crop).toInt()
+            source.set(bars, 0, bmp.width - bars, bmp.height)
+            val scale = minOf(width.toFloat() / source.width(), height.toFloat() / source.height())
+            val w = (source.width() * scale).toInt()
+            val h = (source.height() * scale).toInt()
             target.set((width - w) / 2, (height - h) / 2, (width + w) / 2, (height + h) / 2)
-            canvas.drawBitmap(bmp, null, target, paint)
+            canvas.drawBitmap(bmp, source, target, paint)
         }
 
         @SuppressLint("ClickableViewAccessibility")
@@ -97,7 +107,8 @@ class LowerScreen(context: Context, display: Display) : Presentation(context, di
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
                     if (target.isEmpty) return true
-                    val x = ((event.x - target.left) / target.width()).coerceIn(0f, 1f)
+                    // Across the frame's width, the bars included: the core's pointer spans it all.
+                    val x = LowerTouch.frameX((event.x - target.left) / target.width(), crop)
                     val y = ((event.y - target.top) / target.height()).coerceIn(0f, 1f)
                     GenkanTap.touchLowerScreen(x, y)
                 }
@@ -114,4 +125,10 @@ class LowerScreen(context: Context, display: Display) : Presentation(context, di
                 .getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
                 .firstOrNull { it.displayId != Display.DEFAULT_DISPLAY }
     }
+}
+
+/** Where a touch on the lower screen falls in the core's frame. */
+object LowerTouch {
+    /** A touch [x] across the shown screen (0 to 1) as a share of the frame's width, with [crop] left out each side. */
+    fun frameX(x: Float, crop: Float): Float = crop + x.coerceIn(0f, 1f) * (1f - 2f * crop)
 }

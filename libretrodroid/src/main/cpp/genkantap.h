@@ -121,6 +121,9 @@ public:
      */
     void setSplitScreens(bool split);
     bool isSplitScreens();
+    /** The lower screen is the stacked frame's upper half (a 3DS drawn with its screens swapped). */
+    void setLowerOnTop(bool onTop);
+    bool isLowerOnTop();
     /** A lifted finger leaves the core's pointer where it was (a Wii's): see PointerState::touch. */
     void setKeepPointer(bool keep);
     bool isKeepPointer();
@@ -128,6 +131,8 @@ public:
     void setGameId(const std::string &id);
     std::string gameId();
     void keepFrame(const void *data, unsigned width, unsigned height, size_t pitch, retro_pixel_format format);
+    /** A frame read back from GL (RGBA rows, bottom row first), kept top first as keepFrame keeps one. */
+    void keepGlFrame(const uint8_t *bottomUp, unsigned width, unsigned height);
     /** Rows [firstRow, firstRow + rows) of the last kept frame into [out]; false when it has none that big. */
     bool copyFrame(uint8_t *out, size_t capacity, unsigned firstRow, unsigned rows);
     std::pair<unsigned, unsigned> frameSize();
@@ -161,6 +166,7 @@ private:
     int32_t sampleRate = 0;
 
     std::atomic<bool> splitScreens { false };
+    std::atomic<bool> lowerOnTop { false };
     std::atomic<bool> keepPointer { false };
     std::atomic<bool> readsWhole { false };
     std::mutex gameIdLock;
