@@ -415,6 +415,13 @@ class ScreenshotTest {
         )
     }
 
+    /** The bottom screen once another app has become the home app: what happened, and the two ways out. */
+    @Test
+    @Config(qualifiers = BOTTOM_SCREEN)
+    fun homeLost() = shoot("home_lost", BOTTOM_PIXELS) {
+        HomeLostNotice(onMakeHome = {}, onClose = {})
+    }
+
     /** A game set to GL: its settings button, under the look, naming it. */
     @Test
     @Config(qualifiers = BOTTOM_SCREEN)

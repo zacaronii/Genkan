@@ -24,6 +24,16 @@ import app.genkan.capture.CaptureConsentActivity
 import app.genkan.hardware.FocusDirectorActivity
 import app.genkan.hardware.RefocusGate
 import app.genkan.home.DualScreenState
+import app.genkan.home.HomeAppComponent
+import app.genkan.home.HomeGuard
+import app.genkan.ui.HomeLostNotice
+import android.app.role.RoleManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import app.genkan.ui.GenkanTheme
 import app.genkan.ui.CompanionMode
 import app.genkan.ui.GameDetailsScreen
@@ -62,6 +72,9 @@ class LowerActivity : ComponentActivity() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+
+    /** Another app has become the home app (HomeGuard): the notice covers the reader. */
+    private val homeLost = MutableStateFlow(false)
     private val refocusGate = RefocusGate()
     private val refocus = Runnable {
         refocusGate.markLaunched(SystemClock.uptimeMillis())
@@ -80,8 +93,26 @@ class LowerActivity : ComponentActivity() {
         // tap launched a window over the game instead, and PPSSPP paused and redrew for it.
         window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
 
+        // While showing: still Genkan's home? Another launcher can take the role as it opens.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    val roles = getSystemService(RoleManager::class.java)
+                    val lost = roles != null && HomeGuard.lost(roles.isRoleAvailable(RoleManager.ROLE_HOME), roles.isRoleHeld(RoleManager.ROLE_HOME))
+                    if (lost != homeLost.value) Log.i(TAG, if (lost) "Another app holds the home role" else "Genkan holds the home role")
+                    homeLost.value = lost
+                    delay(HomeGuard.CHECK_MS)
+                }
+            }
+        }
+
         setContent {
             GenkanTheme {
+                val lost by homeLost.collectAsStateWithLifecycle()
+                if (lost) {
+                    HomeLostNotice(onMakeHome = ::makeHomeAgain, onClose = { dualScreen.releaseLower() })
+                    return@GenkanTheme
+                }
                 val mode by details.mode.collectAsStateWithLifecycle()
                 val canShowDetails by details.canShowDetails.collectAsStateWithLifecycle()
                 when (mode) {
@@ -118,6 +149,14 @@ class LowerActivity : ComponentActivity() {
      * display reads as off and [DualScreenState.refresh] forgets the companion, and the launcher
      * then restarts it on wake. That brings this same instance back, so onCreate never runs.
      */
+    /** Asks for the home role again, as the setup screen's "Enable Genkan as Home" does. */
+    private fun makeHomeAgain() {
+        HomeAppComponent.setEnabled(this, true)
+        val roles = getSystemService(RoleManager::class.java) ?: return
+        runCatching { startActivity(roles.createRequestRoleIntent(RoleManager.ROLE_HOME)) }
+            .onFailure { Log.w(TAG, "No home role request: $it") }
+    }
+
     override fun onResume() {
         super.onResume()
         if (isFinishing) return

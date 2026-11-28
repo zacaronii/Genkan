@@ -28,8 +28,8 @@ class LocalShelves @Inject constructor(
                 entry(id = -game.appId.toLong() - APP_ID_OFFSET, platformId = PC_ID, slug = PC_SLUG, name = game.title, cover = game.coverUrl, fsName = game.appId.toString())
             }
         } else emptyList()
-        val apps = launchableApps().map { (label, pkg) ->
-            entry(id = -(pkg.hashCode().toLong() and 0x7fffffff) - 1, platformId = APPS_ID, slug = APPS_SLUG, name = label, cover = null, fsName = pkg)
+        val apps = launchableApps().map { app ->
+            entry(id = -(app.target.hashCode().toLong() and 0x7fffffff) - 1, platformId = APPS_ID, slug = APPS_SLUG, name = app.label, cover = null, fsName = app.target)
         }
         val platforms = listOfNotNull(
             PlatformEntity(PC_ID, PC_SLUG, null, "PC", pc.size, null).takeIf { pc.isNotEmpty() },
@@ -41,7 +41,11 @@ class LocalShelves @Inject constructor(
     /** The intent that opens a local shelf entry, or null for a RomM game. */
     fun launchIntentFor(game: GameEntity): Intent? = when (game.platformSlug) {
         PC_SLUG -> game.fsName?.toIntOrNull()?.let { GameNative.launchIntent(PcGame(it, game.name)) }
-        APPS_SLUG -> game.fsName?.let { context.packageManager.getLaunchIntentForPackage(it) }?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        APPS_SLUG -> game.fsName?.let { target ->
+            // A tool by its component (AppsShelf.THOR_TOOLS), else the package's own launcher entry.
+            AppsShelf.component(target)?.let { (pkg, cls) -> Intent(Intent.ACTION_MAIN).setClassName(pkg, cls) }
+                ?: context.packageManager.getLaunchIntentForPackage(target)
+        }?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         else -> null
     }
 
@@ -52,16 +56,21 @@ class LocalShelves @Inject constructor(
     }
 
     fun appIcon(game: GameEntity): android.graphics.drawable.Drawable? =
-        if (game.platformSlug == APPS_SLUG) game.fsName?.let { runCatching { context.packageManager.getApplicationIcon(it) }.getOrNull() } else null
+        if (game.platformSlug == APPS_SLUG) game.fsName?.let { target ->
+            runCatching { context.packageManager.getApplicationIcon(AppsShelf.component(target)?.first ?: target) }.getOrNull()
+        } else null
 
-    private fun launchableApps(): List<Pair<String, String>> {
+    /** What the Apps shelf offers (AppsShelf): no home screen, the device's own tools by plain names. */
+    private fun launchableApps(): List<AppEntry> {
         val pm = context.packageManager
-        return pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+        val launchable = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
             .map { it.activityInfo.packageName }
             .distinct()
-            .filter { it != context.packageName }
             .map { pkg -> pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() to pkg }
-            .sortedBy { it.first.lowercase() }
+        val homes = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_ALL)
+            .map { it.activityInfo.packageName }
+            .toSet()
+        return AppsShelf.entries(launchable, homes, context.packageName, ::isInstalled)
     }
 
     private fun isInstalled(pkg: String) = try {
