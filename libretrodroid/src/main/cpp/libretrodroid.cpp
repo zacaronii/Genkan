@@ -547,7 +547,13 @@ void LibretroDroid::step() {
     }
 }
 
+#include <sys/system_properties.h>
+static int flickMode() { char v[PROP_VALUE_MAX] = {0}; __system_property_get("debug.genkan.flick", v); return strcmp(v, "noread") == 0 ? 1 : strcmp(v, "nomap") == 0 ? 2 : 0; }
+static int flickModeNow = -1;
+
 void LibretroDroid::keepGlFrame(unsigned width, unsigned height) {
+    if (flickModeNow < 0) { flickModeNow = flickMode(); LOGI("FLICK mode %d", flickModeNow); }
+    if (flickModeNow == 1) return;
     if (glFramePixels[0] == 0) glGenBuffers(2, glFramePixels);
     GLint read = 0, alignment = 4, pack = 0;
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
@@ -570,7 +576,7 @@ void LibretroDroid::keepGlFrame(unsigned width, unsigned height) {
 
     // The frame before, read by now: into the tap.
     int before = 1 - now;
-    if (glFrameWidth[before] != 0) {
+    if (flickModeNow != 2 && glFrameWidth[before] != 0) {
         size_t beforeSize = static_cast<size_t>(glFrameWidth[before]) * glFrameHeight[before] * 4;
         glBindBuffer(GL_PIXEL_PACK_BUFFER, glFramePixels[before]);
         auto *pixels = static_cast<const uint8_t *>(glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr) beforeSize, GL_MAP_READ_BIT));
@@ -591,6 +597,7 @@ void LibretroDroid::forgetGlFrames() {
     glFrameWidth[0] = glFrameWidth[1] = 0;
     glFrameHeight[0] = glFrameHeight[1] = 0;
     glFrameNext = 0;
+    flickModeNow = -1;
 }
 
 float LibretroDroid::getAspectRatio() {

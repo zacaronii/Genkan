@@ -203,6 +203,7 @@ class BuiltInText @Inject constructor(
      * runs. A script that refuses the game as another build is tried again (see [ScriptRetry]).
      */
     private suspend fun startScript(game: app.genkan.reader.NowPlaying.Game, id: String): Boolean {
+        if (runCatching { Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, "debug.genkan.flick") as String }.getOrDefault("")) == "noscript") return false.also { Log.i(TAG, "FLICK noscript") }
         val files = when (val found = withContext(Dispatchers.IO) { runCatching { catalog.script(id) }.getOrElse { app.genkan.yomikata.ScriptLookup.Failed(it.message ?: "") } }) {
             is app.genkan.yomikata.ScriptLookup.Found -> found.files
             app.genkan.yomikata.ScriptLookup.NotListed -> return false
