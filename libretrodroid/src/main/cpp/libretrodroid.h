@@ -110,9 +110,19 @@ public:
 
     void refreshAspectRatio();
     float getAspectRatio();
-    /** Genkan: a GL core's frame of [width] x [height] from its framebuffer's origin, read back into the tap. */
+    /**
+     * Genkan: a GL core's frame of [width] x [height] from its framebuffer's origin, read back into
+     * the tap without waiting on the GPU: into one of two pixel buffers in turn, the other (the
+     * frame before) mapped and kept. The tap's frame is a frame behind.
+     */
     void keepGlFrame(unsigned width, unsigned height);
-    std::vector<uint8_t> glFrame;
+    /** The pixel buffers' GL names, the next one's index, and the size and readiness of each. */
+    GLuint glFramePixels[2] = { 0, 0 };
+    int glFrameNext = 0;
+    unsigned glFrameWidth[2] = { 0, 0 };
+    unsigned glFrameHeight[2] = { 0, 0 };
+    /** Forgets the pixel buffers: their context went with the surface. */
+    void forgetGlFrames();
 
     bool requiresVideoRefresh() const;
     void clearRequiresVideoRefresh();

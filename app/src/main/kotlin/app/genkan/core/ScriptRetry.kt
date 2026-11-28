@@ -13,13 +13,19 @@ object ScriptRetry {
     const val EVERY_MS = 1_000L
     const val WINDOW_MS = 60_000L
 
+    /** The player's answer when its core hasn't loaded the game yet: a script asked for too early, a slow start's. */
+    const val NO_GAME = "no game is running"
+
     fun anotherBuild(error: String): Boolean = "another build" in error
 
     /**
      * Whether to try again after [error] at [nowMs], the game having started at [startedMs] and a
-     * savestate last loaded at [stateLoadedMs] (null: none since); never when its code is there
-     * from the start ([fromStart]: a cartridge).
+     * savestate last loaded at [stateLoadedMs] (null: none since); never for another build when its
+     * code is there from the start ([fromStart]: a cartridge). A game not loaded yet is tried
+     * through the first minute, whatever the console.
      */
-    fun again(error: String, nowMs: Long, startedMs: Long, stateLoadedMs: Long?, fromStart: Boolean = false): Boolean =
-        !fromStart && anotherBuild(error) && (nowMs - startedMs < WINDOW_MS || (stateLoadedMs != null && nowMs - stateLoadedMs < WINDOW_MS))
+    fun again(error: String, nowMs: Long, startedMs: Long, stateLoadedMs: Long?, fromStart: Boolean = false): Boolean = when {
+        error == NO_GAME -> nowMs - startedMs < WINDOW_MS
+        else -> !fromStart && anotherBuild(error) && (nowMs - startedMs < WINDOW_MS || (stateLoadedMs != null && nowMs - stateLoadedMs < WINDOW_MS))
+    }
 }

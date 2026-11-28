@@ -123,6 +123,10 @@ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_GenkanTap_setLowerOnTop(
     GenkanTap::getInstance().setLowerOnTop(onTop == JNI_TRUE);
 }
 
+JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_GenkanTap_setStretchesOverMap(JNIEnv *, jclass, jboolean overMap) {
+    GenkanTap::getInstance().setStretchesOverMap(overMap == JNI_TRUE);
+}
+
 JNIEXPORT jstring JNICALL Java_com_swordfish_libretrodroid_GenkanTap_gameId(JNIEnv *env, jclass) {
     std::string id = GenkanTap::getInstance().gameId();
     return id.empty() ? nullptr : env->NewStringUTF(id.c_str());

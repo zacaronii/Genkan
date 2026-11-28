@@ -96,6 +96,11 @@ inline void unswapWords(const uint8_t *span, uint64_t at, uint8_t *out, size_t s
     for (size_t i = 0; i < size; i++) out[i] = span[((at + i) ^ (word - 1)) - start];
 }
 
+/** Whether [a, a + aLength) and [b, b + bLength) share an address: a map's block a stretch already covers. */
+inline bool rangesOverlap(uint64_t a, uint64_t aLength, uint64_t b, uint64_t bLength) {
+    return a < b + bLength && b < a + aLength;
+}
+
 }
 
 #endif //LIBRETRODROID_MEMORYMAP_H

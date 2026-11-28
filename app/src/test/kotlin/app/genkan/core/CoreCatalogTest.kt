@@ -117,10 +117,13 @@ class CoreCatalogTest {
         assertEquals(0x06001234L, 0x26001234L and saturn.pointerMask)
         assertEquals(0x00201234L, 0x20201234L and saturn.pointerMask)
         assertEquals(0L, saturn.ramBase)
-        // No other core but the N64's and the Mega Drive's cuts its RAM up or keeps it in words.
+        // No other core but the N64's, the Mega Drive's and the 3DS's (its FCRAM whole) cuts its RAM
+        // up or keeps it in words; only the 3DS's is read over its map.
         val n64 = CoreCatalog.forPlatform("n64")!!
         val md = CoreCatalog.forPlatform("genesis")!!
-        CoreCatalog.cores.filter { it !== saturn && it !== n64 && it !== md }.forEach { assertTrue(it.id, it.ramStretches.isEmpty() && it.ramWordSize == 0) }
+        val azahar = CoreCatalog.cores.single { it.id == "azahar_libretro" }
+        CoreCatalog.cores.filter { it !== saturn && it !== n64 && it !== md && it !== azahar }.forEach { assertTrue(it.id, it.ramStretches.isEmpty() && it.ramWordSize == 0) }
+        assertEquals(listOf(azahar), CoreCatalog.cores.filter { it.ramOverMap })
         assertTrue(n64.ramStretches.isEmpty())
     }
 
@@ -159,9 +162,9 @@ class CoreCatalogTest {
     }
 
     @Test
-    fun `Flycast and Dolphin keep off the low-latency stream, whose short buffer they ran dry`() {
-        // Flycast's sound comes two frames at a time; Dolphin's frames take long now and then.
-        assertEquals(listOf("flycast", "dolphin", "dolphin_wii"), CoreCatalog.cores.filter { !it.lowLatencySound }.map { it.id })
+    fun `Flycast, Azahar and Dolphin keep off the low-latency stream, whose short buffer they ran dry`() {
+        // Flycast's sound comes two frames at a time, Azahar's in lumps; Dolphin's frames take long now and then.
+        assertEquals(listOf("flycast", "azahar_libretro", "dolphin", "dolphin_wii"), CoreCatalog.cores.filter { !it.lowLatencySound }.map { it.id })
     }
 
     @Test
@@ -234,6 +237,12 @@ class CoreCatalogTest {
         // The right stick is the C-stick, not a cursor: touches are the bottom display's.
         assertEquals("c_stick", azahar.variables["citra_analog_function"])
         assertEquals(0.1f, azahar.lowerCrop, 0.0001f)
+        // Its FCRAM read whole at 0x14000000 over the map, whose addresses need no base.
+        assertEquals(listOf(RamStretch(0x14000000L, 0L, 0x10000000L)), azahar.ramStretches)
+        assertTrue(azahar.ramOverMap)
+        assertEquals(0L, azahar.ramBase)
+        // Its sound in lumps: no low-latency buffer.
+        assertFalse(azahar.lowLatencySound)
         // The DS draws its upper screen first, its two the same width.
         val ds = CoreCatalog.cores.single { it.platforms.contains("nds") }
         assertEquals(false, ds.lowerOnTop)

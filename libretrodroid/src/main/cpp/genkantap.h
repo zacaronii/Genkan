@@ -123,6 +123,8 @@ public:
     bool isSplitScreens();
     /** The lower screen is the stacked frame's upper half (a 3DS drawn with its screens swapped). */
     void setLowerOnTop(bool onTop);
+    /** The system RAM's stretches come first even where the core gives a map, its other blocks after (a 3DS's FCRAM). */
+    void setStretchesOverMap(bool overMap);
     bool isLowerOnTop();
     /** A lifted finger leaves the core's pointer where it was (a Wii's): see PointerState::touch. */
     void setKeepPointer(bool keep);
@@ -167,6 +169,7 @@ private:
 
     std::atomic<bool> splitScreens { false };
     std::atomic<bool> lowerOnTop { false };
+    bool stretchesOverMap = false;
     std::atomic<bool> keepPointer { false };
     std::atomic<bool> readsWhole { false };
     std::mutex gameIdLock;

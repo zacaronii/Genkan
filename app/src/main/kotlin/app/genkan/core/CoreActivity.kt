@@ -211,6 +211,7 @@ class CoreActivity : ComponentActivity() {
 
         GenkanTap.setSplitScreens(def.splitScreens)
         GenkanTap.setLowerOnTop(def.lowerOnTop)
+        GenkanTap.setStretchesOverMap(def.ramOverMap)
         GenkanTap.setKeepPointer(def.keepPointer)
         GenkanTap.setSystemRamStretches(def.ramStretches.flatMap { listOf(it.address, it.offset, it.length) }.toLongArray(), def.ramWordSize)
         GenkanTap.setVideoRamWordSize(def.videoRamWordSize)
@@ -484,7 +485,7 @@ class CoreActivity : ComponentActivity() {
         override fun cartridgeId(): String? = cartridge?.wire() ?: GenkanTap.gameId()
 
         override fun loadScript(name: String, source: ByteArray, data: Bundle, gameId: String, buildId: String?): String? {
-            if (!gameLoaded()) return "no game is running"
+            if (!gameLoaded()) return ScriptRetry.NO_GAME
             val files = data.keySet().associateWith { data.getByteArray(it) ?: ByteArray(0) }
             val result = AtomicReference<String?>()
             val done = CountDownLatch(1)
