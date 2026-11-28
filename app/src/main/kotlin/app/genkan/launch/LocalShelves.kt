@@ -23,6 +23,8 @@ class LocalShelves @Inject constructor(
     data class Shelves(val platforms: List<PlatformEntity>, val games: Map<Long, List<GameEntity>>)
 
     suspend fun load(): Shelves = withContext(Dispatchers.IO) {
+        // An app updated since may have a new icon.
+        icons.clear()
         val pc = if (isInstalled(GameNative.PACKAGE)) {
             GameNative.readMarkers(GameNative.steamFolder(Environment.getExternalStorageDirectory())).map { game ->
                 entry(id = -game.appId.toLong() - APP_ID_OFFSET, platformId = PC_ID, slug = PC_SLUG, name = game.title, cover = game.coverUrl, fsName = game.appId.toString())
@@ -55,10 +57,13 @@ class LocalShelves @Inject constructor(
         return runCatching { context.startActivity(intent, topScreenOptions()) }.isSuccess
     }
 
+    /** An app's icon, the same picture each time (IconCache), for its tile. */
     fun appIcon(game: GameEntity): android.graphics.drawable.Drawable? =
-        if (game.platformSlug == APPS_SLUG) game.fsName?.let { target ->
-            runCatching { context.packageManager.getApplicationIcon(AppsShelf.component(target)?.first ?: target) }.getOrNull()
-        } else null
+        if (game.platformSlug == APPS_SLUG) game.fsName?.let(icons::get) else null
+
+    private val icons = IconCache { target ->
+        runCatching { context.packageManager.getApplicationIcon(AppsShelf.component(target)?.first ?: target) }.getOrNull()
+    }
 
     /** What the Apps shelf offers (AppsShelf): no home screen, the device's own tools by plain names. */
     private fun launchableApps(): List<AppEntry> {
