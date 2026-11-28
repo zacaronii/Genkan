@@ -119,6 +119,10 @@ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_GenkanTap_setSplitScreen
     GenkanTap::getInstance().setSplitScreens(split == JNI_TRUE);
 }
 
+JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_GenkanTap_setLowerOnTop(JNIEnv *, jclass, jboolean onTop) {
+    GenkanTap::getInstance().setLowerOnTop(onTop == JNI_TRUE);
+}
+
 JNIEXPORT jstring JNICALL Java_com_swordfish_libretrodroid_GenkanTap_gameId(JNIEnv *env, jclass) {
     std::string id = GenkanTap::getInstance().gameId();
     return id.empty() ? nullptr : env->NewStringUTF(id.c_str());
@@ -176,10 +180,12 @@ JNIEXPORT jboolean JNICALL Java_com_swordfish_libretrodroid_GenkanTap_copyFrame(
 }
 
 JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_GenkanTap_touchLowerScreen(JNIEnv *, jclass, jfloat x, jfloat y) {
-    // The pointer spans the whole stacked frame: the lower screen is its bottom half.
+    // The pointer spans the whole stacked frame: the lower screen is its bottom half, or its top
+    // half where the core draws it first (setLowerOnTop).
     bool inside = x >= 0 && y >= 0;
+    float top = GenkanTap::getInstance().isLowerOnTop() ? 0.0f : 0.5f;
     LibretroDroid::getInstance().onMotionEvent(
-        0, Input::MOTION_SOURCE_POINTER, inside ? x : -1.0f, inside ? 0.5f + y / 2.0f : -1.0f
+        0, Input::MOTION_SOURCE_POINTER, inside ? x : -1.0f, inside ? top + y / 2.0f : -1.0f
     );
 }
 

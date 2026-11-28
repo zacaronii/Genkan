@@ -234,6 +234,25 @@ bool GenkanTap::isSplitScreens() {
     return splitScreens;
 }
 
+void GenkanTap::setLowerOnTop(bool onTop) {
+    lowerOnTop = onTop;
+}
+
+bool GenkanTap::isLowerOnTop() {
+    return lowerOnTop;
+}
+
+void GenkanTap::keepGlFrame(const uint8_t *bottomUp, unsigned width, unsigned height) {
+    std::lock_guard<std::mutex> lock(frameLock);
+    size_t row = static_cast<size_t>(width) * 4;
+    frame.resize(row * height);
+    frameWidth = width;
+    frameHeight = height;
+    for (unsigned y = 0; y < height; y++) {
+        memcpy(frame.data() + row * y, bottomUp + row * (height - 1 - y), row);
+    }
+}
+
 void GenkanTap::setReadsWhole(bool whole) {
     readsWhole = whole;
 }

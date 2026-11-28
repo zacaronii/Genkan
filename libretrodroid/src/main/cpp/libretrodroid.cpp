@@ -18,6 +18,7 @@
 #include <jni.h>
 
 #include <EGL/egl.h>
+#include <GLES3/gl3.h>
 
 #include <chrono>
 #include <string>
@@ -544,6 +545,19 @@ void LibretroDroid::step() {
     }
 }
 
+void LibretroDroid::keepGlFrame(unsigned width, unsigned height) {
+    glFrame.resize(static_cast<size_t>(width) * height * 4);
+    GLint read = 0, alignment = 4;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+    glGetIntegerv(GL_PACK_ALIGNMENT, &alignment);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint) video->getCurrentFramebuffer());
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, (GLsizei) width, (GLsizei) height, GL_RGBA, GL_UNSIGNED_BYTE, glFrame.data());
+    glPixelStorei(GL_PACK_ALIGNMENT, alignment);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint) read);
+    if (glGetError() == GL_NO_ERROR) GenkanTap::getInstance().keepGlFrame(glFrame.data(), width, height);
+}
+
 float LibretroDroid::getAspectRatio() {
     float gameAspectRatio = Environment::getInstance().retrieveGameSpecificAspectRatio();
     float ratio = gameAspectRatio > 0 ? gameAspectRatio : defaultAspectRatio;
@@ -598,6 +612,12 @@ void LibretroDroid::handleVideoRefresh(
         if (tap.isSplitScreens() && data != nullptr && data != RETRO_HW_FRAME_BUFFER_VALID) {
             // Genkan: the lower screen goes to the other display; this one draws the upper.
             tap.keepFrame(data, width, height, pitch, static_cast<retro_pixel_format>(Environment::getInstance().getPixelFormat()));
+            height /= 2;
+        } else if (tap.isSplitScreens() && tap.isLowerOnTop() && data == RETRO_HW_FRAME_BUFFER_VALID) {
+            // Genkan: a GL core's stacked frame, its lower screen drawn first (a 3DS's, swapped). It's
+            // read back whole for the other display (and a snapshot's screen); the first half of its
+            // rows from the origin, the frame's bottom half, is the upper screen this one draws.
+            keepGlFrame(width, height);
             height /= 2;
         } else if (data != nullptr && data != RETRO_HW_FRAME_BUFFER_VALID && tap.takeFrameRequest()) {
             // Genkan: one frame at the core's own size, asked for (a snapshot's screen).

@@ -67,6 +67,9 @@ object GenkanTap {
      */
     @JvmStatic external fun setSplitScreens(split: Boolean)
 
+    /** The stacked frame's lower screen is its upper half (a 3DS drawn with its screens swapped): touches go there. */
+    @JvmStatic external fun setLowerOnTop(onTop: Boolean)
+
     /**
      * A lifted finger leaves the core's pointer where it was, no longer pressed (a Wii's: aimed,
      * then left there while a button is pressed); else it goes off the screen with the finger.

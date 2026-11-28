@@ -225,6 +225,32 @@ class CoreCatalogTest {
     }
 
     @Test
+    fun `Azahar's two screens are split across the displays, its lower one drawn first and cut to its own width`() {
+        val azahar = CoreCatalog.cores.single { it.id == "azahar_libretro" }
+        assertTrue(azahar.splitScreens)
+        assertTrue(azahar.lowerOnTop)
+        assertEquals("Bottom", azahar.variables["citra_swap_screen"])
+        assertEquals("default", azahar.variables["citra_layout_option"])
+        // The right stick is the C-stick, not a cursor: touches are the bottom display's.
+        assertEquals("c_stick", azahar.variables["citra_analog_function"])
+        assertEquals(0.1f, azahar.lowerCrop, 0.0001f)
+        // The DS draws its upper screen first, its two the same width.
+        val ds = CoreCatalog.cores.single { it.platforms.contains("nds") }
+        assertEquals(false, ds.lowerOnTop)
+        assertEquals(0f, ds.lowerCrop)
+    }
+
+    @Test
+    fun `a touch on the 3DS's lower screen lands on it in the frame, bars left out`() {
+        assertEquals(0.1f, LowerTouch.frameX(0f, 0.1f), 0.0001f)
+        assertEquals(0.5f, LowerTouch.frameX(0.5f, 0.1f), 0.0001f)
+        assertEquals(0.9f, LowerTouch.frameX(1f, 0.1f), 0.0001f)
+        assertEquals(0.9f, LowerTouch.frameX(1.5f, 0.1f), 0.0001f)
+        // No bars: the screen is the frame's width.
+        assertEquals(0.25f, LowerTouch.frameX(0.25f, 0f), 0.0001f)
+    }
+
+    @Test
     fun `Azahar draws with OpenGL ES, the context it's given, never its Auto`() {
         val azahar = CoreCatalog.cores.single { it.id == "azahar_libretro" }
         // "Auto" asks for the frontend's preferred context, Vulkan, which the core isn't given: it couldn't load a game.

@@ -54,6 +54,13 @@ data class CoreDef(
     val firmware: Map<String, String> = emptyMap(),
     /** The core stacks two screens in one frame (a DS): the lower one goes to the bottom display. */
     val splitScreens: Boolean = false,
+    /**
+     * The lower screen is the stacked frame's upper half: a GL core (a 3DS) drawn with its screens
+     * swapped, so the half its framebuffer has first, from the origin, is the upper screen.
+     */
+    val lowerOnTop: Boolean = false,
+    /** How much of the lower screen's half is bars on each side, as a share of its width (a 3DS's 320 of 400). */
+    val lowerCrop: Float = 0f,
     /** The file types the core plays, lower case, without the dot: the core's own list. */
     val extensions: Set<String> = emptySet(),
     /** The system keeps its words big-endian (a GameCube): its pointers and UTF-16 text. */
@@ -287,13 +294,25 @@ object CoreCatalog {
         ),
         CoreDef(
             // Azahar's libretro core, built from source with Yomikata's patch (patches/azahar). The
-            // 3DS stays with the Azahar app until the owner chooses this in Settings: its two screens
-            // and touch come in their own change.
+            // 3DS stays with the Azahar app until the owner chooses this in Settings.
             id = "azahar_libretro", displayName = "Azahar", library = "libazahar_libretro_android.so",
             platforms = setOf("3ds"),
             // OpenGL ES: "Auto" asks the frontend for its preferred context, which answers Vulkan, and
             // the core is given GL (Vulkan only on a ladder step that asks for it): it can't load then.
-            variables = mapOf("citra_graphics_api" to "OpenGL"),
+            // Its screens stacked, the lower (touch) one first: the half from the framebuffer's origin is
+            // then the upper screen, drawn on the top display, and the lower one is read back for the
+            // bottom display (lowerOnTop). The right stick is the C-stick alone: touches are the bottom
+            // display's, not a cursor's.
+            variables = mapOf(
+                "citra_graphics_api" to "OpenGL",
+                "citra_layout_option" to "default",
+                "citra_swap_screen" to "Bottom",
+                "citra_analog_function" to "c_stick",
+            ),
+            splitScreens = true,
+            lowerOnTop = true,
+            // The lower screen is 320 wide, centred in the 400 of the upper one.
+            lowerCrop = 40f / 400f,
             // The patch gives the FCRAM as the system RAM: the linear heap's addresses, page for
             // page, from 0x14000000 (Yomikata's 3DS base).
             ramBase = 0x14000000L,
