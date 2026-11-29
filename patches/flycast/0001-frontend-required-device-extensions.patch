@@ -1,0 +1,23 @@
+diff --git a/core/rend/vulkan/vk_context_lr.cpp b/core/rend/vulkan/vk_context_lr.cpp
+index 1e8fbeb..36e348e 100644
+--- a/core/rend/vulkan/vk_context_lr.cpp
++++ b/core/rend/vulkan/vk_context_lr.cpp
+@@ -230,6 +230,18 @@ bool VkCreateDevice(retro_vulkan_context* context, VkInstance instance, VkPhysic
+ 			vk::DeviceQueueCreateInfo(vk::DeviceQueueCreateFlags(), context->queue_family_index, 1, &queuePriority),
+ 			vk::DeviceQueueCreateInfo(vk::DeviceQueueCreateFlags(), context->presentation_queue_family_index, 1, &queuePriority),
+ 	};
++	// The frontend's own required extensions too (it may need some to use the device, such as
++	// importing a frame it draws from), where the device has them.
++	for (unsigned i = 0; i < num_required_device_extensions; i++)
++	{
++		const char* name = required_device_extensions[i];
++		bool listed = std::any_of(enabledExtensions.begin(), enabledExtensions.end(), [name](const char* e) { return strcmp(e, name) == 0; });
++		if (!listed && supportedExtensions.count(name))
++		{
++			enabledExtensions.push_back(name);
++			NOTICE_LOG(RENDERER, "Device extension enabled for the frontend: %s", name);
++		}
++	}
+ 	bool singleQueue = context->queue_family_index == context->presentation_queue_family_index;
+ 	vk::DeviceCreateInfo deviceCreateInfo;
+ 	if (singleQueue)

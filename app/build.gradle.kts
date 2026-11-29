@@ -472,9 +472,10 @@ abstract class BuildCmakeCore : DefaultTask() {
 
     /** The source at the pinned commit, with the externals the build uses, each one commit deep. */
     private fun fetch(root: File, source: File, path: String) {
-        if (source.resolve(".git").exists() && git(source, "rev-parse", "HEAD") == commit.get()) return
-        logger.lifecycle("Fetching $path at ${commit.get().take(7)}")
-        git(root, "submodule", "update", "--init", "--checkout", "--depth", "1", "--", path)
+        if (!(source.resolve(".git").exists() && git(source, "rev-parse", "HEAD") == commit.get())) {
+            logger.lifecycle("Fetching $path at ${commit.get().take(7)}")
+            git(root, "submodule", "update", "--init", "--checkout", "--depth", "1", "--", path)
+        }
         val wanted = externals.get().ifEmpty {
             // git config exits 1 when nothing matches: no .gitmodules, or an empty one (LRPS2's).
             val listed = ByteArrayOutputStream().also { out ->
@@ -486,9 +487,11 @@ abstract class BuildCmakeCore : DefaultTask() {
             }.toString()
             listed.lines().map { it.substringAfter(' ') }.filter { it.isNotBlank() && it !in skipExternals.get() }
         }
-        // A source with no submodules of its own has nothing more to fetch.
-        if (wanted.isEmpty()) return
-        git(source, *(listOf("submodule", "update", "--init", "--recursive", "--depth", "1", "--jobs", "8", "--") + wanted).toTypedArray())
+        // Only what isn't there yet: an external added to the list later (a renderer switched on)
+        // is fetched though the source was already at its commit.
+        val missing = wanted.filter { source.resolve(it).listFiles().isNullOrEmpty() }
+        if (missing.isEmpty()) return
+        git(source, *(listOf("submodule", "update", "--init", "--recursive", "--depth", "1", "--jobs", "8", "--") + missing).toTypedArray())
     }
 
     /** [entries] of [sys] zipped under Sys/, in name order and with fixed times: the same zip from the same commit. */
@@ -581,12 +584,16 @@ val buildFlycast = tasks.register<BuildCmakeCore>("buildFlycast") {
     abi.set("arm64-v8a")
     cmakeArgs.set(
         listOf(
-            "-DLIBRETRO=ON", "-DUSE_GLES=ON", "-DUSE_VULKAN=OFF", "-DUSE_BREAKPAD=OFF", "-DUSE_LUA=OFF",
+            "-DLIBRETRO=ON", "-DUSE_GLES=ON", "-DUSE_VULKAN=ON", "-DUSE_BREAKPAD=OFF", "-DUSE_LUA=OFF",
             "-DUSE_OPENMP=OFF", "-DANDROID_PLATFORM=android-33",
         ),
     )
     target.set("flycast_libretro")
-    externals.set(listOf("core/deps/asio", "core/deps/libchdr", "core/deps/tinygettext", "core/deps/xbyak"))
+    // The frontend's required device extensions honoured (patches/flycast).
+    patches.from(rootProject.fileTree("patches/flycast") { include("*.patch") })
+    // Built with Vulkan since GL/Vulkan per game: not the commit's earlier GL-only build.
+    buildTag.set("-vk")
+    externals.set(listOf("core/deps/asio", "core/deps/libchdr", "core/deps/tinygettext", "core/deps/xbyak", "core/deps/Vulkan-Headers", "core/deps/VulkanMemoryAllocator", "core/deps/glslang"))
     ndkDir.set(androidComponents.sdkComponents.ndkDirectory)
     cmakeDir.set(androidComponents.sdkComponents.sdkDirectory.map { it.dir("cmake/3.31.6/bin") })
     cacheDir.set(rootProject.layout.projectDirectory.dir(".gradle/cores"))
