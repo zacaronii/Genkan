@@ -10,7 +10,6 @@ import java.io.File
 class CoreOptionsTest {
     @get:Rule val folder = TemporaryFolder()
 
-    private val lrps2 = TuningLadders.of("lrps2")!!
     private val dolphin = TuningLadders.of("dolphin")!!
 
     @Test
@@ -79,8 +78,9 @@ class CoreOptionsTest {
         val pinned = dolphin.without(setOf("dolphin_efb_scale"))
         assertEquals(listOf("default", "vi-skip", "vi-skip-cpu-80"), pinned.steps.map { it.id })
         assertEquals(dolphin, dolphin.without(emptySet()))
-        // LRPS2's Software step sets its renderer, which no option pins: its ladder stays whole.
-        assertEquals(lrps2.steps, lrps2.without(CoreOptions.of("lrps2").map { it.key }.toSet()).steps)
+        // A renderer's own key (LRPS2's Software sets pcsx2_renderer) is no option a game pins.
+        val renderKeys = CoreCatalog.byId("lrps2")!!.renderers!!.defaults.keys
+        assertTrue(CoreOptions.of("lrps2").none { it.key in renderKeys })
     }
 
     @Test

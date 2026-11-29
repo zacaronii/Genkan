@@ -164,13 +164,15 @@ class GameLauncher @Inject constructor(
         val pins = OptionPins.applied(optionPins.console(game.platformSlug), optionPins.game(game.id))
             .filterKeys { key -> CoreOptions.option(core.id, key) != null }
         if (pins.isNotEmpty()) intent.putExtra(CoreActivity.EXTRA_PINS, OptionPins.encode(pins))
-        val resolved = tuning.resolve(game.id, core.tuning)
-        resolved?.let {
+        tuning.resolve(game.id, core.tuning)?.let {
             Log.i(TAG, "Tuning step ${it.step.id} (${it.source.name.lowercase()})")
             intent.putExtra(CoreActivity.EXTRA_TUNING_STEP, it.step.id)
         }
-        // Graphics chosen for the game stay put: no learning moves it to another step.
-        intent.putExtra(CoreActivity.EXTRA_LEARN, playerSettings.learns() && resolved?.source != app.genkan.core.ResolvedTuning.Source.CHOSEN)
+        tuning.renderer(game.id, core)?.let {
+            Log.i(TAG, "Renderer ${it.renderer.id} (${it.source.name.lowercase()})")
+            intent.putExtra(CoreActivity.EXTRA_RENDERER, it.renderer.id)
+        }
+        intent.putExtra(CoreActivity.EXTRA_LEARN, playerSettings.learns())
         if (app.genkan.core.WiiController.OPTION in core.variables) {
             wiiController.resolve(game.id)?.let {
                 Log.i(TAG, "Wii controller $it")

@@ -97,10 +97,10 @@ data class CoreDef(
      */
     val tuning: String = id,
     /**
-     * The core can draw with Vulkan (libretrodroid's vulkanbridge.h), and is offered it on a ladder
-     * step that asks for it (TuningStep.vulkan); every other core is never offered it.
+     * The renderers a game can draw with, one chosen per game on its details (RendererAxes); null for
+     * a core with one way to draw. Apart from [tuning]'s ladder, which is about resolution.
      */
-    val vulkan: Boolean = false,
+    val renderers: RendererAxis? = null,
     /** A lifted finger leaves the game's pointer where it was (a Wii's: aimed, then left there). */
     val keepPointer: Boolean = false,
     /**
@@ -114,6 +114,9 @@ data class CoreDef(
      */
     val appFirst: Boolean = false,
 ) {
+    /** The core can draw with Vulkan (libretrodroid's vulkanbridge.h): one of its renderers asks for it. */
+    val vulkan: Boolean get() = renderers?.renderers?.any { it.vulkan } == true
+
     /** Whether a file named [name] is one the core plays. */
     fun takes(name: String): Boolean = name.substringAfterLast('.', "").lowercase() in extensions
 }
@@ -280,9 +283,6 @@ object CoreCatalog {
             // player unless ARMSX2 is chosen for it (Settings, CoreCatalog.choice).
             id = "lrps2", displayName = "LRPS2", library = "libpcsx2_libretro_android.so",
             platforms = setOf("ps2"),
-            // The renderer is its ladder's (TuningLadders): "Auto", the frontend's preferred context
-            // (Vulkan on the Vulkan step, else OpenGL ES 3, for which the core's GL renderer asks 3.1;
-            // "OpenGL" asks for desktop GL 3.3 and draws nothing), or Software on 6 threads.
             variables = mapOf("pcsx2_bios" to "ps2-0230a-20080220.bin"),
             // A DualShock's sticks: a game in analog mode that also got the D-pad Android makes of the
             // left stick would read both, and one that walks on the stick and turns on the D-pad
@@ -294,16 +294,35 @@ object CoreCatalog {
             // through the uncached views at 0x20000000 and 0x30000000.
             pointerMask = 0x01FFFFFFL,
             extensions = setOf("iso", "chd", "cso", "zso", "ciso", "cue", "elf", "m3u"),
-            // Its Vulkan renderer, on the ladder's Vulkan step only.
-            vulkan = true,
+            // Its renderer: "Auto", the frontend's preferred context (Vulkan when it's offered, else
+            // OpenGL ES 3, for which the core's GL renderer asks 3.1; "OpenGL" asks for desktop GL 3.3
+            // and draws nothing), or its GS in software on 6 threads.
+            // LRPS2 draws with Vulkan by default ("Auto", libretrodroid offering Vulkan as its preferred
+            // context): full speed through the Thor's slow stretch, and the coolest of the three. Where
+            // Vulkan can't run, "Auto" gets GL (the probe refuses it, or the game starts again on
+            // GL), the step lighter on the GPU-bound frame though slower in that stretch (75-90%). Its GS
+            // on 6 CPU threads ("Software (HW)") also holds full speed but ran past 85 C: it stays to be
+            // chosen, never the default. The renderer is chosen at start: all wait for a restart.
+            renderers = RendererAxis(
+                renderers = listOf(
+                    Renderer("vulkan", "Vulkan", vulkan = true),
+                    Renderer("gl", "GL"),
+                    Renderer("software", "Software", mapOf("pcsx2_renderer" to "Software (HW)")),
+                ),
+                defaultId = "vulkan",
+                fallbackId = "gl",
+                defaults = mapOf("pcsx2_renderer" to "Auto", "pcsx2_sw_renderer_threads" to "6"),
+                // Software was the ladder's default step, "default", until Vulkan was.
+                aliases = mapOf("default" to "software"),
+            ),
         ),
         CoreDef(
             // Azahar's libretro core, built from source with Yomikata's patch (patches/azahar). The
             // 3DS stays with the Azahar app until the owner chooses this in Settings.
             id = "azahar_libretro", displayName = "Azahar", library = "libazahar_libretro_android.so",
             platforms = setOf("3ds"),
-            // Its renderer is its ladder's step (TuningLadders: Vulkan, or GL), never "Auto": that asks
-            // the frontend for its preferred context, and the context given is the step's.
+            // Its renderer is set (renderers below), never "Auto": that asks the frontend for its
+            // preferred context, and the context given is the renderer's.
             // Its screens stacked, the lower (touch) one first: the half from the framebuffer's origin is
             // then the upper screen, drawn on the top display, and the lower one is read back for the
             // bottom display (lowerOnTop). The right stick is the C-stick alone: touches are the bottom
@@ -313,7 +332,18 @@ object CoreCatalog {
                 "citra_swap_screen" to "Bottom",
                 "citra_analog_function" to "c_stick",
             ),
-            vulkan = true,
+            // Vulkan by default: on GL, some boots of a 3DS game showed a one-frame darker picture now
+            // and then on the Thor (6 of 14 boots), on Vulkan none (7 of 7). GL is offered too, and
+            // draws where a Vulkan context fails.
+            renderers = RendererAxis(
+                renderers = listOf(
+                    Renderer("vulkan", "Vulkan", mapOf("citra_graphics_api" to "Vulkan"), vulkan = true),
+                    Renderer("gl", "GL", mapOf("citra_graphics_api" to "OpenGL")),
+                ),
+                defaultId = "vulkan",
+                fallbackId = "gl",
+                defaults = mapOf("citra_graphics_api" to "Auto"),
+            ),
             splitScreens = true,
             lowerOnTop = true,
             // The lower screen is 320 wide, centred in the 400 of the upper one.

@@ -10,29 +10,44 @@ import javax.inject.Singleton
 
 /**
  * Each game's own graphics (files/tuning/graphics.json, by RomM rom id): one of its core's
- * renderers ([TuningLadder.renderers]), chosen on the game's details. It wins over the game's step
- * (learned, set or the catalog's) and its core's default; none is Automatic, the ladder as before.
- * Vulkan chosen still falls back to GL where Vulkan can't run.
+ * renderers ([CoreDef.renderers]), chosen on the game's details. It wins over the renderer a step
+ * names (learned or the catalog's) and its core's default; none is Automatic. Vulkan chosen still
+ * gives way to the core's fallback where Vulkan can't run (RendererAxis.fallbackId), and a real
+ * failure is kept (files/tuning/vulkan-failures.json), so the game starts on the fallback next time
+ * until its Graphics is chosen again.
  */
 @Singleton
 class GameGraphics internal constructor(private val dir: File) {
     @Inject constructor(@ApplicationContext context: Context) : this(File(context.filesDir, "tuning"))
 
-    private val file get() = File(dir, FILE)
-
     /** Counts this process's changes, for screens showing a choice to read it again. */
     val changes = MutableStateFlow(0)
 
-    /** The renderer step chosen for RomM rom [romId], or null for Automatic. */
+    /** The renderer chosen for RomM rom [romId], or null for Automatic. */
     @Synchronized
     fun choice(romId: Long): String? = read().optString(romId.toString()).takeIf { it.isNotBlank() }
 
-    /** Chooses [step] for [romId]; null goes back to Automatic. */
+    /** Chooses [renderer] for [romId]; null goes back to Automatic. Choosing again forgets a Vulkan failure. */
     @Synchronized
-    fun set(romId: Long, step: String?) {
+    fun set(romId: Long, renderer: String?) {
         val all = read()
-        if (step == null) all.remove(romId.toString()) else all.put(romId.toString(), step)
+        if (renderer == null) all.remove(romId.toString()) else all.put(romId.toString(), renderer)
         write(all)
+        val failures = read(FAILURES)
+        if (failures.remove(romId.toString()) != null) write(failures, FAILURES)
+        changes.value++
+    }
+
+    /** When Vulkan last failed for RomM rom [romId] (milliseconds), or null. */
+    @Synchronized
+    fun vulkanFailedAt(romId: Long): Long? = read(FAILURES).optLong(romId.toString(), 0L).takeIf { it > 0 }
+
+    /** Vulkan failed for [romId] at [at]: its next start draws with its core's fallback. */
+    @Synchronized
+    fun vulkanFailed(romId: Long, at: Long) {
+        val failures = read(FAILURES)
+        failures.put(romId.toString(), at)
+        write(failures, FAILURES)
         changes.value++
     }
 
@@ -46,24 +61,19 @@ class GameGraphics internal constructor(private val dir: File) {
         }.toMap()
     }
 
-    private fun read(): JSONObject = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
+    private fun read(name: String = FILE): JSONObject = runCatching { JSONObject(File(dir, name).readText()) }.getOrDefault(JSONObject())
 
-    private fun write(all: JSONObject) {
+    private fun write(all: JSONObject, name: String = FILE) {
         dir.mkdirs()
         // Whole or not at all, as TuningStore's.
-        val part = File(dir, "$FILE.part")
+        val part = File(dir, "$name.part")
         part.writeText(all.toString())
-        part.renameTo(file)
+        part.renameTo(File(dir, name))
     }
 
     companion object {
         const val FILE = "graphics.json"
+        const val FAILURES = "vulkan-failures.json"
 
-        /** The choice after [current] on [ladder]: Automatic, then each renderer in turn, then Automatic again. */
-        fun next(ladder: TuningLadder, current: String?): String? {
-            val order = listOf(null) + ladder.renderers
-            val at = order.indexOf(ladder.step(current)?.id?.takeIf { it in ladder.renderers })
-            return order[(at + 1) % order.size]
-        }
     }
 }
