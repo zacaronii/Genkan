@@ -42,6 +42,39 @@ class GameGraphics internal constructor(private val dir: File) {
     @Synchronized
     fun vulkanFailedAt(romId: Long): Long? = read(FAILURES).optLong(romId.toString(), 0L).takeIf { it > 0 }
 
+    /**
+     * A Vulkan start for [romId] begins at [at] (files/tuning/vulkan-pending.json): a core that
+     * crashes setting Vulkan up takes the player's process with it, before anything can say so,
+     * and the mark left behind says it at the next launch ([settleVulkanStart]).
+     */
+    @Synchronized
+    fun vulkanStarting(romId: Long, at: Long) {
+        val pending = read(PENDING)
+        pending.put(romId.toString(), at)
+        write(pending, PENDING)
+    }
+
+    /** The Vulkan start for [romId] is over: it drew, failed and was kept, or the game closed. */
+    @Synchronized
+    fun vulkanStartEnded(romId: Long) {
+        val pending = read(PENDING)
+        if (pending.remove(romId.toString()) != null) write(pending, PENDING)
+    }
+
+    /**
+     * Before [romId] starts: a Vulkan start that never ended (its process died) is kept as a Vulkan
+     * failure at the time it began. True when one was.
+     */
+    @Synchronized
+    fun settleVulkanStart(romId: Long): Boolean {
+        val pending = read(PENDING)
+        val began = pending.optLong(romId.toString(), 0L).takeIf { it > 0 } ?: return false
+        pending.remove(romId.toString())
+        write(pending, PENDING)
+        vulkanFailed(romId, began)
+        return true
+    }
+
     /** Vulkan failed for [romId] at [at]: its next start draws with its core's fallback. */
     @Synchronized
     fun vulkanFailed(romId: Long, at: Long) {
@@ -74,6 +107,7 @@ class GameGraphics internal constructor(private val dir: File) {
     companion object {
         const val FILE = "graphics.json"
         const val FAILURES = "vulkan-failures.json"
+        const val PENDING = "vulkan-pending.json"
 
     }
 }

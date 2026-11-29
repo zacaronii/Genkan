@@ -64,6 +64,7 @@ class GameLauncher @Inject constructor(
     private val tuning: app.genkan.core.GameTuning,
     private val wiiController: app.genkan.core.GameWiiController,
     private val optionPins: OptionPins,
+    private val graphics: app.genkan.core.GameGraphics,
     private val dualScreen: app.genkan.home.DualScreenState,
 ) {
     private val builder = LaunchCommandBuilder(
@@ -168,6 +169,8 @@ class GameLauncher @Inject constructor(
             Log.i(TAG, "Tuning step ${it.step.id} (${it.source.name.lowercase()})")
             intent.putExtra(CoreActivity.EXTRA_TUNING_STEP, it.step.id)
         }
+        // A Vulkan start that died with its process last time is a Vulkan failure: GL this time.
+        if (core.renderers != null && graphics.settleVulkanStart(game.id)) Log.w(TAG, "The last Vulkan start of rom ${game.id} didn't end: kept as a Vulkan failure")
         tuning.renderer(game.id, core)?.let {
             Log.i(TAG, "Renderer ${it.renderer.id} (${it.source.name.lowercase()})")
             intent.putExtra(CoreActivity.EXTRA_RENDERER, it.renderer.id)
