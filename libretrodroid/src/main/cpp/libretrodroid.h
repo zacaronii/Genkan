@@ -37,6 +37,7 @@
 #include "renderers/renderer.h"
 #include "fpssync.h"
 #include "audiopace.h"
+#include "framering.h"
 #include "input.h"
 #include "rumble.h"
 #include "shadermanager.h"
@@ -112,15 +113,22 @@ public:
     float getAspectRatio();
     /**
      * Genkan: a GL core's frame of [width] x [height] from its framebuffer's origin, read back into
-     * the tap without waiting on the GPU: into one of two pixel buffers in turn, the other (the
-     * frame before) mapped and kept. The tap's frame is a frame behind.
+     * the tap without waiting on the GPU: queued into one of three pixel buffers, and the newest
+     * one the GPU has finished reading (its fence signalled) mapped and kept (framering.h). The
+     * tap's frame is a frame or so behind.
      */
     void keepGlFrame(unsigned width, unsigned height);
-    /** The pixel buffers' GL names, the next one's index, and the size and readiness of each. */
-    GLuint glFramePixels[2] = { 0, 0 };
-    int glFrameNext = 0;
-    unsigned glFrameWidth[2] = { 0, 0 };
-    unsigned glFrameHeight[2] = { 0, 0 };
+    static constexpr int GL_FRAME_BUFFERS = 3;
+    /** The pixel buffers' GL names, each one's read fence, size, and which to read into next. */
+    GLuint glFramePixels[GL_FRAME_BUFFERS] = {};
+    GLsync glFrameFences[GL_FRAME_BUFFERS] = {};
+    unsigned glFrameWidth[GL_FRAME_BUFFERS] = {};
+    unsigned glFrameHeight[GL_FRAME_BUFFERS] = {};
+    FrameRing<GL_FRAME_BUFFERS> glFrameRing;
+    /** The readback's own time on this thread, and its copies, logged every so many frames. */
+    double glFrameMs = 0;
+    double glFrameMaxMs = 0;
+    int glFrameTimed = 0;
     /** Forgets the pixel buffers: their context went with the surface. */
     void forgetGlFrames();
 

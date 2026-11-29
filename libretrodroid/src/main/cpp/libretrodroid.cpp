@@ -548,49 +548,80 @@ void LibretroDroid::step() {
 }
 
 void LibretroDroid::keepGlFrame(unsigned width, unsigned height) {
-    if (glFramePixels[0] == 0) glGenBuffers(2, glFramePixels);
+    auto start = std::chrono::steady_clock::now();
+    if (glFramePixels[0] == 0) glGenBuffers(GL_FRAME_BUFFERS, glFramePixels);
     GLint read = 0, alignment = 4, pack = 0;
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
     glGetIntegerv(GL_PACK_ALIGNMENT, &alignment);
     glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack);
-    size_t size = static_cast<size_t>(width) * height * 4;
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
 
-    // This frame into the next buffer, read when the GPU gets to it.
-    int now = glFrameNext;
+    // This frame into a free buffer (or the oldest unfinished read's), with a fence after it.
+    int now = glFrameRing.next();
+    if (glFrameFences[now] != nullptr) {
+        glDeleteSync(glFrameFences[now]);
+        glFrameFences[now] = nullptr;
+    }
     glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint) video->getCurrentFramebuffer());
     glBindBuffer(GL_PIXEL_PACK_BUFFER, glFramePixels[now]);
     if (glFrameWidth[now] != width || glFrameHeight[now] != height) {
-        glBufferData(GL_PIXEL_PACK_BUFFER, (GLsizeiptr) size, nullptr, GL_STREAM_READ);
+        glBufferData(GL_PIXEL_PACK_BUFFER, (GLsizeiptr) (static_cast<size_t>(width) * height * 4), nullptr, GL_STREAM_READ);
     }
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, 0, (GLsizei) width, (GLsizei) height, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    bool queued = glGetError() == GL_NO_ERROR;
-    glFrameWidth[now] = queued ? width : 0;
-    glFrameHeight[now] = queued ? height : 0;
+    if (glGetError() == GL_NO_ERROR) {
+        glFrameWidth[now] = width;
+        glFrameHeight[now] = height;
+        glFrameFences[now] = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    } else {
+        glFrameWidth[now] = glFrameHeight[now] = 0;
+        glFrameRing.cancel(now);
+    }
 
-    // The frame before, read by now: into the tap.
-    int before = 1 - now;
-    if (glFrameWidth[before] != 0) {
-        size_t beforeSize = static_cast<size_t>(glFrameWidth[before]) * glFrameHeight[before] * 4;
-        glBindBuffer(GL_PIXEL_PACK_BUFFER, glFramePixels[before]);
-        auto *pixels = static_cast<const uint8_t *>(glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr) beforeSize, GL_MAP_READ_BIT));
+    // The newest read the GPU has finished: copied into the tap without waiting. One still under
+    // way isn't mapped (that would make the GPU finish it now, mid-frame).
+    int done = glFrameRing.ready([this](int i) {
+        GLsync fence = glFrameFences[i];
+        return fence != nullptr && glClientWaitSync(fence, 0, 0) != GL_TIMEOUT_EXPIRED;
+    });
+    if (done >= 0) {
+        size_t doneSize = static_cast<size_t>(glFrameWidth[done]) * glFrameHeight[done] * 4;
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, glFramePixels[done]);
+        auto *pixels = static_cast<const uint8_t *>(glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr) doneSize, GL_MAP_READ_BIT));
         if (pixels != nullptr) {
-            GenkanTap::getInstance().keepGlFrame(pixels, glFrameWidth[before], glFrameHeight[before]);
+            GenkanTap::getInstance().keepGlFrame(pixels, glFrameWidth[done], glFrameHeight[done]);
             glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
         }
+        glDeleteSync(glFrameFences[done]);
+        glFrameFences[done] = nullptr;
+        glFrameRing.release(done);
     }
-    glFrameNext = before;
 
     glPixelStorei(GL_PACK_ALIGNMENT, alignment);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint) pack);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint) read);
+
+    double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    glFrameMs += ms;
+    if (ms > glFrameMaxMs) glFrameMaxMs = ms;
+    if (++glFrameTimed == 600) {
+        LOGI("Lower screen readback: %.2f ms a frame, at most %.2f; %llu copied, %llu dropped so far",
+             glFrameMs / glFrameTimed, glFrameMaxMs,
+             (unsigned long long) glFrameRing.copied, (unsigned long long) glFrameRing.dropped);
+        glFrameMs = glFrameMaxMs = 0;
+        glFrameTimed = 0;
+    }
 }
 
 void LibretroDroid::forgetGlFrames() {
-    glFramePixels[0] = glFramePixels[1] = 0;
-    glFrameWidth[0] = glFrameWidth[1] = 0;
-    glFrameHeight[0] = glFrameHeight[1] = 0;
-    glFrameNext = 0;
+    // The context (and its buffers and fences) went with the surface: only the names are let go.
+    for (int i = 0; i < GL_FRAME_BUFFERS; i++) {
+        glFramePixels[i] = 0;
+        glFrameFences[i] = nullptr;
+        glFrameWidth[i] = glFrameHeight[i] = 0;
+    }
+    glFrameRing.reset();
+    glFrameMs = glFrameMaxMs = 0;
+    glFrameTimed = 0;
 }
 
 float LibretroDroid::getAspectRatio() {

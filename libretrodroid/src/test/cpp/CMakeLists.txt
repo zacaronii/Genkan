@@ -29,6 +29,10 @@ target_include_directories(pointer_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../.
 add_executable(game_id_test game_id_test.cpp)
 target_include_directories(game_id_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../main/cpp)
 
+# Which pixel buffer a GL core's frame is read into and copied out of (src/main/cpp/framering.h).
+add_executable(frame_ring_test frame_ring_test.cpp)
+target_include_directories(frame_ring_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../main/cpp)
+
 # When the frame loop holds a core back by how far its sound is ahead (src/main/cpp/audiopace.h).
 add_executable(audio_pace_test audio_pace_test.cpp)
 target_include_directories(audio_pace_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../main/cpp)
