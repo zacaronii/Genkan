@@ -51,6 +51,10 @@ class FrameRing(private val capacity: Int = CAPACITY, private val intervalMs: Lo
         return shots.filter { it.atMs >= nowMs - millis && it.width == last.width && it.height == last.height }.map(::topDown)
     }
 
+    /** The newest shot, top row first; null before the first. */
+    @Synchronized
+    fun latest(): app.genkan.anki.GifEncoder.Frame? = shots.lastOrNull()?.let(::topDown)
+
     @Synchronized
     fun clear() {
         shots.clear()

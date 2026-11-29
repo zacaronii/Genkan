@@ -89,6 +89,7 @@ object SettingsHelp {
         KeyEvent.KEYCODE_BUTTON_R1 -> "R1"
         KeyEvent.KEYCODE_BUTTON_L1 -> "L1"
         KeyEvent.KEYCODE_BUTTON_R2 -> "R2"
+        KeyEvent.KEYCODE_BUTTON_L2 -> "L2"
         KeyEvent.KEYCODE_BUTTON_START -> "Start"
         KeyEvent.KEYCODE_DPAD_RIGHT -> "right"
         KeyEvent.KEYCODE_DPAD_LEFT -> "left"
@@ -101,6 +102,7 @@ object SettingsHelp {
         PadChords.Shortcut.NEXT_SLOT -> "Next slot"
         PadChords.Shortcut.PREVIOUS_SLOT -> "Previous slot"
         PadChords.Shortcut.FAST_FORWARD -> "Fast-forward while held"
+        PadChords.Shortcut.MENU -> "Pause menu, on the bottom screen"
         PadChords.Shortcut.QUIT -> "Quit, saving the game"
     }
 }

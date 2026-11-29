@@ -151,6 +151,9 @@ public:
     void setFrameSpeed(unsigned int speed);
 
     void setAudioEnabled(bool enabled);
+    // Genkan: held (a pause menu is up): the core isn't run and the sound stops; the last picture
+    // is drawn again each step, so the screen keeps it.
+    void setHeld(bool held);
 
     void setShaderConfig(ShaderManager::Config shaderConfig);
     /**
@@ -185,6 +188,7 @@ protected:
 private:
     unsigned int frameSpeed = 1;
     bool audioEnabled = true;
+    std::atomic_bool held{false};
     bool preferLowLatencyAudio = false;
     bool rumbleEnabled = false;
 

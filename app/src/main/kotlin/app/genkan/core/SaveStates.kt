@@ -30,6 +30,18 @@ class SaveStates(private val dir: File, private val core: String) {
         else -> "slot$slot.state.gz"
     })
 
+    /** [slot]'s picture, the screen as it was saved (PNG), beside its state; none for older states. */
+    fun picture(slot: Int): File = File(dir, file(slot).name.removeSuffix(".state.gz") + ".png")
+
+    /** Keeps [png] as [slot]'s picture, written whole before it replaces the one before. */
+    fun writePicture(slot: Int, png: ByteArray) {
+        dir.mkdirs()
+        val target = picture(slot)
+        val part = File(dir, target.name + ".part")
+        part.writeBytes(png)
+        if (!part.renameTo(target)) part.delete()
+    }
+
     /** When [slot] was saved, or null when it's empty. */
     fun savedAt(slot: Int): Long? = file(slot).takeIf { it.isFile }?.lastModified()
 

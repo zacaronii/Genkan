@@ -1,0 +1,97 @@
+package app.genkan.core
+
+import android.view.KeyEvent
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class PauseMenuTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private val clock: (Long) -> String = { "t$it" }
+
+    @Test
+    fun `the main page has Continue first, Quit last, graphics and player rows only where the game has them`() {
+        val plain = PauseMenu.rows(PauseMenu.Page.MAIN, PauseMenu.Info(), clock)
+        assertEquals(listOf("Continue", "Save a state", "Load a state", "Fast-forward", "Quit"), plain.map { it.label })
+        assertEquals("Off", plain[3].detail)
+        val full = PauseMenu.rows(PauseMenu.Page.MAIN, PauseMenu.Info(fastForward = true, graphics = "Vulkan", playsWith = "Automatic"), clock)
+        assertEquals(listOf("Continue", "Save a state", "Load a state", "Fast-forward", "Graphics", "Plays with", "Quit"), full.map { it.label })
+        assertEquals("On", full[3].detail)
+        assertEquals("Vulkan · from the next start", full[4].detail)
+        assertEquals(PauseMenu.Action.Quit, full.last().action)
+    }
+
+    @Test
+    fun `saving offers the four slots, each with when it was saved, and never the resume or before-load states`() {
+        val rows = PauseMenu.rows(PauseMenu.Page.SAVE, PauseMenu.Info(savedAt = mapOf(2 to 5L, SaveStates.RESUME to 9L, SaveStates.BEFORE_LOAD to 7L)), clock)
+        assertEquals((1..SaveStates.SLOTS).map { PauseMenu.Action.Save(it) } + PauseMenu.Action.Back, rows.map { it.action })
+        assertEquals("Empty", rows[0].detail)
+        assertTrue(rows[1].detail!!.startsWith("Saved t5"))
+        assertTrue(rows.all { it.enabled })
+    }
+
+    @Test
+    fun `loading offers where you left off, the slots, empty ones not pickable, and the state before the last load`() {
+        val rows = PauseMenu.rows(PauseMenu.Page.LOAD, PauseMenu.Info(savedAt = mapOf(1 to 3L, SaveStates.RESUME to 9L, SaveStates.BEFORE_LOAD to 7L)), clock)
+        assertEquals(
+            listOf(SaveStates.RESUME, 1, 2, 3, 4, SaveStates.BEFORE_LOAD).map { PauseMenu.Action.Load(it) } + PauseMenu.Action.Back,
+            rows.map { it.action },
+        )
+        assertEquals(listOf(true, true, false, false, false, true, true), rows.map { it.enabled })
+        // Nothing kept yet: only the slots and Back.
+        val bare = PauseMenu.rows(PauseMenu.Page.LOAD, PauseMenu.Info(), clock)
+        assertEquals(listOf("Slot 1", "Slot 2", "Slot 3", "Slot 4", "Back"), bare.map { it.label })
+    }
+
+    @Test
+    fun `moving skips rows that can't be picked and stays at either end`() {
+        val rows = PauseMenu.rows(PauseMenu.Page.LOAD, PauseMenu.Info(savedAt = mapOf(1 to 3L)), clock)
+        // Slot 1, then the empty slots 2-4 are skipped to Back.
+        assertEquals(4, PauseMenu.move(rows, 0, +1))
+        assertEquals(0, PauseMenu.move(rows, 4, -1))
+        assertEquals(0, PauseMenu.move(rows, 0, -1))
+        assertEquals(4, PauseMenu.move(rows, 4, +1))
+    }
+
+    @Test
+    fun `pages lead where they say, Back on the main page closes, and only Continue, a load or Quit close`() {
+        assertEquals(PauseMenu.Page.SAVE, PauseMenu.pageAfter(PauseMenu.Page.MAIN, PauseMenu.Action.OpenSave))
+        assertEquals(PauseMenu.Page.LOAD, PauseMenu.pageAfter(PauseMenu.Page.MAIN, PauseMenu.Action.OpenLoad))
+        assertEquals(PauseMenu.Page.MAIN, PauseMenu.pageAfter(PauseMenu.Page.SAVE, PauseMenu.Action.Back))
+        assertNull(PauseMenu.pageAfter(PauseMenu.Page.MAIN, PauseMenu.Action.Back))
+        assertTrue(PauseMenu.closes(PauseMenu.Action.Continue))
+        assertTrue(PauseMenu.closes(PauseMenu.Action.Load(1)))
+        assertTrue(PauseMenu.closes(PauseMenu.Action.Quit))
+        assertFalse(PauseMenu.closes(PauseMenu.Action.Save(1)))
+        assertFalse(PauseMenu.closes(PauseMenu.Action.FastForward))
+    }
+
+    @Test
+    fun `a slot's picture sits beside its state, written whole, and touches no state`() {
+        val states = SaveStates(File(folder.root, "states"), "core")
+        states.write(1, byteArrayOf(1))
+        val state = states.file(1).readBytes()
+        states.writePicture(1, byteArrayOf(9, 9))
+        assertEquals("slot1.png", states.picture(1).name)
+        assertEquals("resume.png", states.picture(SaveStates.RESUME).name)
+        assertArrayEquals(byteArrayOf(9, 9), states.picture(1).readBytes())
+        assertArrayEquals(state, states.file(1).readBytes())
+        assertFalse(File(states.picture(1).path + ".part").exists())
+    }
+
+    @Test
+    fun `Select + L2 opens the menu, and L2 alone stays the game's`() {
+        val chords = PadChords()
+        chords.key(KeyEvent.KEYCODE_BUTTON_SELECT, true)
+        assertEquals(PadChords.Shortcut.MENU, chords.key(KeyEvent.KEYCODE_BUTTON_L2, true).started)
+        val plain = PadChords()
+        assertFalse(plain.key(KeyEvent.KEYCODE_BUTTON_L2, true).consume)
+    }
+}

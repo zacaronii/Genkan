@@ -128,6 +128,9 @@ public class LibretroDroid {
 
     public static native void setRumbleEnabled(boolean enabled);
     public static native void setFrameSpeed(int speed);
+
+    // Genkan: held, the core isn't run and the sound stops; the last picture stays (a pause menu).
+    public static native void setHeld(boolean held);
     public static native void setAudioEnabled(boolean enabled);
     public static native void setShaderConfig(GLRetroShader shader);
     public static native void setViewport(float x, float y, float width, float height);

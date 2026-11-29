@@ -46,9 +46,10 @@ object TestSaves {
             if (dir.exists() && !dir.deleteRecursively()) return false
             if (!dir.mkdirs()) return false
         }
-        if (real.saveFile.isFile) real.saveFile.copyTo(scratch.saveFile, overwrite = true)
+        if (real.saveFile.isFile) copyKeepingTime(real.saveFile, scratch.saveFile)
         if (real.statesDirectory.isDirectory) {
-            real.statesDirectory.listFiles()?.filter { it.isFile }?.forEach { it.copyTo(File(scratch.statesDirectory, it.name), overwrite = true) }
+            // Their times too: a state's time is when it was saved, as the player shows it.
+            real.statesDirectory.listFiles()?.filter { it.isFile }?.forEach { copyKeepingTime(it, File(scratch.statesDirectory, it.name)) }
         }
         resume?.let { File(scratch.statesDirectory, RESUME_FILE).writeBytes(it) }
         true
@@ -56,6 +57,11 @@ object TestSaves {
 
     /** The resume state's file name (SaveStates.file(SaveStates.RESUME)). */
     private const val RESUME_FILE = "resume.state.gz"
+
+    private fun copyKeepingTime(from: File, to: File) {
+        from.copyTo(to, overwrite = true)
+        to.setLastModified(from.lastModified())
+    }
 
     /** Deletes every test play's scratch: TestMode turned off. */
     fun clear(root: File) {
