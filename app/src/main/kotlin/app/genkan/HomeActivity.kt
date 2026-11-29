@@ -7,7 +7,6 @@ import androidx.core.net.toUri
 import android.os.Environment
 import app.genkan.ui.FullBoxShelf
 import app.genkan.ui.LibraryEvent
-import android.app.ActivityOptions
 import android.app.role.RoleManager
 import android.content.Intent
 import android.os.Bundle
@@ -219,20 +218,8 @@ class HomeActivity : ComponentActivity() {
         }, REFOCUS_DELAY_MS)
     }
 
-    /**
-     * Android starts SECONDARY_HOME by itself only when it next sends Home to that display
-     * (boot, display added), so a stock secondary launcher already running keeps the screen
-     * after Genkan becomes home. Start the companion there directly. If the OS puts it on the
-     * default display instead, LowerActivity latches single-screen and this stops retrying.
-     */
     private fun startCompanionIfMissing() {
-        val status = dualScreen.status.value
-        val target = status.secondaryDisplayId ?: return
-        if (!status.isDefaultHome || !status.companionEnabled || !status.secondaryUsable) return
-        if (status.lowerDisplayId != null) return
-        Log.d(TAG, "Starting companion on display $target")
-        val intent = Intent(this, LowerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        startActivity(intent, ActivityOptions.makeBasic().setLaunchDisplayId(target).toBundle())
+        dualScreen.startCompanionIfMissing(this)
     }
 
     /**

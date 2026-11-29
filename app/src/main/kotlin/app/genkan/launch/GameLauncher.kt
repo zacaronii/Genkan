@@ -64,6 +64,7 @@ class GameLauncher @Inject constructor(
     private val tuning: app.genkan.core.GameTuning,
     private val wiiController: app.genkan.core.GameWiiController,
     private val optionPins: OptionPins,
+    private val dualScreen: app.genkan.home.DualScreenState,
 ) {
     private val builder = LaunchCommandBuilder(
         externalRoot = Environment.getExternalStorageDirectory().absolutePath,
@@ -124,6 +125,8 @@ class GameLauncher @Inject constructor(
                 Log.i(TAG, "Launching ${game.name} in ${emulator.displayName} (${command.method}): ${boot.name}")
                 try {
                     command.grantReads(context)
+                    // The companion under the app's bottom screen, so a touch there leaves the pad with the game.
+                    withContext(Dispatchers.Main) { dualScreen.ensureCompanion() }
                     if (command.method == LaunchMethod.INTENT || !launchViaShell(command)) {
                         withContext(Dispatchers.Main) { context.startActivity(command.toIntent(), topScreenOptions()) }
                     }

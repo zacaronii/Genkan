@@ -61,4 +61,20 @@ class DualScreenReducerTest {
         assertEquals(ScreenMode.SINGLE, released.mode)
         assertFalse(released.companionEnabled)
     }
+
+    private val home = DualScreenStatus(secondaryDisplayId = 2, isDefaultHome = true)
+
+    @Test
+    fun `a missing companion is started on the secondary display`() {
+        assertEquals(2, DualScreenReducer.companionTarget(home))
+    }
+
+    @Test
+    fun `a running companion, another home app, a released or refused bottom screen start nothing`() {
+        assertNull(DualScreenReducer.companionTarget(DualScreenReducer.onLowerPlaced(home, displayId = 2)))
+        assertNull(DualScreenReducer.companionTarget(home.copy(isDefaultHome = false)))
+        assertNull(DualScreenReducer.companionTarget(DualScreenReducer.onReleased(home)))
+        assertNull(DualScreenReducer.companionTarget(DualScreenReducer.onLowerPlaced(home, displayId = 0)))
+        assertNull(DualScreenReducer.companionTarget(home.copy(secondaryDisplayId = null)))
+    }
 }
