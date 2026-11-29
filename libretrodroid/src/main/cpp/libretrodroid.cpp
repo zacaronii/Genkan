@@ -21,6 +21,7 @@
 #include <GLES3/gl3.h>
 
 #include <chrono>
+#include <android/log.h>
 #include <string>
 #include <utility>
 #include <vector>
@@ -660,12 +661,19 @@ void LibretroDroid::handleVideoRefresh(
             // its rows from the origin, the frame's bottom half, is the upper screen this one draws. A
             // Vulkan frame is copied into the GL framebuffer first, whole and turned to GL's
             // orientation (framesorigin.h).
+            static double sumP = 0, sumR = 0, maxP = 0, maxR = 0; static int n = 0;
+            auto t0 = std::chrono::steady_clock::now();
             auto &bridge = VulkanBridge::getInstance();
             if (presentsBeforeReadback(bridge.isAccepted(), true, true)) {
                 bridge.present(width, height, (GLuint) video->getCurrentFramebuffer(), framesFromBottom());
                 presented = true;
             }
+            auto t1 = std::chrono::steady_clock::now();
             keepGlFrame(width, height);
+            auto t2 = std::chrono::steady_clock::now();
+            double p = std::chrono::duration<double, std::milli>(t1 - t0).count(), r = std::chrono::duration<double, std::milli>(t2 - t1).count();
+            sumP += p; sumR += r; if (p > maxP) maxP = p; if (r > maxR) maxR = r;
+            if (++n == 600) { __android_log_print(ANDROID_LOG_INFO, "SplitTiming", "present %.2f ms (max %.2f), readback %.2f ms (max %.2f), %s", sumP / n, maxP, sumR / n, maxR, bridge.isAccepted() ? "vulkan" : "gl"); sumP = sumR = maxP = maxR = 0; n = 0; }
             height /= 2;
         } else if (data != nullptr && data != RETRO_HW_FRAME_BUFFER_VALID && tap.takeFrameRequest()) {
             // Genkan: one frame at the core's own size, asked for (a snapshot's screen).
