@@ -7,8 +7,9 @@ import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
 /**
- * A game's save states in the built-in player: slots 1 to [SLOTS], and [BEFORE_LOAD], the state
- * taken just before a load so a mis-press can be undone. Each is the core's state, gzipped, after
+ * A game's save states in the built-in player: slots 1 to [SLOTS], [BEFORE_LOAD], the state
+ * taken just before a load so a mis-press can be undone, and [RESUME], where the game was left
+ * (taken on its own as the game is left, never into a slot: see [Resume]). Each is the core's state, gzipped, after
  * a line naming the core that wrote it ([header]): a state is only handed back to that core.
  * Kept in [dir] (Genkan's own storage, apart from the battery save, never synced): saving into a
  * used slot keeps the state it held once, as `.bak`.
@@ -23,27 +24,43 @@ class SaveStates(private val dir: File, private val core: String) {
         data class Unreadable(val reason: String) : Read
     }
 
-    fun file(slot: Int): File = File(dir, if (slot == BEFORE_LOAD) "before-load.state.gz" else "slot$slot.state.gz")
+    fun file(slot: Int): File = File(dir, when (slot) {
+        BEFORE_LOAD -> "before-load.state.gz"
+        RESUME -> "resume.state.gz"
+        else -> "slot$slot.state.gz"
+    })
 
     /** When [slot] was saved, or null when it's empty. */
     fun savedAt(slot: Int): Long? = file(slot).takeIf { it.isFile }?.lastModified()
 
-    /** Writes [state] into [slot]; what the slot held is kept as its `.bak` (the one before it is let go). */
+    /**
+     * Writes [state] into [slot]; what the slot held is kept as its `.bak` (the one before it is let
+     * go). The state is written whole to a `.part` first: a write that fails or is cut short leaves
+     * the slot as it was.
+     */
     fun write(slot: Int, state: ByteArray) {
         dir.mkdirs()
         val target = file(slot)
         val part = File(dir, target.name + ".part")
-        GZIPOutputStream(part.outputStream()).use {
-            it.write(header(core))
-            it.write(state)
+        try {
+            GZIPOutputStream(part.outputStream()).use {
+                it.write(header(core))
+                it.write(state)
+            }
+        } catch (e: IOException) {
+            part.delete()
+            throw e
         }
-        if (target.isFile && slot != BEFORE_LOAD) {
-            val bak = File(dir, target.name + ".bak")
+        val bak = File(dir, target.name + ".bak")
+        val kept = target.isFile && slot != BEFORE_LOAD
+        if (kept) {
             bak.delete()
             target.renameTo(bak)
         }
         if (!part.renameTo(target)) {
             part.delete()
+            // What the slot held goes back in place.
+            if (kept) bak.renameTo(target)
             throw IOException("couldn't save it")
         }
     }
@@ -74,6 +91,8 @@ class SaveStates(private val dir: File, private val core: String) {
         const val FOLDER = "states"
         /** The state the game was in before the last load. */
         const val BEFORE_LOAD = 0
+        /** Where the game was left: taken as it's left, offered when it starts again ([Resume]). */
+        const val RESUME = -1
         private const val MAGIC = "GENKAN-STATE"
         private const val VERSION = "1"
         private const val MAX_HEADER = 128

@@ -39,6 +39,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -86,6 +87,27 @@ class CoreActivity : ComponentActivity() {
     private var fastForward = 1
     /** A state being saved or loaded: a quit waits for it, so the process isn't ended halfway through its file. */
     private var stateWork: kotlinx.coroutines.Job? = null
+    /** The Continue/Start question is up ([Resume]): the pad answers it, and leaving keeps nothing. */
+    @Volatile private var resumeAsking = false
+    private var resumeChoice = Resume.Choice.CONTINUE
+    /** When the game last came back to the front (uptime ms): a pause soon after has nothing new to keep. */
+    @Volatile private var resumedAt = 0L
+    /** Where the stick or hat was last (-1, 0, 1): one move per push. */
+    private var resumeStickStep = 0
+    private var resumeQuestion: android.widget.LinearLayout? = null
+    /** One write of the resume state at a time. */
+    private val resumeLock = kotlinx.coroutines.sync.Mutex()
+    /** Keeps where the game is just before Android pauses it ([keepResumeBeforePause]). */
+    private val pauseWatch = object : android.app.Application.ActivityLifecycleCallbacks {
+        override fun onActivityPrePaused(activity: android.app.Activity) = keepResumeBeforePause()
+        override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: Bundle?) = Unit
+        override fun onActivityStarted(activity: android.app.Activity) = Unit
+        override fun onActivityResumed(activity: android.app.Activity) = Unit
+        override fun onActivityPaused(activity: android.app.Activity) = Unit
+        override fun onActivityStopped(activity: android.app.Activity) = Unit
+        override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: Bundle) = Unit
+        override fun onActivityDestroyed(activity: android.app.Activity) = Unit
+    }
     /** Whether a Back closes something on the bottom screen first ([closedOnBottom]). */
     private val backPress = BackPress(::closedOnBottom)
     /** Whether the stick clicks step the bottom screen: on consoles whose own pad has none. */
@@ -188,6 +210,9 @@ class CoreActivity : ComponentActivity() {
         saveFile = paths.saveFile
         savesFolder = paths.savesDirectory
         states = SaveStates(paths.statesDirectory, def.id)
+        // Registered after the lifecycle's own watcher, so it's told first of a pause (Android
+        // tells an activity's watchers of a pause in reverse): the game still runs then.
+        registerActivityLifecycleCallbacks(pauseWatch)
         fastForward = PadChords.fastForwardSpeed(platform)
 
         notice = TextView(this).apply {
@@ -309,6 +334,10 @@ class CoreActivity : ComponentActivity() {
                 if (refused) rememberVulkanFailure()
                 endVulkanStart()
             }
+        }
+        lifecycleScope.launch {
+            retroView.getGLRetroEvents().first { it == GLRetroEvents.FrameRendered }
+            offerResume()
         }
         logOutputs()
         watchSound()
@@ -864,9 +893,151 @@ class CoreActivity : ComponentActivity() {
             }
             return
         }
+        val keep = Resume.keeps(gameLoaded(), resumeAsking, quitting = false, failed = failed)
         quitting = true
         save()
-        finish()
+        if (!keep) return finish()
+        say("Keeping where you are…")
+        lifecycleScope.launch {
+            kotlinx.coroutines.withTimeoutOrNull(QUIT_RESUME_WAIT_MS) { kotlinx.coroutines.withContext(Dispatchers.IO) { keepResume() } }
+                ?: Log.w(TAG, "Resume state not kept in time: the one before stays")
+            finish()
+        }
+    }
+
+    /**
+     * Takes where the game is and keeps it as its resume state (SaveStates.RESUME, never a slot):
+     * written whole before it replaces the one before, so a failed write leaves that one as it was.
+     */
+    private suspend fun keepResume() = resumeLock.withLock {
+        try {
+            val state = retroView.serializeState()
+            if (state.isEmpty()) {
+                Log.i(TAG, "${core.displayName} gave no state: no resume state kept")
+            } else {
+                states.write(SaveStates.RESUME, state)
+                Log.i(TAG, "Resume state kept (${state.size} bytes)")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Resume state not kept, the one before stays: $e")
+        }
+    }
+
+    /**
+     * Just before Android pauses the game (Home, sleep, another app on top), while it still runs:
+     * its state is taken for the resume state. The wait is short, so leaving stays quick; a state
+     * not taken by then is taken when the game runs again, and written then.
+     */
+    private fun keepResumeBeforePause() {
+        if (isChangingConfigurations || !Resume.keeps(gameLoaded(), resumeAsking, quitting, failed)) return
+        // Back in front only a moment (waking, the bottom screen handing the pad back): the state
+        // kept as it left is still where it is.
+        if (android.os.SystemClock.uptimeMillis() - resumedAt < RESUMED_QUIET_MS) return
+        val taken = CountDownLatch(1)
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                keepResume()
+            } finally {
+                taken.countDown()
+            }
+        }
+        if (!taken.await(PAUSE_RESUME_WAIT_MS, TimeUnit.MILLISECONDS)) Log.i(TAG, "Resume state still being written as the game pauses")
+    }
+
+    /** The game has drawn: when it was left before with a state kept, it asks Continue or Start. */
+    private suspend fun offerResume() {
+        if (quitting || failed) return
+        val savedAt = kotlinx.coroutines.withContext(Dispatchers.IO) { Resume.offer(states.read(SaveStates.RESUME)) } ?: return
+        resumeAsking = true
+        resumeChoice = Resume.Choice.CONTINUE
+        val question = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER
+            setBackgroundColor(0xCC000000.toInt())
+            setPadding(48, 36, 48, 36)
+            addView(TextView(context).apply {
+                text = "You left this game at ${clock(savedAt)}"
+                setTextColor(android.graphics.Color.WHITE)
+                textSize = 20f
+                gravity = android.view.Gravity.CENTER
+            })
+            val row = android.widget.LinearLayout(context).apply {
+                orientation = android.widget.LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER
+                setPadding(0, 24, 0, 0)
+            }
+            for (choice in Resume.Choice.entries) {
+                row.addView(TextView(context).apply {
+                    text = if (choice == Resume.Choice.CONTINUE) "Continue" else "Start"
+                    tag = choice
+                    textSize = 22f
+                    setPadding(40, 16, 40, 16)
+                    setOnClickListener { answerResume(choice) }
+                })
+            }
+            addView(row)
+        }
+        resumeQuestion = question
+        root.addView(question, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER))
+        showResumeChoice()
+        Log.i(TAG, "Resume offered: state from ${clock(savedAt)}")
+    }
+
+    private fun showResumeChoice() {
+        val row = (resumeQuestion?.getChildAt(1) as? ViewGroup) ?: return
+        for (i in 0 until row.childCount) {
+            val view = row.getChildAt(i) as TextView
+            val picked = view.tag == resumeChoice
+            view.setTextColor(if (picked) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+            view.setBackgroundColor(if (picked) android.graphics.Color.WHITE else android.graphics.Color.TRANSPARENT)
+        }
+    }
+
+    /** The pad while the question is up: left and right (D-pad, stick, shoulders) move, a face button or Start picks. */
+    private fun resumeKey(event: KeyEvent): Boolean {
+        if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) return true
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_BUTTON_L1 -> moveResume(-1)
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_BUTTON_R1 -> moveResume(+1)
+            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y,
+            KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> answerResume(resumeChoice)
+        }
+        return true
+    }
+
+    private fun moveResume(step: Int) {
+        resumeChoice = Resume.move(resumeChoice, step)
+        showResumeChoice()
+    }
+
+    /** Continue loads the resume state (a failed load leaves the game as it booted, and the state as it is); Start plays on. */
+    private fun answerResume(choice: Resume.Choice) {
+        if (!resumeAsking) return
+        resumeQuestion?.let { root.removeView(it) }
+        resumeQuestion = null
+        if (choice == Resume.Choice.START) {
+            resumeAsking = false
+            Log.i(TAG, "Resume: Start")
+            return
+        }
+        stateWork = lifecycleScope.launch(Dispatchers.IO) {
+            val note = when (val read = states.read(SaveStates.RESUME)) {
+                is SaveStates.Read.State ->
+                    if (retroView.unserializeState(read.bytes)) {
+                        saver.stateLoaded()
+                        scriptStateLoaded = true
+                        "Continued from ${clock(read.savedAt)}"
+                    } else {
+                        "Couldn't continue: ${core.displayName} refused the state"
+                    }
+                SaveStates.Read.Empty -> "Couldn't continue: the state is gone"
+                is SaveStates.Read.OtherCore -> "Couldn't continue: it was saved by another core (${read.core})"
+                is SaveStates.Read.Unreadable -> "Couldn't continue: ${read.reason}"
+            }
+            resumeAsking = false
+            Log.i(TAG, "Resume: $note")
+            runOnUiThread { say(note, NOTE_MS) }
+        }
     }
 
     /**
@@ -876,10 +1047,26 @@ class CoreActivity : ComponentActivity() {
      * something is swallowed so it doesn't quit too. RestrictedApi is lint's false positive, as
      * in HomeActivity.
      */
+    /** The D-pad's hat and the left stick move the Continue/Start question's choice while it's up. */
+    override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean {
+        if (resumeQuestion == null) return super.dispatchGenericMotionEvent(event)
+        val x = event.getAxisValue(android.view.MotionEvent.AXIS_HAT_X).takeIf { it != 0f } ?: event.getAxisValue(android.view.MotionEvent.AXIS_X)
+        val step = when {
+            x <= -0.5f -> -1
+            x >= 0.5f -> 1
+            else -> 0
+        }
+        if (step != 0 && step != resumeStickStep) moveResume(step)
+        resumeStickStep = step
+        return true
+    }
+
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val fallback = event.flags and KeyEvent.FLAG_FALLBACK != 0
         if (event.keyCode == KeyEvent.KEYCODE_BACK && backPress.onKey(event.action, event.repeatCount, fallback)) return true
+        // The Continue/Start question takes the pad while it's up; Back still closes the game.
+        if (resumeQuestion != null && event.keyCode != KeyEvent.KEYCODE_BACK) return resumeKey(event)
         return super.dispatchKeyEvent(event)
     }
 
@@ -1071,6 +1258,11 @@ class CoreActivity : ComponentActivity() {
     /** An asset's text: a RetroArch shader's file for a [ScreenLook]. */
     private fun readAsset(path: String): String = assets.open(path).bufferedReader().use { it.readText() }
 
+    override fun onResume() {
+        super.onResume()
+        resumedAt = android.os.SystemClock.uptimeMillis()
+    }
+
     override fun onPause() {
         save()
         super.onPause()
@@ -1085,6 +1277,7 @@ class CoreActivity : ComponentActivity() {
         deviceCallback = null
         lowerScreen?.dismiss()
         lowerScreen = null
+        unregisterActivityLifecycleCallbacks(pauseWatch)
         super.onDestroy()
         if (::core.isInitialized) {
             runCatching { unbindService(connection) }
@@ -1243,6 +1436,12 @@ class CoreActivity : ComponentActivity() {
         private const val FAIL_SHOW_MS = 5_000L
         /** How long a note (which file of a zip is played) stays up. */
         private const val NOTE_MS = 4_000L
+        /** How long a quit waits for the resume state to be taken and written before it closes anyway. */
+        private const val QUIT_RESUME_WAIT_MS = 15_000L
+        /** How long a pause waits for the resume state to be taken (the game is paused after). */
+        private const val PAUSE_RESUME_WAIT_MS = 1_500L
+        /** A pause this soon after the game came back has nothing new to keep. */
+        private const val RESUMED_QUIET_MS = 5_000L
         /** How often the sound stream is looked at, for the note when it can't play. */
         private const val SOUND_EVERY_MS = 1_000L
         private const val MAX_AUDIO_SAMPLES = 48_000
