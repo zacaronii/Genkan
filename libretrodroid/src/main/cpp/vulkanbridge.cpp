@@ -340,6 +340,7 @@ bool VulkanBridge::probe() {
 
 void VulkanBridge::destroyProbe() {
     if (device != VK_NULL_HANDLE && vkDestroyDevice != nullptr) vkDestroyDevice(device, nullptr);
+    destroyOffscreenSurface();
     if (instance != VK_NULL_HANDLE && vkDestroyInstance != nullptr) vkDestroyInstance(instance, nullptr);
     device = VK_NULL_HANDLE;
     instance = VK_NULL_HANDLE;
@@ -365,14 +366,15 @@ bool VulkanBridge::createContext() {
     std::string missing;
     if (!deviceHasExtensions(gpu, missing)) return fail("the GPU has no " + missing);
 
+    makeOffscreenSurface();
     retro_vulkan_context context {};
     if (v2 && negotiation->create_device2 != nullptr) {
-        coreMadeDevice = negotiation->create_device2(&context, instance, gpu, VK_NULL_HANDLE, getInstanceProcAddr, createDeviceWrapper, this);
+        coreMadeDevice = negotiation->create_device2(&context, instance, gpu, surface, getInstanceProcAddr, createDeviceWrapper, this);
         if (!coreMadeDevice) return fail("the core's device wasn't made");
     } else if (negotiation != nullptr && negotiation->create_device != nullptr) {
         std::vector<const char*> extensions(std::begin(REQUIRED_EXTENSIONS), std::end(REQUIRED_EXTENSIONS));
         VkPhysicalDeviceFeatures features {};
-        coreMadeDevice = negotiation->create_device(&context, instance, gpu, VK_NULL_HANDLE, getInstanceProcAddr,
+        coreMadeDevice = negotiation->create_device(&context, instance, gpu, surface, getInstanceProcAddr,
                                                     extensions.data(), (unsigned) extensions.size(), nullptr, 0, &features);
         if (!coreMadeDevice) return fail("the core's device wasn't made");
     }
@@ -408,6 +410,41 @@ bool VulkanBridge::createContext() {
     vulkanInterface.set_signal_semaphore = setSignalSemaphore;
     LOGI("Vulkan context made (%s), queue family %u", coreMadeDevice ? "the core's device" : "a device of its own", queueFamily);
     return true;
+}
+
+void VulkanBridge::makeOffscreenSurface() {
+    if (surface != VK_NULL_HANDLE || instance == VK_NULL_HANDLE) return;
+    auto create = reinterpret_cast<PFN_vkCreateAndroidSurfaceKHR>(getInstanceProcAddr(instance, "vkCreateAndroidSurfaceKHR"));
+    if (create == nullptr) return;
+    // Never shown, never read: a size and format any core asking about it will take.
+    if (AImageReader_newWithUsage(640, 480, AIMAGE_FORMAT_RGBA_8888, AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT, 2, &surfaceReader) != AMEDIA_OK) {
+        surfaceReader = nullptr;
+        return;
+    }
+    ANativeWindow *window = nullptr;
+    if (AImageReader_getWindow(surfaceReader, &window) != AMEDIA_OK || window == nullptr) {
+        destroyOffscreenSurface();
+        return;
+    }
+    VkAndroidSurfaceCreateInfoKHR info {};
+    info.sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR;
+    info.window = window;
+    if (create(instance, &info, nullptr, &surface) != VK_SUCCESS) {
+        surface = VK_NULL_HANDLE;
+        destroyOffscreenSurface();
+        return;
+    }
+    LOGI("Vulkan: an offscreen surface for the core");
+}
+
+void VulkanBridge::destroyOffscreenSurface() {
+    if (surface != VK_NULL_HANDLE && instance != VK_NULL_HANDLE) {
+        auto destroy = reinterpret_cast<PFN_vkDestroySurfaceKHR>(getInstanceProcAddr(instance, "vkDestroySurfaceKHR"));
+        if (destroy != nullptr) destroy(instance, surface, nullptr);
+    }
+    surface = VK_NULL_HANDLE;
+    if (surfaceReader != nullptr) AImageReader_delete(surfaceReader);
+    surfaceReader = nullptr;
 }
 
 bool VulkanBridge::makeFrameObjects() {
@@ -672,6 +709,7 @@ void VulkanBridge::destroy() {
         if (negotiation != nullptr && negotiation->destroy_device != nullptr) negotiation->destroy_device();
         vkDestroyDevice(device, nullptr);
     }
+    destroyOffscreenSurface();
     if (instance != VK_NULL_HANDLE && vkDestroyInstance != nullptr) vkDestroyInstance(instance, nullptr);
     device = VK_NULL_HANDLE;
     instance = VK_NULL_HANDLE;
