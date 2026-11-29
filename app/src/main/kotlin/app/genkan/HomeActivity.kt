@@ -1,5 +1,6 @@
 package app.genkan
 
+import android.hardware.display.DisplayManager
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.pm.PackageManager
@@ -174,8 +175,29 @@ class HomeActivity : ComponentActivity() {
         root.requestFocus()
     }
 
+    /**
+     * The bottom panel counts as a screen only once it's on, and right after the Thor wakes it
+     * can still read off as Home resumes: the companion is started when it turns on.
+     */
+    private val displayWatch = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = recheckCompanion()
+        override fun onDisplayChanged(displayId: Int) = recheckCompanion()
+        override fun onDisplayRemoved(displayId: Int) = Unit
+    }
+
+    private fun recheckCompanion() {
+        dualScreen.refresh()
+        startCompanionIfMissing()
+    }
+
+    override fun onPause() {
+        getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayWatch)
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        getSystemService(DisplayManager::class.java).registerDisplayListener(displayWatch, null)
         dualScreen.refresh()
         viewModel.refresh()
         startCompanionIfMissing()

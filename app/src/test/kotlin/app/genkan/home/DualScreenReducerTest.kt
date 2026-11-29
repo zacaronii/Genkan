@@ -77,4 +77,15 @@ class DualScreenReducerTest {
         assertNull(DualScreenReducer.companionTarget(DualScreenReducer.onLowerPlaced(home, displayId = 0)))
         assertNull(DualScreenReducer.companionTarget(home.copy(secondaryDisplayId = null)))
     }
+
+    @Test
+    fun `a bottom panel still off as Home resumes starts the companion once it reads on`() {
+        fun seen(secondary: Int?) = DualScreenReducer.withEnvironment(
+            DualScreenStatus(), isDefaultHome = true, homeAliasEnabled = true, companionEnabled = true, secondaryDisplayId = secondary,
+        )
+        // Off: DisplayFilter leaves it out, so there's nowhere to start it yet.
+        assertNull(DualScreenReducer.companionTarget(seen(secondary = null)))
+        // On a moment later (the display listener's refresh): started there.
+        assertEquals(4, DualScreenReducer.companionTarget(seen(secondary = 4)))
+    }
 }
