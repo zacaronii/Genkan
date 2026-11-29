@@ -350,7 +350,7 @@ object CoreCatalog {
         ),
         CoreDef(
             // Azahar's libretro core, built from source with Yomikata's patch (patches/azahar). The
-            // 3DS stays with the Azahar app until the owner chooses this in Settings.
+            // 3DS plays here by default; the Azahar app stays a choice in Settings.
             id = "azahar_libretro", displayName = "Azahar", library = "libazahar_libretro_android.so",
             platforms = setOf("3ds"),
             // Its renderer is set (renderers below), never "Auto": that asks the frontend for its
@@ -390,9 +390,6 @@ object CoreCatalog {
             ramStretches = listOf(RamStretch(0x14000000L, 0L, 0x10000000L)),
             ramOverMap = true,
             extensions = setOf("3ds", "cci", "cxi", "3dsx", "app", "elf", "axf"),
-            // OpenGL ES for now: Vulkan is offered only on a ladder step that asks for it, and the
-            // 3DS has no ladder until its round on the Thor.
-            appFirst = true,
         ),
         CoreDef(
             id = "dolphin", displayName = "Dolphin", library = "libdolphin_libretro_android.so",
