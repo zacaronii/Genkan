@@ -94,9 +94,28 @@ bool VulkanBridge::makeInstance(const VkApplicationInfo *app) {
     // External memory needs 1.1; never more than the loader has.
     info.apiVersion = std::min(std::max(info.apiVersion, (uint32_t) VK_API_VERSION_1_1), loaderVersion);
 
+    // The surface extensions, where the loader has them: nothing is presented through Vulkan here,
+    // but a core that wraps the surface and swapchain calls (PPSSPP) looks them up on the instance,
+    // as on a frontend that presents, and calls through a null pointer when they're missing.
+    std::vector<const char*> extensions;
+    auto enumerate = reinterpret_cast<PFN_vkEnumerateInstanceExtensionProperties>(
+        getInstanceProcAddr(VK_NULL_HANDLE, "vkEnumerateInstanceExtensionProperties"));
+    if (enumerate != nullptr) {
+        uint32_t count = 0;
+        enumerate(nullptr, &count, nullptr);
+        std::vector<VkExtensionProperties> available(count);
+        enumerate(nullptr, &count, available.data());
+        for (auto name : {VK_KHR_SURFACE_EXTENSION_NAME, "VK_KHR_android_surface"}) {
+            bool has = std::any_of(available.begin(), available.end(), [&](auto &it) { return strcmp(it.extensionName, name) == 0; });
+            if (has) extensions.push_back(name);
+        }
+    }
+
     VkInstanceCreateInfo create {};
     create.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     create.pApplicationInfo = &info;
+    create.enabledExtensionCount = (uint32_t) extensions.size();
+    create.ppEnabledExtensionNames = extensions.data();
     if (vkCreateInstance(&create, nullptr, &instance) != VK_SUCCESS) return false;
     vkDestroyInstance = reinterpret_cast<PFN_vkDestroyInstance>(getInstanceProcAddr(instance, "vkDestroyInstance"));
     return true;
