@@ -1,13 +1,18 @@
 package app.genkan.home
 
+import android.app.ActivityOptions
 import android.content.Context
+import android.content.Intent
+import android.util.Log
 import android.view.Display
 import app.genkan.display.DisplayRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -53,6 +58,16 @@ object DualScreenReducer {
 
     fun onReleased(status: DualScreenStatus): DualScreenStatus =
         status.copy(mode = ScreenMode.SINGLE, lowerDisplayId = null, companionEnabled = false)
+
+    /**
+     * The display the companion should be started on, or null: it's running already, Genkan
+     * isn't home, the bottom screen was handed back, or the OS has refused to place it there.
+     */
+    fun companionTarget(status: DualScreenStatus): Int? {
+        if (!status.isDefaultHome || !status.companionEnabled || !status.secondaryUsable) return null
+        if (status.lowerDisplayId != null) return null
+        return status.secondaryDisplayId
+    }
 
     fun reprobe(status: DualScreenStatus): DualScreenStatus =
         status.copy(secondaryUsable = true, companionEnabled = true)
@@ -111,5 +126,38 @@ class DualScreenState @Inject constructor(
     fun reprobe() {
         SecondaryHomeComponent.setEnabled(context, true)
         _status.update(DualScreenReducer::reprobe)
+    }
+
+    /**
+     * Android starts SECONDARY_HOME by itself only when it next sends Home to that display
+     * (boot, display added), so a stock secondary launcher already running keeps the screen
+     * when the companion is gone (Genkan stopped or updated). Starts the companion there
+     * directly; true if it was started. If the OS puts it on the default display instead,
+     * LowerActivity latches single-screen and this stops retrying.
+     */
+    fun startCompanionIfMissing(from: Context = context): Boolean {
+        val target = DualScreenReducer.companionTarget(_status.value) ?: return false
+        Log.d(TAG, "Starting companion on display $target")
+        val intent = Intent(from, app.genkan.LowerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        from.startActivity(intent, ActivityOptions.makeBasic().setLaunchDisplayId(target).toBundle())
+        return true
+    }
+
+    /**
+     * Before an emulator app starts: the companion on the bottom screen, waited for up to
+     * [timeoutMs]. It takes no focus, so a touch on the bottom screen leaves the pad with the
+     * game on the top one; a stock secondary launcher there instead takes focus at the first
+     * touch, and the pad's buttons go to it.
+     */
+    suspend fun ensureCompanion(timeoutMs: Long = COMPANION_WAIT_MS) {
+        refresh()
+        if (!startCompanionIfMissing()) return
+        val placed = withTimeoutOrNull(timeoutMs) { status.first { it.lowerDisplayId != null || !it.secondaryUsable } }
+        if (placed == null) Log.w(TAG, "The companion wasn't placed in ${timeoutMs} ms; launching anyway")
+    }
+
+    private companion object {
+        const val TAG = "DualScreenState"
+        const val COMPANION_WAIT_MS = 1_500L
     }
 }
