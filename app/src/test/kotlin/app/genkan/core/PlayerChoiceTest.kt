@@ -24,18 +24,19 @@ class PlayerChoiceTest {
     }
 
     @Test
-    fun `the 3DS stays with the Azahar app until the built-in core is chosen`() {
+    fun `the 3DS plays in the built-in core by default, the Azahar app a choice`() {
         assertEquals(
-            listOf(PlayerChoice.Option(CoreCatalog.EXTERNAL, "Azahar"), PlayerChoice.Option("azahar_libretro", "Azahar (built in)")),
+            listOf(PlayerChoice.Option("azahar_libretro", "Azahar (built in)"), PlayerChoice.Option(CoreCatalog.EXTERNAL, "Azahar")),
             PlayerChoice.options("3ds", debug = false),
         )
-        assertEquals(CoreCatalog.EXTERNAL, PlayerChoice.current("3ds", emptyMap(), debug = false)!!.value)
-        // Nothing chosen: no built-in core plays it, so the launcher takes the app.
-        assertEquals(null, CoreCatalog.forPlatform("3ds", debug = false).also { CoreCatalog.choice = emptyMap() })
-        assertEquals("azahar_libretro", PlayerChoice.next("3ds", emptyMap(), debug = false)!!.value)
+        assertEquals("azahar_libretro", PlayerChoice.current("3ds", emptyMap(), debug = false)!!.value)
+        // Nothing chosen: the built-in core plays it.
+        assertEquals("azahar_libretro", CoreCatalog.forPlatform("3ds", debug = false)!!.id)
+        assertEquals(CoreCatalog.EXTERNAL, PlayerChoice.next("3ds", emptyMap(), debug = false)!!.value)
         try {
-            CoreCatalog.choice = mapOf("3ds" to "azahar_libretro")
-            assertEquals("azahar_libretro", CoreCatalog.forPlatform("3ds", debug = false)!!.id)
+            // The app chosen in Settings still plays it.
+            CoreCatalog.choice = mapOf("3ds" to CoreCatalog.EXTERNAL)
+            assertEquals(null, CoreCatalog.forPlatform("3ds", debug = false))
         } finally {
             CoreCatalog.choice = emptyMap()
         }
