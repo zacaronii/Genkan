@@ -1235,6 +1235,8 @@ internal class BackPress(private val closedOnBottom: () -> Boolean) {
         }
         return taken
     }
+}
+
 
 /** Experiment only (never pushed): debug.genkan.citra = "key=value,key=value" over the core's variables. */
 private fun citraExperiment(): Map<String, String> {
@@ -1242,6 +1244,4 @@ private fun citraExperiment(): Map<String, String> {
     return raw.split(',').mapNotNull { it.split('=', limit = 2).takeIf { p -> p.size == 2 && p[0].isNotBlank() } }
         .associate { (k, v) -> k.trim() to v.trim() }
         .also { if (it.isNotEmpty()) android.util.Log.i("CitraExp", "Experiment options: $it") }
-}
-
 }
