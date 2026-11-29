@@ -472,9 +472,10 @@ abstract class BuildCmakeCore : DefaultTask() {
 
     /** The source at the pinned commit, with the externals the build uses, each one commit deep. */
     private fun fetch(root: File, source: File, path: String) {
-        if (source.resolve(".git").exists() && git(source, "rev-parse", "HEAD") == commit.get()) return
-        logger.lifecycle("Fetching $path at ${commit.get().take(7)}")
-        git(root, "submodule", "update", "--init", "--checkout", "--depth", "1", "--", path)
+        if (!(source.resolve(".git").exists() && git(source, "rev-parse", "HEAD") == commit.get())) {
+            logger.lifecycle("Fetching $path at ${commit.get().take(7)}")
+            git(root, "submodule", "update", "--init", "--checkout", "--depth", "1", "--", path)
+        }
         val wanted = externals.get().ifEmpty {
             // git config exits 1 when nothing matches: no .gitmodules, or an empty one (LRPS2's).
             val listed = ByteArrayOutputStream().also { out ->
@@ -486,9 +487,11 @@ abstract class BuildCmakeCore : DefaultTask() {
             }.toString()
             listed.lines().map { it.substringAfter(' ') }.filter { it.isNotBlank() && it !in skipExternals.get() }
         }
-        // A source with no submodules of its own has nothing more to fetch.
-        if (wanted.isEmpty()) return
-        git(source, *(listOf("submodule", "update", "--init", "--recursive", "--depth", "1", "--jobs", "8", "--") + wanted).toTypedArray())
+        // Only what isn't there yet: an external added to the list later (a renderer switched on)
+        // is fetched though the source was already at its commit.
+        val missing = wanted.filter { source.resolve(it).listFiles().isNullOrEmpty() }
+        if (missing.isEmpty()) return
+        git(source, *(listOf("submodule", "update", "--init", "--recursive", "--depth", "1", "--jobs", "8", "--") + missing).toTypedArray())
     }
 
     /** [entries] of [sys] zipped under Sys/, in name order and with fixed times: the same zip from the same commit. */
