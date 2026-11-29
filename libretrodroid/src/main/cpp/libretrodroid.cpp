@@ -659,7 +659,10 @@ void LibretroDroid::handleVideoRefresh(
             // Genkan: a GL core's stacked frame, its lower screen drawn first (a 3DS's, swapped). It's
             // read back whole for the other display (and a snapshot's screen); the first half of its
             // rows from the origin, the frame's bottom half, is the upper screen this one draws.
-            keepGlFrame(width, height);
+            { static double sum = 0, mx = 0; static int n = 0; auto t0 = std::chrono::steady_clock::now();
+              keepGlFrame(width, height);
+              double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); sum += ms; if (ms > mx) mx = ms;
+              if (++n == 600) { LOGI("Lower screen readback (before): %.2f ms a frame, at most %.2f", sum / n, mx); sum = mx = 0; n = 0; } }
             height /= 2;
         } else if (data != nullptr && data != RETRO_HW_FRAME_BUFFER_VALID && tap.takeFrameRequest()) {
             // Genkan: one frame at the core's own size, asked for (a snapshot's screen).
