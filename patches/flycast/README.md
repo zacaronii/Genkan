@@ -17,4 +17,8 @@ imports the core's frames as Android hardware buffers, which needs
 `VK_ANDROID_external_memory_android_hardware_buffer` and `VK_EXT_queue_family_foreign` on the
 device, so without them its Vulkan context couldn't be used ("the device lacks a function the
 bridge uses") and the game fell back to GL. The patch also enables each required extension the
-device has. Offer it upstream; drop it once Flycast does this itself.
+device has.
+
+The same fix is upstream on Flycast's `dev` branch (flyinghead/flycast#2598, merged 2026-11-04),
+not yet on its master, which the pinned commit follows. Drop this patch when `flycastCommit` moves to
+a commit that includes #2598 (it will no longer apply then).
