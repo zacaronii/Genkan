@@ -119,6 +119,7 @@ target_link_options(libretrodroid PRIVATE "-Wl,-z,max-page-size=16384")
 # add lib dependencies
 target_link_libraries(libretrodroid
                       android
+                      mediandk
                       log 
                       EGL
                       oboe::oboe

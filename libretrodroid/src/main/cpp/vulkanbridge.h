@@ -10,6 +10,7 @@
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
 #include <android/hardware_buffer.h>
+#include <media/NdkImageReader.h>
 
 #include <array>
 #include <mutex>
@@ -105,6 +106,15 @@ private:
     bool pickGpu();
     bool deviceHasExtensions(VkPhysicalDevice gpu, std::string &missing);
     VkDevice makeDevice(VkPhysicalDevice gpu, const VkDeviceCreateInfo *info);
+    /**
+     * A surface on a window nobody sees (an image reader's), for a core that makes its device for
+     * one and asks about it (PPSSPP): a frontend that presents hands its window's. Null where the
+     * instance can't make one; the core then gets none, as before.
+     */
+    void makeOffscreenSurface();
+    void destroyOffscreenSurface();
+    AImageReader *surfaceReader = nullptr;
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
     bool makeOwnDevice();
     bool makeFrameObjects();
     bool importBuffer(AHardwareBuffer *buffer, VkImage &image, VkDeviceMemory &memory);
