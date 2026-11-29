@@ -34,7 +34,7 @@ class RenderersTest {
     fun `only the Vulkan renderers ask for Vulkan, and only cores with them are offered it`() {
         assertEquals(listOf("vulkan"), lrps2.renderers.filter { it.vulkan }.map { it.id })
         assertEquals(listOf("vulkan"), azahar.renderers.filter { it.vulkan }.map { it.id })
-        assertEquals(setOf("lrps2", "azahar_libretro"), CoreCatalog.cores.filter { it.vulkan }.map { it.id }.toSet())
+        assertEquals(setOf("lrps2", "azahar_libretro", "ppsspp"), CoreCatalog.cores.filter { it.vulkan }.map { it.id }.toSet())
     }
 
     @Test
@@ -108,5 +108,17 @@ class RenderersTest {
         assertEquals("software", RendererAxes.resolve(lrps2, chosen = "software", vulkanFailedAt = at).renderer.id)
         assertNull(RendererAxes.resolve(lrps2, chosen = "software", vulkanFailedAt = at).vulkanFailedAt)
         assertEquals("vulkan", RendererAxes.resolve(azahar, chosen = null).renderer.id)
+    }
+
+    @Test
+    fun `the PSP draws with GL by default and Vulkan to choose, each naming its backend`() {
+        val ppsspp = CoreCatalog.cores.single { it.id == "ppsspp" }.renderers!!
+        assertEquals(listOf("GL", "Vulkan"), ppsspp.renderers.map { it.label })
+        assertEquals("gl", ppsspp.default.id)
+        assertEquals(mapOf("ppsspp_backend" to "opengl"), ppsspp.assignment(ppsspp.renderer("gl")!!))
+        assertEquals(mapOf("ppsspp_backend" to "vulkan"), ppsspp.assignment(ppsspp.renderer("vulkan")!!))
+        assertEquals("gl", ppsspp.withoutVulkan(ppsspp.renderer("vulkan")!!).id)
+        // Its tuning ladder stays about resolution.
+        assertFalse(TuningLadders.of("ppsspp")!!.steps.any { "ppsspp_backend" in it.options })
     }
 }

@@ -147,6 +147,17 @@ object CoreCatalog {
             platforms = setOf("psp"),
             // Three times the PSP's 480x272: sharp on the Thor's 1080p screen.
             variables = mapOf("ppsspp_internal_resolution" to "1440x816"),
+            // GL by default, as it has always drawn here; Vulkan to choose for a game. "auto" would ask
+            // the frontend for its preferred context, so each renderer names its own backend.
+            renderers = RendererAxis(
+                renderers = listOf(
+                    Renderer("gl", "GL", mapOf("ppsspp_backend" to "opengl")),
+                    Renderer("vulkan", "Vulkan", mapOf("ppsspp_backend" to "vulkan"), vulkan = true),
+                ),
+                defaultId = "gl",
+                fallbackId = "gl",
+                defaults = mapOf("ppsspp_backend" to "auto"),
+            ),
             // User RAM at 0x08000000 is also seen at 0x48000000 (uncached) and 0x88000000 (kernel).
             pointerMask = 0x3FFFFFFFL,
             assets = "ppsspp.zip" to "PPSSPP",
