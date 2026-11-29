@@ -468,7 +468,8 @@ void LibretroDroid::resume() {
     fpsSync->reset();
     audioPace.reset();
     stepAudioFrames = 0;
-    audio->start();
+    // Genkan: held, the sound starts when it's let go.
+    if (!held) audio->start();
     refreshAspectRatio();
 }
 
@@ -483,6 +484,13 @@ void LibretroDroid::step() {
     std::lock_guard<std::mutex> lock(coreLock);
 
     LOGD("Stepping into retro_run()");
+
+    // Genkan: held, the core waits; the last picture is drawn again so the screen keeps it.
+    if (held) {
+        if (video) video->renderFrame();
+        if (fpsSync) fpsSync->wait();
+        return;
+    }
 
     unsigned frames = 1;
     if (fpsSync) {
@@ -615,6 +623,22 @@ void LibretroDroid::setRumbleEnabled(bool enabled) {
 
 bool LibretroDroid::isRumbleEnabled() const {
     return rumbleEnabled;
+}
+
+void LibretroDroid::setHeld(bool value) {
+    std::lock_guard<std::mutex> lock(coreLock);
+    if (held == value) return;
+    held = value;
+    if (!audio) return;
+    if (value) {
+        audio->stop();
+    } else {
+        // Let go: the pace starts again from now, not from when it was held.
+        if (fpsSync) fpsSync->reset();
+        audioPace.reset();
+        stepAudioFrames = 0;
+        audio->start();
+    }
 }
 
 void LibretroDroid::setFrameSpeed(unsigned int speed) {

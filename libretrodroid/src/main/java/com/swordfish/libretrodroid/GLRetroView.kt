@@ -176,6 +176,11 @@ class GLRetroView(
         return PointF(x, y)
     }
 
+    /** Genkan: holds the game (a pause menu is up) or lets it go; on the emulation thread, between steps. */
+    fun setHeld(held: Boolean) {
+        runOnEmulationThread(true) { LibretroDroid.setHeld(held) }
+    }
+
     fun serializeState(useEmulationThread: Boolean = true): ByteArray {
         return runOnEmulationThread(useEmulationThread) {
             LibretroDroid.serializeState()

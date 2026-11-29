@@ -10,7 +10,7 @@ import android.view.KeyEvent
  */
 class PadChords(private val bindings: Map<Int, Shortcut> = DEFAULTS) {
 
-    enum class Shortcut { SAVE_STATE, LOAD_STATE, NEXT_SLOT, PREVIOUS_SLOT, FAST_FORWARD, QUIT }
+    enum class Shortcut { SAVE_STATE, LOAD_STATE, NEXT_SLOT, PREVIOUS_SLOT, FAST_FORWARD, MENU, QUIT }
 
     /**
      * What to do with a key: [consume] it (the game doesn't see it), shortcuts [started] by it,
@@ -58,6 +58,7 @@ class PadChords(private val bindings: Map<Int, Shortcut> = DEFAULTS) {
             KeyEvent.KEYCODE_DPAD_RIGHT to Shortcut.NEXT_SLOT,
             KeyEvent.KEYCODE_DPAD_LEFT to Shortcut.PREVIOUS_SLOT,
             KeyEvent.KEYCODE_BUTTON_R2 to Shortcut.FAST_FORWARD,
+            KeyEvent.KEYCODE_BUTTON_L2 to Shortcut.MENU,
             KeyEvent.KEYCODE_BUTTON_START to Shortcut.QUIT,
         )
 

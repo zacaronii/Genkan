@@ -87,6 +87,18 @@ class CoreActivity : ComponentActivity() {
     private var fastForward = 1
     /** A state being saved or loaded: a quit waits for it, so the process isn't ended halfway through its file. */
     private var stateWork: kotlinx.coroutines.Job? = null
+    /** The pause menu ([PauseMenu]), on the bottom display or over the game; the game is held while it's up. */
+    private var menuScreen: PauseMenuScreen? = null
+    private var menuOverlay: PauseMenuView? = null
+    private var menuOpening = false
+    private var menuPage = PauseMenu.Page.MAIN
+    private var menuIndex = 0
+    private var menuInfo = PauseMenu.Info()
+    private var menuStickStep = 0
+    private val menuPictures = mutableMapOf<Int, android.graphics.Bitmap?>()
+    /** Fast-forward turned on in the menu (not held on R2): it stays on until turned off there. */
+    private var fastForwardOn = false
+    private val menuView: PauseMenuView? get() = menuScreen?.view ?: menuOverlay
     /** The Continue/Start question is up ([Resume]): the pad answers it, and leaving keeps nothing. */
     @Volatile private var resumeAsking = false
     private var resumeChoice = Resume.Choice.CONTINUE
@@ -1049,6 +1061,18 @@ class CoreActivity : ComponentActivity() {
      */
     /** The D-pad's hat and the left stick move the Continue/Start question's choice while it's up. */
     override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean {
+        // The pause menu: the hat and the left stick move up and down, once per push.
+        if (menuView != null) {
+            val y = event.getAxisValue(android.view.MotionEvent.AXIS_HAT_Y).takeIf { it != 0f } ?: event.getAxisValue(android.view.MotionEvent.AXIS_Y)
+            val step = when {
+                y <= -0.5f -> -1
+                y >= 0.5f -> 1
+                else -> 0
+            }
+            if (step != 0 && step != menuStickStep) moveMenu(step)
+            menuStickStep = step
+            return true
+        }
         if (resumeQuestion == null) return super.dispatchGenericMotionEvent(event)
         val x = event.getAxisValue(android.view.MotionEvent.AXIS_HAT_X).takeIf { it != 0f } ?: event.getAxisValue(android.view.MotionEvent.AXIS_X)
         val step = when {
@@ -1065,6 +1089,8 @@ class CoreActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val fallback = event.flags and KeyEvent.FLAG_FALLBACK != 0
         if (event.keyCode == KeyEvent.KEYCODE_BACK && backPress.onKey(event.action, event.repeatCount, fallback)) return true
+        // The pause menu takes the pad while it's up, Back included (it goes back a page).
+        if (menuView != null) return menuKey(event)
         // The Continue/Start question takes the pad while it's up; Back still closes the game.
         if (resumeQuestion != null && event.keyCode != KeyEvent.KEYCODE_BACK) return resumeKey(event)
         return super.dispatchKeyEvent(event)
@@ -1133,6 +1159,7 @@ class CoreActivity : ComponentActivity() {
 
     private fun startShortcut(shortcut: PadChords.Shortcut) {
         when (shortcut) {
+            PadChords.Shortcut.MENU -> openMenu()
             PadChords.Shortcut.QUIT -> quit()
             PadChords.Shortcut.SAVE_STATE -> if (stateWork?.isActive != true) stateWork = lifecycleScope.launch(Dispatchers.IO) { saveState() }
             PadChords.Shortcut.LOAD_STATE -> if (stateWork?.isActive != true) stateWork = lifecycleScope.launch(Dispatchers.IO) { loadState() }
@@ -1147,10 +1174,8 @@ class CoreActivity : ComponentActivity() {
     }
 
     private fun endShortcut(shortcut: PadChords.Shortcut) {
-        if (shortcut == PadChords.Shortcut.FAST_FORWARD && gameLoaded()) {
-            retroView.frameSpeed = 1
-            retroView.audioEnabled = true
-        }
+        // Let go of R2: back to the menu's fast-forward, on or off.
+        if (shortcut == PadChords.Shortcut.FAST_FORWARD && gameLoaded()) applyFastForward()
     }
 
     /**
@@ -1200,7 +1225,168 @@ class CoreActivity : ComponentActivity() {
         say(states.savedAt(slot)?.let { "$name · saved ${clock(it)}" } ?: "$name · empty", NOTE_MS)
     }
 
-    private fun slotName(slot: Int) = if (slot == SaveStates.BEFORE_LOAD) "Before the last load" else "Slot $slot"
+    private fun slotName(slot: Int) = when (slot) {
+        SaveStates.BEFORE_LOAD -> "Before the last load"
+        SaveStates.RESUME -> "Where you left off"
+        else -> "Slot $slot"
+    }
+
+    /** The game runs at the menu's fast-forward speed when it's on, muted, else as it is. */
+    private fun applyFastForward() {
+        retroView.frameSpeed = if (fastForwardOn) fastForward else 1
+        retroView.audioEnabled = !fastForwardOn
+    }
+
+    /** Opens the pause menu, holding the game: on the bottom display, or over the game when there's none. */
+    private fun openMenu() {
+        if (!gameLoaded() || failed || quitting || resumeQuestion != null || menuView != null || menuOpening) return
+        menuOpening = true
+        lifecycleScope.launch {
+            kotlinx.coroutines.withContext(Dispatchers.IO) { retroView.setHeld(true) }
+            menuInfo = kotlinx.coroutines.withContext(Dispatchers.IO) { menuInfoNow() }
+            menuPage = PauseMenu.Page.MAIN
+            menuIndex = 0
+            val display = LowerScreen.displayFor(this@CoreActivity)
+            if (display != null) {
+                menuScreen = PauseMenuScreen(this@CoreActivity, display).apply { show() }
+            } else {
+                menuOverlay = PauseMenuView(this@CoreActivity).also { root.addView(it, PauseMenuScreen.overlayParams()) }
+            }
+            menuOpening = false
+            drawMenu()
+            Log.i(TAG, "Pause menu open")
+        }
+    }
+
+    /** Closes the pause menu; the game goes on unless [release] is false (a load or a quit does that itself). */
+    private fun closeMenu(release: Boolean = true) {
+        menuScreen?.dismiss()
+        menuScreen = null
+        menuOverlay?.let { root.removeView(it) }
+        menuOverlay = null
+        menuPictures.clear()
+        retroView.requestFocus()
+        if (release) lifecycleScope.launch(Dispatchers.IO) { retroView.setHeld(false) }
+        Log.i(TAG, "Pause menu closed")
+    }
+
+    /** What the menu's rows say now: each state's time, fast-forward, the game's graphics and player choices. */
+    private fun menuInfoNow(): PauseMenu.Info {
+        val slots = (1..SaveStates.SLOTS) + SaveStates.BEFORE_LOAD + SaveStates.RESUME
+        val tuning = File(filesDir, "tuning")
+        val graphics = core.renderers?.let { axis -> axis.renderer(GameGraphics(tuning).choice(romId))?.label ?: "Automatic" }
+        val platform = intent.getStringExtra(EXTRA_PLATFORM).orEmpty()
+        val playsWith = PlayerChoice.options(platform).takeIf { it.size > 1 }?.let { options ->
+            val own = GamePlayers(tuning).choice(romId)
+            options.firstOrNull { it.value == own }?.label ?: "Automatic"
+        }
+        menuPictures.clear()
+        return PauseMenu.Info(
+            savedAt = slots.mapNotNull { slot -> states.savedAt(slot)?.let { slot to it } }.toMap(),
+            fastForward = fastForwardOn,
+            graphics = graphics,
+            playsWith = playsWith,
+        )
+    }
+
+    private fun menuRows() = PauseMenu.rows(menuPage, menuInfo, ::clock)
+
+    private fun drawMenu() {
+        val view = menuView ?: return
+        val rows = menuRows()
+        menuIndex = menuIndex.coerceIn(0, rows.size - 1)
+        val title = when (menuPage) {
+            PauseMenu.Page.MAIN -> "Paused"
+            PauseMenu.Page.SAVE -> "Save a state"
+            PauseMenu.Page.LOAD -> "Load a state"
+        }
+        view.show(title, rows, menuIndex, ::menuPicture) { index ->
+            menuIndex = index
+            pickMenu()
+        }
+    }
+
+    private fun menuPicture(slot: Int): android.graphics.Bitmap? = menuPictures.getOrPut(slot) {
+        states.picture(slot).takeIf { it.isFile }?.let { android.graphics.BitmapFactory.decodeFile(it.path) }
+    }
+
+    /** The pad while the menu is up: up and down move, the console's A picks, its B goes back, L2 closes. */
+    private fun menuKey(event: KeyEvent): Boolean {
+        // Keys let go keep the shortcuts' count of what's held (the menu opened on Select + L2).
+        if (event.action == KeyEvent.ACTION_UP) chords.key(event.keyCode, false)
+        if (event.action != KeyEvent.ACTION_DOWN) return true
+        val key = FaceButtons.map(event.keyCode, intent.getBooleanExtra(EXTRA_A_ON_RIGHT, false))
+        when (key) {
+            KeyEvent.KEYCODE_DPAD_UP -> moveMenu(-1)
+            KeyEvent.KEYCODE_DPAD_DOWN -> moveMenu(+1)
+            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER ->
+                if (event.repeatCount == 0) pickMenu()
+            KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK -> if (event.repeatCount == 0) menuAction(PauseMenu.Action.Back)
+            KeyEvent.KEYCODE_BUTTON_L2 -> if (event.repeatCount == 0) closeMenu()
+        }
+        return true
+    }
+
+    private fun moveMenu(step: Int) {
+        menuIndex = PauseMenu.move(menuRows(), menuIndex, step)
+        drawMenu()
+    }
+
+    private fun pickMenu() {
+        val row = menuRows().getOrNull(menuIndex)?.takeIf { it.enabled } ?: return
+        menuAction(row.action)
+    }
+
+    /** Does what a menu row says. */
+    private fun menuAction(action: PauseMenu.Action) {
+        if (menuView == null) return
+        PauseMenu.pageAfter(menuPage, action)?.let { page ->
+            menuPage = page
+            menuIndex = 0
+            return drawMenu()
+        }
+        when (action) {
+            PauseMenu.Action.Continue, PauseMenu.Action.Back -> closeMenu()
+            is PauseMenu.Action.Save -> if (stateWork?.isActive != true) stateWork = lifecycleScope.launch(Dispatchers.IO) {
+                slot = action.slot
+                saveState()
+                menuInfo = menuInfoNow()
+                runOnUiThread { drawMenu() }
+            }
+            is PauseMenu.Action.Load -> if (stateWork?.isActive != true) {
+                closeMenu(release = false)
+                stateWork = lifecycleScope.launch(Dispatchers.IO) {
+                    slot = action.slot
+                    loadState()
+                    retroView.setHeld(false)
+                }
+            }
+            PauseMenu.Action.FastForward -> {
+                fastForwardOn = !fastForwardOn
+                applyFastForward()
+                menuInfo = menuInfo.copy(fastForward = fastForwardOn)
+                drawMenu()
+            }
+            PauseMenu.Action.Graphics -> lifecycleScope.launch(Dispatchers.IO) {
+                val axis = core.renderers ?: return@launch
+                val graphics = GameGraphics(File(filesDir, "tuning"))
+                graphics.set(romId, RendererAxes.next(axis, graphics.choice(romId)))
+                menuInfo = menuInfoNow()
+                runOnUiThread { drawMenu() }
+            }
+            PauseMenu.Action.PlaysWith -> lifecycleScope.launch(Dispatchers.IO) {
+                val players = GamePlayers(File(filesDir, "tuning"))
+                players.set(romId, PlayerChoice.gameNext(intent.getStringExtra(EXTRA_PLATFORM).orEmpty(), players.choice(romId)))
+                menuInfo = menuInfoNow()
+                runOnUiThread { drawMenu() }
+            }
+            PauseMenu.Action.Quit -> {
+                closeMenu(release = false)
+                quit()
+            }
+            PauseMenu.Action.OpenSave, PauseMenu.Action.OpenLoad -> Unit
+        }
+    }
 
     private fun clock(at: Long): String =
         android.text.format.DateUtils.formatDateTime(this, at, android.text.format.DateUtils.FORMAT_SHOW_TIME or android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_ABBREV_MONTH)
@@ -1213,6 +1399,8 @@ class CoreActivity : ComponentActivity() {
             val state = retroView.serializeState()
             if (state.isEmpty()) "${core.displayName} can't save its state" else {
                 states.write(slot, state)
+                // The screen as it was, small, for the menu's slots.
+                frameRing.latest()?.let { runCatching { states.writePicture(slot, slotPicture(it)) } }
                 "Saved to slot $slot · ${clock(System.currentTimeMillis())}"
             }
         } catch (e: Exception) {
@@ -1221,6 +1409,14 @@ class CoreActivity : ComponentActivity() {
         }
         Log.i(TAG, note)
         runOnUiThread { say(note, NOTE_MS) }
+    }
+
+    /** A frame as a slot's picture: PNG, at most [SLOT_PICTURE_WIDTH] wide. */
+    private fun slotPicture(frame: app.genkan.anki.GifEncoder.Frame): ByteArray {
+        val full = android.graphics.Bitmap.createBitmap(frame.argb, frame.width, frame.height, android.graphics.Bitmap.Config.ARGB_8888)
+        val width = minOf(SLOT_PICTURE_WIDTH, frame.width)
+        val small = android.graphics.Bitmap.createScaledBitmap(full, width, maxOf(1, frame.height * width / frame.width), true)
+        return java.io.ByteArrayOutputStream().also { small.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
     }
 
     /**
@@ -1278,6 +1474,8 @@ class CoreActivity : ComponentActivity() {
         lowerScreen?.dismiss()
         lowerScreen = null
         unregisterActivityLifecycleCallbacks(pauseWatch)
+        menuScreen?.dismiss()
+        menuScreen = null
         super.onDestroy()
         if (::core.isInitialized) {
             runCatching { unbindService(connection) }
@@ -1440,6 +1638,8 @@ class CoreActivity : ComponentActivity() {
         private const val QUIT_RESUME_WAIT_MS = 15_000L
         /** How long a pause waits for the resume state to be taken (the game is paused after). */
         private const val PAUSE_RESUME_WAIT_MS = 1_500L
+        /** A slot's picture's width at most, in pixels. */
+        private const val SLOT_PICTURE_WIDTH = 320
         /** A pause this soon after the game came back has nothing new to keep. */
         private const val RESUMED_QUIET_MS = 5_000L
         /** How often the sound stream is looked at, for the note when it can't play. */
