@@ -34,7 +34,7 @@ class RenderersTest {
     fun `only the Vulkan renderers ask for Vulkan, and only cores with them are offered it`() {
         assertEquals(listOf("vulkan"), lrps2.renderers.filter { it.vulkan }.map { it.id })
         assertEquals(listOf("vulkan"), azahar.renderers.filter { it.vulkan }.map { it.id })
-        assertEquals(setOf("lrps2", "azahar_libretro", "ppsspp"), CoreCatalog.cores.filter { it.vulkan }.map { it.id }.toSet())
+        assertEquals(setOf("lrps2", "azahar_libretro", "ppsspp", "dolphin", "dolphin_wii"), CoreCatalog.cores.filter { it.vulkan }.map { it.id }.toSet())
     }
 
     @Test
@@ -120,5 +120,19 @@ class RenderersTest {
         assertEquals("gl", ppsspp.withoutVulkan(ppsspp.renderer("vulkan")!!).id)
         // Its tuning ladder stays about resolution.
         assertFalse(TuningLadders.of("ppsspp")!!.steps.any { "ppsspp_backend" in it.options })
+    }
+
+    @Test
+    fun `GameCube and Wii draw with GL by default and Vulkan to choose, by the context offered`() {
+        for (id in listOf("dolphin", "dolphin_wii")) {
+            val dolphin = CoreCatalog.cores.single { it.id == id }
+            val axis = dolphin.renderers!!
+            assertEquals(listOf("GL", "Vulkan"), axis.renderers.map { it.label })
+            assertEquals("gl", axis.default.id)
+            // No option: the context decides, and the renderer stays "Hardware".
+            assertTrue(axis.renderers.all { it.options.isEmpty() })
+            assertEquals("Hardware", dolphin.variables["dolphin_renderer"])
+            assertEquals("gl", axis.withoutVulkan(axis.renderer("vulkan")!!).id)
+        }
     }
 }

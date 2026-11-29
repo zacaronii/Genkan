@@ -126,6 +126,17 @@ object CoreCatalog {
     /** libretro's RETRO_DEVICE_JOYPAD. */
     const val RETRO_DEVICE_JOYPAD = 1
 
+    // Dolphin draws with the context it's offered (its libretro Video.cpp): OpenGL ES, as it always
+    // has here, or Vulkan to choose for a game. Its "Hardware" renderer stays either way.
+    private val DOLPHIN_RENDERERS = RendererAxis(
+        renderers = listOf(
+            Renderer("gl", "GL"),
+            Renderer("vulkan", "Vulkan", vulkan = true),
+        ),
+        defaultId = "gl",
+        fallbackId = "gl",
+    )
+
     val cores: List<CoreDef> = listOf(
         CoreDef(
             id = "mgba", displayName = "mGBA", library = "libmgba_libretro_android.so",
@@ -376,6 +387,7 @@ object CoreCatalog {
         CoreDef(
             id = "dolphin", displayName = "Dolphin", library = "libdolphin_libretro_android.so",
             platforms = setOf("ngc"),
+            renderers = DOLPHIN_RENDERERS,
             // Measured on the Thor: a steady 60 fps at the native resolution with the GL renderer
             // (Dolphin's software renderer crashes on start). Fastmem stays at its default, on.
             variables = mapOf("dolphin_renderer" to "Hardware", "dolphin_efb_scale" to "1"),
@@ -397,6 +409,7 @@ object CoreCatalog {
             // The same core and library as the GameCube's: Dolphin plays a Wii disc as one.
             id = "dolphin_wii", displayName = "Dolphin", library = "libdolphin_libretro_android.so",
             platforms = setOf("wii"),
+            renderers = DOLPHIN_RENDERERS,
             variables = mapOf(
                 "dolphin_renderer" to "Hardware", "dolphin_efb_scale" to "1",
                 // A Wiimote with a Nunchuk, the controller most games play with, and those for the

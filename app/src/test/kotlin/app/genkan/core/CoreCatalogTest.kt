@@ -217,7 +217,7 @@ class CoreCatalogTest {
         assertEquals("Auto", axis.assignment(axis.renderer("gl")!!)["pcsx2_renderer"])
         // The cores offered Vulkan: LRPS2, Azahar and PPSSPP.
         assertTrue(ps2.vulkan)
-        assertEquals(setOf("lrps2", "azahar_libretro", "ppsspp"), CoreCatalog.cores.filter { it.vulkan }.map { it.id }.toSet())
+        assertEquals(setOf("lrps2", "azahar_libretro", "ppsspp", "dolphin", "dolphin_wii"), CoreCatalog.cores.filter { it.vulkan }.map { it.id }.toSet())
         listOf("game.chd", "game.iso", "game.cso", "games.m3u").forEach { assertTrue(it, ps2.takes(it)) }
         assertFalse(ps2.takes("game.zip"))
         assertEquals(0L, ps2.ramBase)
