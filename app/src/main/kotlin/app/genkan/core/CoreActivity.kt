@@ -144,7 +144,7 @@ class CoreActivity : ComponentActivity() {
         tuningStep = ladder?.let { it.step(intent.getStringExtra(EXTRA_TUNING_STEP))?.id ?: it.defaultId }
         // The learner, which moves a hot game a step lighter, stays off on Vulkan: the next step is
         // Software, which runs hotter (TuningLadders' lrps2).
-        vulkan = def.vulkan && ladder?.step(tuningStep)?.vulkan == true && !intent.getBooleanExtra(EXTRA_NO_VULKAN, false)
+        vulkan = (def.vulkan && ladder?.step(tuningStep)?.vulkan == true || citraExperiment()["citra_graphics_api"] == "Vulkan") && !intent.getBooleanExtra(EXTRA_NO_VULKAN, false)
         val learns = intent.getBooleanExtra(EXTRA_LEARN, false) && ladder?.step(tuningStep)?.vulkan != true
         // The options the owner set (OptionPins): over the step's, and out of the learner's reach.
         pins = OptionPins.decode(intent.getStringExtra(EXTRA_PINS))
