@@ -41,6 +41,6 @@ class GameTuning @Inject constructor(
         val axis = def.renderers ?: return null
         val release = releaseId ?: ids.idFor(romId).first()
         val bundled = release?.let { catalog.cachedEntry(it)?.tuning?.get(def.tuning) }
-        return RendererAxes.resolve(axis, graphics.choice(romId), store.override(romId)?.step, bundled?.step)
+        return RendererAxes.resolve(axis, graphics.choice(romId), store.override(romId)?.step, bundled?.step, graphics.vulkanFailedAt(romId))
     }
 }

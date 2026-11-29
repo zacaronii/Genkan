@@ -36,4 +36,19 @@ class GameGraphicsTest {
 
 
 
+
+    @Test
+    fun `a Vulkan failure is kept per game, and choosing the game's Graphics again forgets it`() {
+        val dir = File(folder.root, "tuning")
+        val graphics = GameGraphics(dir)
+        assertNull(graphics.vulkanFailedAt(7))
+        graphics.vulkanFailed(7, 1234L)
+        assertEquals(1234L, GameGraphics(dir).vulkanFailedAt(7))
+        assertNull(GameGraphics(dir).vulkanFailedAt(8))
+        // Its own file: the choices are untouched.
+        assertNull(GameGraphics(dir).choice(7))
+        GameGraphics(dir).set(7, "vulkan")
+        assertNull(GameGraphics(dir).vulkanFailedAt(7))
+        assertEquals("vulkan", GameGraphics(dir).choice(7))
+    }
 }

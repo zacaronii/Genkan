@@ -94,4 +94,19 @@ class RenderersTest {
         assertNull(TuningLadders.of("lrps2"))
         assertNull(TuningLadders.of("azahar_libretro"))
     }
+
+    @Test
+    fun `a game Vulkan failed for starts on the fallback, whatever chose Vulkan, and says when`() {
+        val at = 1_796_000_000_000L
+        val failed = RendererAxes.resolve(azahar, chosen = null, vulkanFailedAt = at)
+        assertEquals("gl", failed.renderer.id)
+        assertEquals(Source.DEFAULT, failed.source)
+        assertEquals(at, failed.vulkanFailedAt)
+        // Vulkan chosen before the failure gives way too, until the game's Graphics is chosen again.
+        assertEquals("gl", RendererAxes.resolve(azahar, chosen = "vulkan", vulkanFailedAt = at).renderer.id)
+        // A renderer that isn't Vulkan isn't touched, nor is a game with no failure.
+        assertEquals("software", RendererAxes.resolve(lrps2, chosen = "software", vulkanFailedAt = at).renderer.id)
+        assertNull(RendererAxes.resolve(lrps2, chosen = "software", vulkanFailedAt = at).vulkanFailedAt)
+        assertEquals("vulkan", RendererAxes.resolve(azahar, chosen = null).renderer.id)
+    }
 }

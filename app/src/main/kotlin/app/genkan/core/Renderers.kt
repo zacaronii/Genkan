@@ -48,8 +48,11 @@ data class RendererAxis(
     fun assignment(renderer: Renderer): Map<String, String> = defaults + renderer.options
 }
 
-/** Which renderer a game draws with, and where it came from (the same sources as a tuning step). */
-data class ResolvedRenderer(val renderer: Renderer, val source: ResolvedTuning.Source)
+/**
+ * Which renderer a game draws with, and where it came from (the same sources as a tuning step);
+ * [vulkanFailedAt] when it's the fallback because Vulkan failed for the game then.
+ */
+data class ResolvedRenderer(val renderer: Renderer, val source: ResolvedTuning.Source, val vulkanFailedAt: Long? = null)
 
 object RendererAxes {
     /**
@@ -58,11 +61,21 @@ object RendererAxes {
      * names a renderer (before renderers had an axis of their own, they were tuning steps, and a
      * step kept then still counts), then the default.
      */
-    fun resolve(axis: RendererAxis, chosen: String?, override: String? = null, bundled: String? = null): ResolvedRenderer {
-        axis.renderer(chosen)?.let { return ResolvedRenderer(it, ResolvedTuning.Source.CHOSEN) }
-        axis.renderer(override)?.let { return ResolvedRenderer(it, ResolvedTuning.Source.OVERRIDE) }
-        axis.renderer(bundled)?.let { return ResolvedRenderer(it, ResolvedTuning.Source.CATALOG) }
-        return ResolvedRenderer(axis.default, ResolvedTuning.Source.DEFAULT)
+    fun resolve(
+        axis: RendererAxis,
+        chosen: String?,
+        override: String? = null,
+        bundled: String? = null,
+        vulkanFailedAt: Long? = null,
+    ): ResolvedRenderer {
+        val picked = axis.renderer(chosen)?.let { ResolvedRenderer(it, ResolvedTuning.Source.CHOSEN) }
+            ?: axis.renderer(override)?.let { ResolvedRenderer(it, ResolvedTuning.Source.OVERRIDE) }
+            ?: axis.renderer(bundled)?.let { ResolvedRenderer(it, ResolvedTuning.Source.CATALOG) }
+            ?: ResolvedRenderer(axis.default, ResolvedTuning.Source.DEFAULT)
+        // Vulkan failed for the game (GameGraphics): it starts on the fallback, not on a failed start
+        // again, until its Graphics is chosen again.
+        if (picked.renderer.vulkan && vulkanFailedAt != null) return ResolvedRenderer(axis.fallback, picked.source, vulkanFailedAt)
+        return picked
     }
 
     /** The choice after [current] on [axis]: Automatic, then each renderer in turn, then Automatic again. */

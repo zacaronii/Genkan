@@ -125,6 +125,8 @@ import javax.inject.Inject
  *   adb shell am broadcast -a app.genkan.debug.CORE -n app.genkan/.debug.DictionaryDebugReceiver --es platform ps2 --es core lrps2
  * (plays the console's games with that core, as Settings › Screen look and sound › Plays with does, and kept;
  *  --es core external: its emulator app (ARMSX2 for the PS2); no core: its first core again)
+ *   adb shell am broadcast -a app.genkan.debug.VULKAN_FAILED -n app.genkan/.debug.DictionaryDebugReceiver --el rom ID
+ * (keeps a Vulkan failure for a game as a real one would: it starts on its core's fallback until its Graphics is chosen again)
  *   adb shell am broadcast -a app.genkan.debug.DOWNLOAD -n app.genkan/.debug.DictionaryDebugReceiver --el rom ID
  * (downloads one game from the library, as choosing it in the grid does)
  *   adb shell am broadcast -a app.genkan.debug.LAUNCH -n app.genkan/.debug.DictionaryDebugReceiver --el rom ID
@@ -225,6 +227,11 @@ class DictionaryDebugReceiver : BroadcastReceiver() {
                             gameGraphics.set(rom, wanted)
                             Log.i(TAG, "Graphics for rom $rom: ${wanted ?: "automatic"}")
                         }
+                    }
+                    "app.genkan.debug.VULKAN_FAILED" -> {
+                        val rom = intent.getLongExtra("rom", 0)
+                        gameGraphics.vulkanFailed(rom, System.currentTimeMillis())
+                        Log.i(TAG, "Vulkan failure kept for rom $rom")
                     }
                     "app.genkan.debug.DOWNLOAD" -> {
                         val game = database.library().game(intent.getLongExtra("rom", 0))
@@ -533,6 +540,7 @@ class DictionaryDebugReceiver : BroadcastReceiver() {
             "app.genkan.debug.TEST_MODE",
             "app.genkan.debug.CORE",
             "app.genkan.debug.GRAPHICS",
+            "app.genkan.debug.VULKAN_FAILED",
             "app.genkan.debug.OPTION",
             "app.genkan.debug.TUNING",
             "app.genkan.debug.TUNING_STEP",

@@ -37,7 +37,8 @@ object GameSettings {
         drawing: ResolvedRenderer? = null,
     ): List<SettingRow> = buildList {
         if (def.renderers != null && drawing != null) {
-            add(SettingRow(GRAPHICS, "Graphics", drawing.renderer.label, stepSource(drawing.source)))
+            val label = drawing.vulkanFailedAt?.let { failedLabel(drawing.renderer.label, it) } ?: drawing.renderer.label
+            add(SettingRow(GRAPHICS, "Graphics", label, stepSource(drawing.source)))
         }
         for (option in options) {
             val stepped = resolved?.takeIf { it.source != ResolvedTuning.Source.DEFAULT && option.key in it.step.options }
@@ -51,6 +52,12 @@ object GameSettings {
             }
             add(SettingRow(option.key, option.label, option.labelOf(value), source))
         }
+    }
+
+    /** "GL (Vulkan failed on Nov 29)": the fallback drawn with since Vulkan failed for the game at [at]. */
+    fun failedLabel(label: String, at: Long, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
+        val day = java.time.Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
+        return "$label (Vulkan failed on ${java.time.format.DateTimeFormatter.ofPattern("MMM d", java.util.Locale.ENGLISH).format(day)})"
     }
 
     private fun stepSource(source: ResolvedTuning.Source): SettingSource = when (source) {

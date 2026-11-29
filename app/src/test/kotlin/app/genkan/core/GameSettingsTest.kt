@@ -2,6 +2,7 @@ package app.genkan.core
 
 import app.genkan.core.ResolvedTuning.Source
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GameSettingsTest {
@@ -42,5 +43,14 @@ class GameSettingsTest {
         assertEquals(SettingSource.CONSOLE, GameSettings.rows(gc, dolphin, learned, listOf(efb), mapOf("dolphin_efb_scale" to "1"), emptyMap()).single().source)
         // Dolphin has no choice of renderers: no Graphics row.
         assertEquals(listOf("dolphin_efb_scale"), GameSettings.rows(gc, dolphin, learned, listOf(efb), emptyMap(), emptyMap()).map { it.key })
+    }
+
+    @Test
+    fun `the renderer's row says when Vulkan failed for the game`() {
+        val at = java.time.LocalDate.of(2026, 11, 29).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+        assertEquals("GL (Vulkan failed on Nov 29)", GameSettings.failedLabel("GL", at, java.time.ZoneOffset.UTC))
+        val row = GameSettings.rows(ps2, null, null, options, emptyMap(), emptyMap(), ResolvedRenderer(lrps2.renderer("gl")!!, Source.DEFAULT, at))
+            .single { it.key == GameSettings.GRAPHICS }
+        assertTrue(row.value.startsWith("GL (Vulkan failed on "))
     }
 }

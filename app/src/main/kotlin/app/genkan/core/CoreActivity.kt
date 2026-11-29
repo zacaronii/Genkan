@@ -279,7 +279,9 @@ class CoreActivity : ComponentActivity() {
         if (vulkan) {
             lifecycleScope.launch {
                 retroView.getGLRetroEvents().first { it == GLRetroEvents.FrameRendered }
-                Log.i(TAG, "Renderer: ${if (retroView.usesVulkan()) "Vulkan" else "GL (Vulkan refused)"}")
+                val refused = !retroView.usesVulkan()
+                Log.i(TAG, "Renderer: ${if (refused) "GL (Vulkan refused)" else "Vulkan"}")
+                if (refused) rememberVulkanFailure()
             }
         }
         logOutputs()
@@ -391,6 +393,7 @@ class CoreActivity : ComponentActivity() {
         quitting = true
         failed = true
         Log.w(TAG, "Vulkan failed: starting again on GL")
+        rememberVulkanFailure()
         say(PlayerMessages.VULKAN_RESTART)
         val again = Intent(intent).putExtra(EXTRA_NO_VULKAN, true)
         val asked = try {
@@ -404,6 +407,17 @@ class CoreActivity : ComponentActivity() {
             delay(FAIL_SHOW_MS)
             finish()
         }
+    }
+
+    /**
+     * Vulkan failed for this game for real (not forced by a debug build's switch): its next start
+     * draws with its core's fallback until its Graphics is chosen again (GameGraphics).
+     */
+    private fun rememberVulkanFailure() {
+        if (switches.vulkanFailure != 0 || romId <= 0) return
+        runCatching { GameGraphics(File(filesDir, "tuning")).vulkanFailed(romId, System.currentTimeMillis()) }
+            .onFailure { Log.w(TAG, "Couldn't keep the Vulkan failure: $it") }
+        Log.i(TAG, "Vulkan failure kept for rom $romId")
     }
 
     /** The game can't be played: says why, then closes. Nothing is saved: nothing was played. */
