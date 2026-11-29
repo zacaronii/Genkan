@@ -37,6 +37,7 @@
 #include "renderers/renderer.h"
 #include "fpssync.h"
 #include "audiopace.h"
+#include "framesorigin.h"
 #include "input.h"
 #include "rumble.h"
 #include "shadermanager.h"
@@ -116,6 +117,8 @@ public:
      * frame before) mapped and kept. The tap's frame is a frame behind.
      */
     void keepGlFrame(unsigned width, unsigned height);
+    /** Genkan: whether hardware frames start at the bottom as drawn and copied (framesorigin.h). */
+    bool framesFromBottom();
     /** The pixel buffers' GL names, the next one's index, and the size and readiness of each. */
     GLuint glFramePixels[2] = { 0, 0 };
     int glFrameNext = 0;

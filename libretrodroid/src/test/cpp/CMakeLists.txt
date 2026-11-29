@@ -29,6 +29,10 @@ target_include_directories(pointer_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../.
 add_executable(game_id_test game_id_test.cpp)
 target_include_directories(game_id_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../main/cpp)
 
+# Where a hardware frame's rows start, and when a Vulkan frame is copied (src/main/cpp/framesorigin.h).
+add_executable(frames_origin_test frames_origin_test.cpp)
+target_include_directories(frames_origin_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../main/cpp)
+
 # When the frame loop holds a core back by how far its sound is ahead (src/main/cpp/audiopace.h).
 add_executable(audio_pace_test audio_pace_test.cpp)
 target_include_directories(audio_pace_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../main/cpp)

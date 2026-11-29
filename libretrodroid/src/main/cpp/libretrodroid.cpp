@@ -228,7 +228,7 @@ void LibretroDroid::onSurfaceCreated() {
     auto newVideo = new Video(
         renderingOptions,
         fragmentShaderConfig,
-        Environment::getInstance().isBottomLeftOrigin(),
+        framesFromBottom(),
         Environment::getInstance().getScreenRotation(),
         skipDuplicateFrames,
         immersiveModeEnabled,
@@ -593,6 +593,11 @@ void LibretroDroid::forgetGlFrames() {
     glFrameNext = 0;
 }
 
+bool LibretroDroid::framesFromBottom() {
+    auto &tap = GenkanTap::getInstance();
+    return libretrodroid::framesFromBottom(Environment::getInstance().isBottomLeftOrigin(), VulkanBridge::getInstance().isAccepted(), tap.isSplitScreens(), tap.isLowerOnTop());
+}
+
 float LibretroDroid::getAspectRatio() {
     float gameAspectRatio = Environment::getInstance().retrieveGameSpecificAspectRatio();
     float ratio = gameAspectRatio > 0 ? gameAspectRatio : defaultAspectRatio;
@@ -644,14 +649,22 @@ void LibretroDroid::handleVideoRefresh(
     videoCallbackThisStep = true;
     if (video) {
         auto &tap = GenkanTap::getInstance();
+        bool presented = false;
         if (tap.isSplitScreens() && data != nullptr && data != RETRO_HW_FRAME_BUFFER_VALID) {
             // Genkan: the lower screen goes to the other display; this one draws the upper.
             tap.keepFrame(data, width, height, pitch, static_cast<retro_pixel_format>(Environment::getInstance().getPixelFormat()));
             height /= 2;
         } else if (tap.isSplitScreens() && tap.isLowerOnTop() && data == RETRO_HW_FRAME_BUFFER_VALID) {
-            // Genkan: a GL core's stacked frame, its lower screen drawn first (a 3DS's, swapped). It's
-            // read back whole for the other display (and a snapshot's screen); the first half of its
-            // rows from the origin, the frame's bottom half, is the upper screen this one draws.
+            // Genkan: a hardware core's stacked frame, its lower screen drawn first (a 3DS's, swapped).
+            // It's read back whole for the other display (and a snapshot's screen); the first half of
+            // its rows from the origin, the frame's bottom half, is the upper screen this one draws. A
+            // Vulkan frame is copied into the GL framebuffer first, whole and turned to GL's
+            // orientation (framesorigin.h).
+            auto &bridge = VulkanBridge::getInstance();
+            if (presentsBeforeReadback(bridge.isAccepted(), true, true)) {
+                bridge.present(width, height, (GLuint) video->getCurrentFramebuffer(), framesFromBottom());
+                presented = true;
+            }
             keepGlFrame(width, height);
             height /= 2;
         } else if (data != nullptr && data != RETRO_HW_FRAME_BUFFER_VALID && tap.takeFrameRequest()) {
@@ -663,8 +676,8 @@ void LibretroDroid::handleVideoRefresh(
         // Genkan: a Vulkan core's frame is copied into the framebuffer the GL path draws from, once
         // it has grown to the frame's size (vulkanbridge.h). A failure ends the game after the run.
         auto &vulkan = VulkanBridge::getInstance();
-        if (data == RETRO_HW_FRAME_BUFFER_VALID && vulkan.isAccepted()) {
-            vulkan.present(width, height, (GLuint) video->getCurrentFramebuffer(), Environment::getInstance().isBottomLeftOrigin());
+        if (data == RETRO_HW_FRAME_BUFFER_VALID && vulkan.isAccepted() && !presented) {
+            vulkan.present(width, height, (GLuint) video->getCurrentFramebuffer(), framesFromBottom());
         }
 
         if (video->rendersInVideoCallback()) {

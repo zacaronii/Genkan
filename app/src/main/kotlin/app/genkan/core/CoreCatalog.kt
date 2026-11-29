@@ -302,18 +302,18 @@ object CoreCatalog {
             // 3DS stays with the Azahar app until the owner chooses this in Settings.
             id = "azahar_libretro", displayName = "Azahar", library = "libazahar_libretro_android.so",
             platforms = setOf("3ds"),
-            // OpenGL ES: "Auto" asks the frontend for its preferred context, which answers Vulkan, and
-            // the core is given GL (Vulkan only on a ladder step that asks for it): it can't load then.
+            // Its renderer is its ladder's step (TuningLadders: Vulkan, or GL), never "Auto": that asks
+            // the frontend for its preferred context, and the context given is the step's.
             // Its screens stacked, the lower (touch) one first: the half from the framebuffer's origin is
             // then the upper screen, drawn on the top display, and the lower one is read back for the
             // bottom display (lowerOnTop). The right stick is the C-stick alone: touches are the bottom
             // display's, not a cursor's.
             variables = mapOf(
-                "citra_graphics_api" to "OpenGL",
                 "citra_layout_option" to "default",
                 "citra_swap_screen" to "Bottom",
                 "citra_analog_function" to "c_stick",
             ),
+            vulkan = true,
             splitScreens = true,
             lowerOnTop = true,
             // The lower screen is 320 wide, centred in the 400 of the upper one.
