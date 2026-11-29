@@ -608,7 +608,7 @@ val buildFlycast = tasks.register<BuildCmakeCore>("buildFlycast") {
  * only where libretrodroid offers it: its ladder's Vulkan step, see vulkanbridge.h) and Genkan's
  * patches. The PS2's own player unless ARMSX2 is chosen. See NOTICE.
  */
-val lrps2Commit = "4d2c5d0904c339fd18252574e010fbf38d1b1929"
+val lrps2Commit = "10035cca6448a79c7ba3486f72cb0c19e5d7c220"
 
 val buildLrps2 = tasks.register<BuildCmakeCore>("buildLrps2") {
     commit.set(lrps2Commit)
