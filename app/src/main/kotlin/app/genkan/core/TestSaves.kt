@@ -5,7 +5,8 @@ import java.io.File
 /**
  * Where a test play (TestMode: a device round's) keeps what it writes: a scratch folder of
  * Genkan's own, never the owner's saves. The game's battery save and its save states are copied in
- * when it starts, so it plays and loads as it would; nothing is ever copied back, so a test play
+ * when it starts, so it plays and loads as it would (with the last test play's own resume state, so
+ * Continue can be tried); nothing is ever copied back, so a test play
  * that saves, crashes or ends any other way leaves the real files as they were. A core's own
  * saves folder (a memory card's, a memory stick's) starts empty there.
  */
@@ -37,7 +38,10 @@ object TestSaves {
      * False when anything fails: the test play then doesn't start, rather than writing to [real].
      */
     fun prepare(real: Paths, scratch: Paths): Boolean = runCatching {
-        // Fresh each start: what a test play wrote before is nothing to this one.
+        // Where the last test play of the game was left (its resume state, SaveStates.RESUME) is
+        // carried to this one, so Continue can be tried; it never leaves the scratch.
+        val resume = File(scratch.statesDirectory, RESUME_FILE).takeIf { it.isFile }?.readBytes()
+        // Fresh each start otherwise: what a test play wrote before is nothing to this one.
         for (dir in listOf(scratch.saveFile.parentFile!!, scratch.savesDirectory, scratch.statesDirectory)) {
             if (dir.exists() && !dir.deleteRecursively()) return false
             if (!dir.mkdirs()) return false
@@ -46,8 +50,12 @@ object TestSaves {
         if (real.statesDirectory.isDirectory) {
             real.statesDirectory.listFiles()?.filter { it.isFile }?.forEach { it.copyTo(File(scratch.statesDirectory, it.name), overwrite = true) }
         }
+        resume?.let { File(scratch.statesDirectory, RESUME_FILE).writeBytes(it) }
         true
     }.getOrDefault(false)
+
+    /** The resume state's file name (SaveStates.file(SaveStates.RESUME)). */
+    private const val RESUME_FILE = "resume.state.gz"
 
     /** Deletes every test play's scratch: TestMode turned off. */
     fun clear(root: File) {
