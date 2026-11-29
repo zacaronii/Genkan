@@ -113,4 +113,16 @@ class ResumeTest {
         assertFalse(SaveStates(realStates, "core").file(SaveStates.RESUME).exists())
         assertEquals(SaveStates(realStates, "core").file(SaveStates.RESUME).name, SaveStates(scratch.statesDirectory, "core").file(SaveStates.RESUME).name)
     }
+
+    @Test
+    fun `a test play's copies keep their save times`() {
+        val realStates = File(folder.root, "real/states").apply { mkdirs() }
+        SaveStates(realStates, "core").write(1, byteArrayOf(1))
+        val at = 1_700_000_000_000L
+        SaveStates(realStates, "core").file(1).setLastModified(at)
+        val real = TestSaves.Paths(File(folder.root, "real/battery/game.srm"), File(folder.root, "real/saves"), realStates)
+        val scratch = TestSaves.redirect(File(folder.root, "test-saves"), "core", "42", real)
+        assertTrue(TestSaves.prepare(real, scratch))
+        assertEquals(at, SaveStates(scratch.statesDirectory, "core").savedAt(1))
+    }
 }
