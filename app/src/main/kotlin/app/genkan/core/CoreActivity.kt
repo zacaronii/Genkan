@@ -224,7 +224,7 @@ class CoreActivity : ComponentActivity() {
             savesDirectory = CoreSaves.directoryFor(def, File(filesDir, "saves/${def.id}")).apply { mkdirs() }.absolutePath
             val controller = wiiControllerOf(def)
             wiiController = controller[WiiController.OPTION] ?: def.variables[WiiController.OPTION]
-            variables = (def.variables + controller + (tuningStep?.let { TuningLadders.of(def.tuning)?.assignment(it) } ?: emptyMap()) + pins)
+            variables = (def.variables + controller + (tuningStep?.let { TuningLadders.of(def.tuning)?.assignment(it) } ?: emptyMap()) + pins + citraExperiment())
                 .map { (key, value) -> Variable(key, value) }.toTypedArray()
             portDevices = def.portDevices.toIntArray()
             sticksOnly = def.sticksOnly
@@ -1235,4 +1235,13 @@ internal class BackPress(private val closedOnBottom: () -> Boolean) {
         }
         return taken
     }
+
+/** Experiment only (never pushed): debug.genkan.citra = "key=value,key=value" over the core's variables. */
+private fun citraExperiment(): Map<String, String> {
+    val raw = runCatching { Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, "debug.genkan.citra") as String }.getOrDefault("")
+    return raw.split(',').mapNotNull { it.split('=', limit = 2).takeIf { p -> p.size == 2 && p[0].isNotBlank() } }
+        .associate { (k, v) -> k.trim() to v.trim() }
+        .also { if (it.isNotEmpty()) android.util.Log.i("CitraExp", "Experiment options: $it") }
+}
+
 }
