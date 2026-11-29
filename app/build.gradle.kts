@@ -584,12 +584,16 @@ val buildFlycast = tasks.register<BuildCmakeCore>("buildFlycast") {
     abi.set("arm64-v8a")
     cmakeArgs.set(
         listOf(
-            "-DLIBRETRO=ON", "-DUSE_GLES=ON", "-DUSE_VULKAN=OFF", "-DUSE_BREAKPAD=OFF", "-DUSE_LUA=OFF",
+            "-DLIBRETRO=ON", "-DUSE_GLES=ON", "-DUSE_VULKAN=ON", "-DUSE_BREAKPAD=OFF", "-DUSE_LUA=OFF",
             "-DUSE_OPENMP=OFF", "-DANDROID_PLATFORM=android-33",
         ),
     )
     target.set("flycast_libretro")
-    externals.set(listOf("core/deps/asio", "core/deps/libchdr", "core/deps/tinygettext", "core/deps/xbyak"))
+    // The frontend's required device extensions honoured (patches/flycast).
+    patches.from(rootProject.fileTree("patches/flycast") { include("*.patch") })
+    // Built with Vulkan since GL/Vulkan per game: not the commit's earlier GL-only build.
+    buildTag.set("-vk")
+    externals.set(listOf("core/deps/asio", "core/deps/libchdr", "core/deps/tinygettext", "core/deps/xbyak", "core/deps/Vulkan-Headers", "core/deps/VulkanMemoryAllocator", "core/deps/glslang"))
     ndkDir.set(androidComponents.sdkComponents.ndkDirectory)
     cmakeDir.set(androidComponents.sdkComponents.sdkDirectory.map { it.dir("cmake/3.31.6/bin") })
     cacheDir.set(rootProject.layout.projectDirectory.dir(".gradle/cores"))

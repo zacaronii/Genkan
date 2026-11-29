@@ -34,7 +34,7 @@ class RenderersTest {
     fun `only the Vulkan renderers ask for Vulkan, and only cores with them are offered it`() {
         assertEquals(listOf("vulkan"), lrps2.renderers.filter { it.vulkan }.map { it.id })
         assertEquals(listOf("vulkan"), azahar.renderers.filter { it.vulkan }.map { it.id })
-        assertEquals(setOf("lrps2", "azahar_libretro", "ppsspp", "dolphin", "dolphin_wii"), CoreCatalog.cores.filter { it.vulkan }.map { it.id }.toSet())
+        assertEquals(setOf("lrps2", "azahar_libretro", "ppsspp", "dolphin", "dolphin_wii", "flycast"), CoreCatalog.cores.filter { it.vulkan }.map { it.id }.toSet())
     }
 
     @Test
@@ -134,5 +134,14 @@ class RenderersTest {
             assertEquals("Hardware", dolphin.variables["dolphin_renderer"])
             assertEquals("gl", axis.withoutVulkan(axis.renderer("vulkan")!!).id)
         }
+    }
+
+    @Test
+    fun `the Dreamcast draws with GL by default and Vulkan to choose, by the context offered`() {
+        val axis = CoreCatalog.cores.single { it.id == "flycast" }.renderers!!
+        assertEquals(listOf("GL", "Vulkan"), axis.renderers.map { it.label })
+        assertEquals("gl", axis.default.id)
+        assertTrue(axis.renderers.all { it.options.isEmpty() })
+        assertEquals("gl", axis.withoutVulkan(axis.renderer("vulkan")!!).id)
     }
 }

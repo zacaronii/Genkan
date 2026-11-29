@@ -276,6 +276,16 @@ object CoreCatalog {
         CoreDef(
             id = "flycast", displayName = "Flycast", library = "libflycast_libretro_android.so",
             platforms = setOf("dc"),
+            // Flycast draws with the context it's offered: OpenGL ES by default, as it always has here,
+            // or Vulkan to choose for a game (built with it: buildFlycast's -DUSE_VULKAN=ON).
+            renderers = RendererAxis(
+                renderers = listOf(
+                    Renderer("gl", "GL"),
+                    Renderer("vulkan", "Vulkan", vulkan = true),
+                ),
+                defaultId = "gl",
+                fallbackId = "gl",
+            ),
             variables = mapOf(
                 // A Japanese console: its BIOS's language and the region discs see.
                 "reicast_region" to "Japan",
