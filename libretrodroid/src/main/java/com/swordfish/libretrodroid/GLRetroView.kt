@@ -177,10 +177,14 @@ class GLRetroView(
     }
 
     /** Genkan: holds the game (a pause menu is up) or lets it go; on the emulation thread, between steps. */
+    // Genkan: safe from any thread, it runs on the emulation thread (lint infers a View's methods are UI-only).
+    @androidx.annotation.AnyThread
     fun setHeld(held: Boolean) {
         runOnEmulationThread(true) { LibretroDroid.setHeld(held) }
     }
 
+    // Genkan: safe from any thread, it runs on the emulation thread (lint infers a View's methods are UI-only).
+    @androidx.annotation.AnyThread
     fun serializeState(useEmulationThread: Boolean = true): ByteArray {
         return runOnEmulationThread(useEmulationThread) {
             LibretroDroid.serializeState()
@@ -193,12 +197,16 @@ class GLRetroView(
         }
     }
 
+    // Genkan: safe from any thread, it runs on the emulation thread (lint infers a View's methods are UI-only).
+    @androidx.annotation.AnyThread
     fun unserializeState(data: ByteArray, useEmulationThread: Boolean = true): Boolean {
         return runOnEmulationThread(useEmulationThread) {
             LibretroDroid.unserializeState(data)
         }
     }
 
+    // Genkan: safe from any thread, it runs on the emulation thread (lint infers a View's methods are UI-only).
+    @androidx.annotation.AnyThread
     fun serializeSRAM(useEmulationThread: Boolean = true): ByteArray {
         return runOnEmulationThread(useEmulationThread) {
             LibretroDroid.serializeSRAM()
@@ -506,6 +514,10 @@ class GLRetroView(
         }
     }
 
+    // Genkan: GLSurfaceView.queueEvent may be called from any thread (as its documentation says);
+    // lint infers a View's methods are UI-only.
+    @android.annotation.SuppressLint("ThreadConstraint")
+    @androidx.annotation.AnyThread
     private fun <T> runOnEmulationThread(useEmulationThread: Boolean, block: () -> T): T {
         if (!useEmulationThread || Thread.currentThread().name.startsWith("GLThread")) {
             return block()

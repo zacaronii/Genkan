@@ -1161,7 +1161,10 @@ class CoreActivity : ComponentActivity() {
         when (shortcut) {
             PadChords.Shortcut.MENU -> openMenu()
             PadChords.Shortcut.QUIT -> quit()
-            PadChords.Shortcut.SAVE_STATE -> if (stateWork?.isActive != true) stateWork = lifecycleScope.launch(Dispatchers.IO) { saveState() }
+            PadChords.Shortcut.SAVE_STATE -> if (stateWork?.isActive != true) stateWork = lifecycleScope.launch(Dispatchers.IO) {
+                val into = slot
+                if (saveState()) keepSlotPicture(into)
+            }
             PadChords.Shortcut.LOAD_STATE -> if (stateWork?.isActive != true) stateWork = lifecycleScope.launch(Dispatchers.IO) { loadState() }
             PadChords.Shortcut.NEXT_SLOT -> pickSlot(slot + 1)
             PadChords.Shortcut.PREVIOUS_SLOT -> pickSlot(slot - 1)
@@ -1349,7 +1352,7 @@ class CoreActivity : ComponentActivity() {
             PauseMenu.Action.Continue, PauseMenu.Action.Back -> closeMenu()
             is PauseMenu.Action.Save -> if (stateWork?.isActive != true) stateWork = lifecycleScope.launch(Dispatchers.IO) {
                 slot = action.slot
-                saveState()
+                if (saveState()) keepSlotPicture(action.slot)
                 menuInfo = menuInfoNow()
                 runOnUiThread { drawMenu() }
             }
@@ -1391,16 +1394,19 @@ class CoreActivity : ComponentActivity() {
     private fun clock(at: Long): String =
         android.text.format.DateUtils.formatDateTime(this, at, android.text.format.DateUtils.FORMAT_SHOW_TIME or android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_ABBREV_MONTH)
 
-    /** Saves the game's state into the slot picked; what it held stays as its .bak. */
-    private fun saveState() {
-        if (!gameLoaded()) return
-        if (slot == SaveStates.BEFORE_LOAD) return runOnUiThread { say("Pick slot 1 to ${SaveStates.SLOTS} to save into", NOTE_MS) }
+    /** Saves the game's state into the slot picked; what it held stays as its .bak. True when it saved. */
+    private fun saveState(): Boolean {
+        if (!gameLoaded()) return false
+        if (slot == SaveStates.BEFORE_LOAD) {
+            runOnUiThread { say("Pick slot 1 to ${SaveStates.SLOTS} to save into", NOTE_MS) }
+            return false
+        }
+        var saved = false
         val note = try {
             val state = retroView.serializeState()
             if (state.isEmpty()) "${core.displayName} can't save its state" else {
                 states.write(slot, state)
-                // The screen as it was, small, for the menu's slots.
-                frameRing.latest()?.let { runCatching { states.writePicture(slot, slotPicture(it)) } }
+                saved = true
                 "Saved to slot $slot · ${clock(System.currentTimeMillis())}"
             }
         } catch (e: Exception) {
@@ -1409,9 +1415,18 @@ class CoreActivity : ComponentActivity() {
         }
         Log.i(TAG, note)
         runOnUiThread { say(note, NOTE_MS) }
+        return saved
+    }
+
+    /** Keeps the screen as it was, small, as [slot]'s picture for the menu: the newest frame the ring holds. */
+    @androidx.annotation.WorkerThread
+    private fun keepSlotPicture(slot: Int) {
+        val frame = frameRing.latest() ?: return
+        runCatching { states.writePicture(slot, slotPicture(frame)) }.onFailure { Log.w(TAG, "No picture for slot $slot: $it") }
     }
 
     /** A frame as a slot's picture: PNG, at most [SLOT_PICTURE_WIDTH] wide. */
+    @androidx.annotation.WorkerThread
     private fun slotPicture(frame: app.genkan.anki.GifEncoder.Frame): ByteArray {
         val full = android.graphics.Bitmap.createBitmap(frame.argb, frame.width, frame.height, android.graphics.Bitmap.Config.ARGB_8888)
         val width = minOf(SLOT_PICTURE_WIDTH, frame.width)
