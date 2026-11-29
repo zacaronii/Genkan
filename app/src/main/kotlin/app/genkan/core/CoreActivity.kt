@@ -1249,7 +1249,8 @@ class CoreActivity : ComponentActivity() {
             menuInfo = kotlinx.coroutines.withContext(Dispatchers.IO) { menuInfoNow() }
             menuPage = PauseMenu.Page.MAIN
             menuIndex = 0
-            val display = LowerScreen.displayFor(this@CoreActivity)
+            // Experiment (local only, never pushed): the menu as on a one-screen device.
+            val display: android.view.Display? = null
             if (display != null) {
                 menuScreen = PauseMenuScreen(this@CoreActivity, display).apply { show() }
             } else {
