@@ -54,6 +54,10 @@ class CoreActivity : ComponentActivity() {
     private lateinit var retroView: GLRetroView
     private lateinit var core: CoreDef
     private lateinit var saveFile: File
+    /** The core's own saves folder: the owner's, or a test play's scratch one. */
+    private lateinit var savesFolder: File
+    /** A test play: everything it writes goes to scratch (TestSaves), marked on screen. */
+    private var testSaves = false
     private var romId = 0L
     /** What the game is drawn with: the launcher's choice, or the reader's while it plays. */
     private var look = ScreenLook.DEFAULT
@@ -165,8 +169,25 @@ class CoreActivity : ComponentActivity() {
         if (pins.isNotEmpty()) Log.i(TAG, "Options set for this game: $pins")
         if (ladder != null && learns) learner = TuningLearner(ladder.without(pins.keys), tuningStep!!)
         look = ScreenLook.of(intent.getStringExtra(EXTRA_LOOK))
-        saveFile = CoreSaves.fileFor(platform, def, rom)
-        states = SaveStates(SaveStates.dirFor(File(filesDir, SaveStates.FOLDER), def.id, GameFile.keyFor(romId, rom)), def.id)
+        // Where it writes: the owner's saves, or for a test play a scratch copy of them (TestSaves),
+        // copied in and never back. A test play whose copy can't be made doesn't start.
+        val real = TestSaves.Paths(
+            saveFile = CoreSaves.fileFor(platform, def, rom),
+            savesDirectory = CoreSaves.directoryFor(def, File(filesDir, "saves/${def.id}")),
+            statesDirectory = SaveStates.dirFor(File(filesDir, SaveStates.FOLDER), def.id, GameFile.keyFor(romId, rom)),
+        )
+        testSaves = intent.getBooleanExtra(EXTRA_TEST, false)
+        val paths = TestSaves.pathsFor(testSaves, File(filesDir, TestSaves.FOLDER), def.id, GameFile.keyFor(romId, rom), real)
+        if (testSaves && !TestSaves.prepare(real, paths)) {
+            Log.w(TAG, "Test play: its scratch saves couldn't be made; not started")
+            android.widget.Toast.makeText(this, "Test play not started: its scratch saves couldn't be made", android.widget.Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+        if (testSaves) Log.i(TAG, "Test play: saves in ${paths.statesDirectory.parentFile}")
+        saveFile = paths.saveFile
+        savesFolder = paths.savesDirectory
+        states = SaveStates(paths.statesDirectory, def.id)
         fastForward = PadChords.fastForwardSpeed(platform)
 
         notice = TextView(this).apply {
@@ -235,7 +256,7 @@ class CoreActivity : ComponentActivity() {
             coreFilePath = def.library
             gameFilePath = game.absolutePath
             systemDirectory = system.absolutePath
-            savesDirectory = CoreSaves.directoryFor(def, File(filesDir, "saves/${def.id}")).apply { mkdirs() }.absolutePath
+            savesDirectory = savesFolder.apply { mkdirs() }.absolutePath
             val controller = wiiControllerOf(def)
             wiiController = controller[WiiController.OPTION] ?: def.variables[WiiController.OPTION]
             val drawsWith = renderer?.let { def.renderers?.assignment(it) } ?: emptyMap()
@@ -271,6 +292,7 @@ class CoreActivity : ComponentActivity() {
         // OCR reads the view's own frame (see frame()), so its fractions are the view's.
         if (!def.splitScreens) overlay = OverlayView(this) { hit -> tapped(hit) }
         root.addView(retroView, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        if (testSaves) root.addView(testSaveMark(), FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.TOP or android.view.Gravity.START))
         overlay?.let { root.addView(it, 1, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) }
         retroView.requestFocus()
         // A load that fails says why on screen, then closes: never a silent black screen.
@@ -430,6 +452,15 @@ class CoreActivity : ComponentActivity() {
     /** The Vulkan start is over (drawn, failed, or the game closed): no mark left behind. */
     private fun endVulkanStart() {
         if (vulkan && romId > 0) runCatching { graphicsStore.vulkanStartEnded(romId) }
+    }
+
+    /** "TEST SAVE", small in a corner: a test play's saves are scratch ones (TestSaves). */
+    private fun testSaveMark() = TextView(this).apply {
+        text = "TEST SAVE"
+        textSize = 11f
+        setTextColor(android.graphics.Color.WHITE)
+        setBackgroundColor(0x99B00020.toInt())
+        setPadding(12, 4, 12, 4)
     }
 
     /** The game can't be played: says why, then closes. Nothing is saved: nothing was played. */
@@ -1176,6 +1207,8 @@ class CoreActivity : ComponentActivity() {
         const val EXTRA_LEARN = "learn"
         /** The core's ladder step to start at (see [GameTuning]); absent, its default. */
         const val EXTRA_TUNING_STEP = "tuning_step"
+        /** A test play (TestMode): its saves go to scratch (TestSaves). */
+        const val EXTRA_TEST = "test"
         /** The renderer to draw with (CoreDef.renderers); none: the core's default. */
         const val EXTRA_RENDERER = "renderer"
         /** The core options set for the game and its console (OptionPins.encode); absent, none. */

@@ -65,6 +65,7 @@ class GameLauncher @Inject constructor(
     private val wiiController: app.genkan.core.GameWiiController,
     private val optionPins: OptionPins,
     private val graphics: app.genkan.core.GameGraphics,
+    private val testMode: app.genkan.play.TestMode,
     private val dualScreen: app.genkan.home.DualScreenState,
 ) {
     private val builder = LaunchCommandBuilder(
@@ -176,6 +177,8 @@ class GameLauncher @Inject constructor(
             intent.putExtra(CoreActivity.EXTRA_RENDERER, it.renderer.id)
         }
         intent.putExtra(CoreActivity.EXTRA_LEARN, playerSettings.learns())
+        // A round's test play: its saves go to scratch, never the owner's (TestSaves).
+        if (testMode.active()) intent.putExtra(CoreActivity.EXTRA_TEST, true)
         if (app.genkan.core.WiiController.OPTION in core.variables) {
             wiiController.resolve(game.id)?.let {
                 Log.i(TAG, "Wii controller $it")
