@@ -154,6 +154,9 @@ class CoreActivity : ComponentActivity() {
         }
         renderer?.let { Log.i(TAG, "Renderer ${it.id}" + if (noVulkan) " (Vulkan failed)" else "") }
         vulkan = renderer?.vulkan == true
+        // Marked before the core sets Vulkan up, cleared once it draws or the game closes: a mark
+        // left means the process died on the way (GameGraphics.settleVulkanStart).
+        if (vulkan && romId > 0) runCatching { graphicsStore.vulkanStarting(romId, System.currentTimeMillis()) }
         // The learner moves a hot game a step lighter on its ladder, which is about resolution only:
         // never to another renderer.
         val learns = intent.getBooleanExtra(EXTRA_LEARN, false)
@@ -282,6 +285,7 @@ class CoreActivity : ComponentActivity() {
                 val refused = !retroView.usesVulkan()
                 Log.i(TAG, "Renderer: ${if (refused) "GL (Vulkan refused)" else "Vulkan"}")
                 if (refused) rememberVulkanFailure()
+                endVulkanStart()
             }
         }
         logOutputs()
@@ -414,10 +418,18 @@ class CoreActivity : ComponentActivity() {
      * draws with its core's fallback until its Graphics is chosen again (GameGraphics).
      */
     private fun rememberVulkanFailure() {
+        endVulkanStart()
         if (switches.vulkanFailure != 0 || romId <= 0) return
-        runCatching { GameGraphics(File(filesDir, "tuning")).vulkanFailed(romId, System.currentTimeMillis()) }
+        runCatching { graphicsStore.vulkanFailed(romId, System.currentTimeMillis()) }
             .onFailure { Log.w(TAG, "Couldn't keep the Vulkan failure: $it") }
         Log.i(TAG, "Vulkan failure kept for rom $romId")
+    }
+
+    private val graphicsStore by lazy { GameGraphics(File(filesDir, "tuning")) }
+
+    /** The Vulkan start is over (drawn, failed, or the game closed): no mark left behind. */
+    private fun endVulkanStart() {
+        if (vulkan && romId > 0) runCatching { graphicsStore.vulkanStartEnded(romId) }
     }
 
     /** The game can't be played: says why, then closes. Nothing is saved: nothing was played. */
@@ -1034,6 +1046,8 @@ class CoreActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        // Closed before it drew (or it drew): not a crash.
+        endVulkanStart()
         hints?.close()
         hints = null
         deviceCallback?.let { getSystemService(AudioManager::class.java).unregisterAudioDeviceCallback(it) }

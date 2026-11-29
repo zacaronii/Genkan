@@ -1,6 +1,7 @@
 package app.genkan.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -50,5 +51,30 @@ class GameGraphicsTest {
         GameGraphics(dir).set(7, "vulkan")
         assertNull(GameGraphics(dir).vulkanFailedAt(7))
         assertEquals("vulkan", GameGraphics(dir).choice(7))
+    }
+
+    @Test
+    fun `a Vulkan start that never ended is a Vulkan failure at the next launch, from when it began`() {
+        val dir = File(folder.root, "tuning")
+        GameGraphics(dir).vulkanStarting(7, 1000L)
+        // The process died: nothing ended it. The next launch keeps it as a failure, once.
+        assertTrue(GameGraphics(dir).settleVulkanStart(7))
+        assertEquals(1000L, GameGraphics(dir).vulkanFailedAt(7))
+        assertFalse(GameGraphics(dir).settleVulkanStart(7))
+    }
+
+    @Test
+    fun `a Vulkan start that drew, failed and was kept, or closed leaves nothing behind`() {
+        val dir = File(folder.root, "tuning")
+        val graphics = GameGraphics(dir)
+        graphics.vulkanStarting(7, 1000L)
+        graphics.vulkanStartEnded(7)
+        assertFalse(GameGraphics(dir).settleVulkanStart(7))
+        assertNull(GameGraphics(dir).vulkanFailedAt(7))
+        // Another game's start is its own.
+        graphics.vulkanStarting(8, 2000L)
+        graphics.vulkanStartEnded(7)
+        assertTrue(GameGraphics(dir).settleVulkanStart(8))
+        assertNull(GameGraphics(dir).vulkanFailedAt(7))
     }
 }
