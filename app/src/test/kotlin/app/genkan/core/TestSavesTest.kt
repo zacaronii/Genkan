@@ -1,0 +1,108 @@
+package app.genkan.core
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class TestSavesTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private fun realPaths(): TestSaves.Paths {
+        val storage = folder.newFolder("storage")
+        val states = File(folder.root, "files/states/core/42-game").apply { mkdirs() }
+        File(states, "slot1.state.gz").writeBytes(byteArrayOf(1, 2, 3))
+        val battery = File(storage, "RetroArch/saves/Core/Game.srm").apply { parentFile!!.mkdirs(); writeBytes(byteArrayOf(9, 8, 7)) }
+        val saves = File(storage, "Genkan/saves/core").apply { mkdirs() }
+        File(saves, "card.raw").writeBytes(byteArrayOf(5))
+        return TestSaves.Paths(battery, saves, states)
+    }
+
+    private val root get() = File(folder.root, "files/test-saves")
+
+    @Test
+    fun `a play that isn't a test writes where it always has`() {
+        val real = realPaths()
+        assertEquals(real, TestSaves.pathsFor(false, root, "core", "42-game", real))
+    }
+
+    @Test
+    fun `a test play writes only under the scratch folder, each game apart`() {
+        val real = realPaths()
+        val scratch = TestSaves.pathsFor(true, root, "core", "42-game", real)
+        for (path in listOf(scratch.saveFile, scratch.savesDirectory, scratch.statesDirectory)) {
+            assertTrue(path.path, path.canonicalPath.startsWith(root.canonicalPath))
+        }
+        assertEquals(real.saveFile.name, scratch.saveFile.name)
+        val other = TestSaves.pathsFor(true, root, "core", "43-other", real)
+        assertFalse(other.statesDirectory.canonicalPath.startsWith(scratch.statesDirectory.canonicalPath))
+    }
+
+    @Test
+    fun `its battery save and states are copied in, and what it writes never reaches the real files`() {
+        val real = realPaths()
+        val scratch = TestSaves.pathsFor(true, root, "core", "42-game", real)
+        assertTrue(TestSaves.prepare(real, scratch))
+        assertArrayEquals(byteArrayOf(9, 8, 7), scratch.saveFile.readBytes())
+        assertArrayEquals(byteArrayOf(1, 2, 3), File(scratch.statesDirectory, "slot1.state.gz").readBytes())
+        // The core's own folder starts empty: a memory card isn't copied.
+        assertTrue(scratch.savesDirectory.isDirectory)
+        assertTrue(scratch.savesDirectory.listFiles()!!.isEmpty())
+        // The test play writes...
+        scratch.saveFile.writeBytes(byteArrayOf(0))
+        File(scratch.statesDirectory, "slot1.state.gz").writeBytes(byteArrayOf(0))
+        File(scratch.statesDirectory, "slot2.state.gz").writeBytes(byteArrayOf(0))
+        File(scratch.savesDirectory, "card.raw").writeBytes(byteArrayOf(0))
+        // ...and the real files are as they were.
+        assertArrayEquals(byteArrayOf(9, 8, 7), real.saveFile.readBytes())
+        assertArrayEquals(byteArrayOf(1, 2, 3), File(real.statesDirectory, "slot1.state.gz").readBytes())
+        assertFalse(File(real.statesDirectory, "slot2.state.gz").exists())
+        assertArrayEquals(byteArrayOf(5), File(real.savesDirectory, "card.raw").readBytes())
+    }
+
+    @Test
+    fun `each test start is fresh, what the last one wrote gone`() {
+        val real = realPaths()
+        val scratch = TestSaves.pathsFor(true, root, "core", "42-game", real)
+        assertTrue(TestSaves.prepare(real, scratch))
+        File(scratch.statesDirectory, "slot2.state.gz").writeBytes(byteArrayOf(0))
+        assertTrue(TestSaves.prepare(real, scratch))
+        assertFalse(File(scratch.statesDirectory, "slot2.state.gz").exists())
+    }
+
+    @Test
+    fun `a game with no save or states yet starts with empty scratch`() {
+        val real = TestSaves.Paths(File(folder.root, "none/Game.srm"), File(folder.root, "none/saves"), File(folder.root, "none/states"))
+        val scratch = TestSaves.pathsFor(true, root, "core", "1-new", real)
+        assertTrue(TestSaves.prepare(real, scratch))
+        assertFalse(scratch.saveFile.exists())
+        assertFalse(real.saveFile.exists())
+    }
+
+    @Test
+    fun `a scratch folder that can't be made refuses the test play`() {
+        val real = realPaths()
+        // A file where the scratch folder would be: nothing can be made under it.
+        root.parentFile!!.mkdirs()
+        root.writeText("in the way")
+        val scratch = TestSaves.pathsFor(true, root, "core", "42-game", real)
+        assertFalse(TestSaves.prepare(real, scratch))
+    }
+
+    @Test
+    fun `turning test mode off clears every test play's scratch`() {
+        val real = realPaths()
+        val scratch = TestSaves.pathsFor(true, root, "core", "42-game", real)
+        assertTrue(TestSaves.prepare(real, scratch))
+        val mode = app.genkan.play.TestMode(File(root.parentFile, app.genkan.play.TestMode.FILE)) { 0L }
+        mode.on(1000)
+        mode.off()
+        assertFalse(root.exists())
+        // The real files stay.
+        assertTrue(real.saveFile.isFile)
+    }
+}

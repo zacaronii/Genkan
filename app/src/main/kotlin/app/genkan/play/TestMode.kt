@@ -29,8 +29,10 @@ class TestMode internal constructor(private val file: File, private val clock: (
         file.writeText((clock() + forMs.coerceIn(0, MAX_MS)).toString())
     }
 
+    /** Off, and every test play's scratch saves with it (TestSaves). */
     fun off() {
         file.delete()
+        file.parentFile?.let { app.genkan.core.TestSaves.clear(File(it, app.genkan.core.TestSaves.FOLDER)) }
     }
 
     companion object {

@@ -1,0 +1,58 @@
+package app.genkan.core
+
+import java.io.File
+
+/**
+ * Where a test play (TestMode: a device round's) keeps what it writes: a scratch folder of
+ * Genkan's own, never the owner's saves. The game's battery save and its save states are copied in
+ * when it starts, so it plays and loads as it would; nothing is ever copied back, so a test play
+ * that saves, crashes or ends any other way leaves the real files as they were. A core's own
+ * saves folder (a memory card's, a memory stick's) starts empty there.
+ */
+object TestSaves {
+    const val FOLDER = "test-saves"
+
+    /** Where a play writes: its battery save, the core's own saves folder, its save states. */
+    data class Paths(val saveFile: File, val savesDirectory: File, val statesDirectory: File)
+
+    /** Where a play writes: [real] for a play of the owner's, the scratch counterparts for a [test] play. */
+    fun pathsFor(test: Boolean, root: File, coreId: String, gameKey: String, real: Paths): Paths =
+        if (test) redirect(root, coreId, gameKey, real) else real
+
+    /**
+     * [real]'s scratch counterparts under [root] (files/test-saves), for [coreId]'s game [gameKey]:
+     * each game's apart, and nothing under [root] is ever a real path.
+     */
+    fun redirect(root: File, coreId: String, gameKey: String, real: Paths): Paths {
+        val game = File(File(root, coreId), safe(gameKey))
+        return Paths(
+            saveFile = File(File(game, "battery"), real.saveFile.name),
+            savesDirectory = File(game, "saves"),
+            statesDirectory = File(game, "states"),
+        )
+    }
+
+    /**
+     * Makes [scratch] fresh for a test play and copies [real]'s battery save and save states in.
+     * False when anything fails: the test play then doesn't start, rather than writing to [real].
+     */
+    fun prepare(real: Paths, scratch: Paths): Boolean = runCatching {
+        // Fresh each start: what a test play wrote before is nothing to this one.
+        for (dir in listOf(scratch.saveFile.parentFile!!, scratch.savesDirectory, scratch.statesDirectory)) {
+            if (dir.exists() && !dir.deleteRecursively()) return false
+            if (!dir.mkdirs()) return false
+        }
+        if (real.saveFile.isFile) real.saveFile.copyTo(scratch.saveFile, overwrite = true)
+        if (real.statesDirectory.isDirectory) {
+            real.statesDirectory.listFiles()?.filter { it.isFile }?.forEach { it.copyTo(File(scratch.statesDirectory, it.name), overwrite = true) }
+        }
+        true
+    }.getOrDefault(false)
+
+    /** Deletes every test play's scratch: TestMode turned off. */
+    fun clear(root: File) {
+        root.deleteRecursively()
+    }
+
+    private fun safe(key: String): String = key.replace(Regex("[^A-Za-z0-9._-]"), "_").ifEmpty { "_" }
+}
