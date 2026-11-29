@@ -72,6 +72,9 @@ class GameDetailsActionsTest {
         val notOwn = own.copy(value = "Vulkan", source = app.genkan.core.SettingSource.DEFAULT)
         assertEquals("Game settings (GL)", GameDetailsFormat.settingsLabel(GameSettingsNote(listOf(own))))
         assertEquals("Game settings", GameDetailsFormat.settingsLabel(GameSettingsNote(listOf(notOwn))))
+        // What plays it, chosen for the game, comes first on the button.
+        val app = app.genkan.core.SettingRow(app.genkan.core.GameSettings.PLAYS_WITH, "Plays with", "ARMSX2", app.genkan.core.SettingSource.GAME)
+        assertEquals("Game settings (ARMSX2)", GameDetailsFormat.settingsLabel(GameSettingsNote(listOf(app, own))))
         compose.setContent {
             GameDetailsContent(
                 details = FakeData.fullDetails.copy(settings = GameSettingsNote(listOf(notOwn))),

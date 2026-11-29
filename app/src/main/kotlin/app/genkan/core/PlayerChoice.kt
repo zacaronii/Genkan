@@ -37,6 +37,16 @@ object PlayerChoice {
         return all.firstOrNull { it.value == choice[platform] } ?: all.firstOrNull()
     }
 
+    /**
+     * A game's own choice after [gameChoice] (GamePlayers): Automatic (null), then each of its
+     * console's options in turn, then Automatic again. A choice that isn't one of them counts as Automatic.
+     */
+    fun gameNext(platform: String, gameChoice: String?, debug: Boolean = app.genkan.BuildConfig.DEBUG): String? {
+        val order = listOf<String?>(null) + options(platform, debug).map { it.value }
+        val at = order.indexOf(gameChoice).coerceAtLeast(0)
+        return order[(at + 1) % order.size]
+    }
+
     /** The option after [platform]'s current one, round to the first: what a press on its row chooses. */
     fun next(platform: String, choice: Map<String, String>, debug: Boolean = app.genkan.BuildConfig.DEBUG): Option? {
         val all = options(platform, debug)

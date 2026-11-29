@@ -477,6 +477,17 @@ object CoreCatalog {
         return candidates.firstOrNull { it.id == chosen } ?: candidates.firstOrNull()
     }
 
+    /**
+     * The core that plays a game of [platformSlug] whose own choice is [gameChoice] (GamePlayers):
+     * null for its app ([EXTERNAL]), the chosen core when it's one of the console's, else what the
+     * console's choice gives ([forPlatform]).
+     */
+    fun forGame(platformSlug: String, gameChoice: String?, debug: Boolean = BuildConfig.DEBUG): CoreDef? {
+        if (gameChoice == EXTERNAL) return null
+        coresFor(platformSlug, debug).firstOrNull { it.id == gameChoice }?.let { return it }
+        return forPlatform(platformSlug, debug)
+    }
+
     /** A core by its id; null for none. */
     fun byId(id: String?): CoreDef? = cores.firstOrNull { it.id == id }
 
