@@ -184,9 +184,10 @@ object GameDetailsFormat {
     fun lookLabel(look: GameLook): String =
         look.own?.let { "Look: ${it.label}" } ?: "Look: console's (${look.console.label})"
 
-    /** The button that opens the game's settings: the renderer's, when it has its own. */
+    /** The button that opens the game's settings: what plays it, or its renderer, when it has its own. */
     fun settingsLabel(note: GameSettingsNote): String =
-        note.rows.firstOrNull { it.key == app.genkan.core.GameSettings.GRAPHICS && it.source == app.genkan.core.SettingSource.GAME }
+        listOf(app.genkan.core.GameSettings.PLAYS_WITH, app.genkan.core.GameSettings.GRAPHICS)
+            .firstNotNullOfOrNull { key -> note.rows.firstOrNull { it.key == key && it.source == app.genkan.core.SettingSource.GAME } }
             ?.let { "Game settings (${it.value})" } ?: "Game settings"
 
     /** The game's own step, on the button that forgets it. */

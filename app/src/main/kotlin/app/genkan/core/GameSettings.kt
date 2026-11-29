@@ -20,6 +20,23 @@ object GameSettings {
     /** The key of the renderer's row, which GameGraphics keeps rather than OptionPins. */
     const val GRAPHICS = "graphics"
 
+    /** The key of the row choosing what plays the game (GamePlayers): a built-in core or the app. */
+    const val PLAYS_WITH = "plays_with"
+
+    /**
+     * The "Plays with" row of a game of [platform], whose own choice is [game] (null: Automatic) and
+     * whose console's is in [console]; null where the console has one way to play.
+     */
+    fun playsWith(platform: String, console: Map<String, String>, game: String?, debug: Boolean = app.genkan.BuildConfig.DEBUG): SettingRow? {
+        val options = PlayerChoice.options(platform, debug)
+        if (options.size < 2) return null
+        val own = options.firstOrNull { it.value == game }
+        if (own != null) return SettingRow(PLAYS_WITH, "Plays with", own.label, SettingSource.GAME)
+        val chosen = options.firstOrNull { it.value == console[platform] }
+        val current = chosen ?: options.first()
+        return SettingRow(PLAYS_WITH, "Plays with", current.label, if (chosen != null) SettingSource.CONSOLE else SettingSource.DEFAULT)
+    }
+
     /**
      * [def]'s rows for a game that starts at [resolved] on [ladder] (null: the core has none) and
      * draws with [drawing] (null: the core has one way to draw), with its console's and its own

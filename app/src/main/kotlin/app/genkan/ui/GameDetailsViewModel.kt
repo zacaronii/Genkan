@@ -127,6 +127,7 @@ class GameDetailsViewModel @Inject constructor(
     private val artLoaders: ArtLoaders,
     private val tuningStore: app.genkan.core.TuningStore,
     private val gameGraphics: app.genkan.core.GameGraphics,
+    private val gamePlayers: app.genkan.core.GamePlayers,
     private val optionPins: app.genkan.core.OptionPins,
     private val gameTuning: app.genkan.core.GameTuning,
 ) : ViewModel() {
@@ -286,7 +287,7 @@ class GameDetailsViewModel @Inject constructor(
             flowOf(null)
         } else {
             // The built-in player when it's on and has a core for the console, else the emulator app.
-            combine(yomikataIds.idFor(game.id), playerSettings.enabled) { id, on -> id to (on && CoreCatalog.forPlatform(game.platformSlug) != null) }
+            combine(yomikataIds.idFor(game.id), playerSettings.enabled, gamePlayers.changes) { id, on, _ -> id to (on && coreFor(game) != null) }
                 .map { (id, builtIn) ->
                     withContext(Dispatchers.IO) { TextSource.of(id, catalog::cachedEntry, { catalog.table(it) != null }, builtIn, catalog::cachedHasScript) }
                 }
@@ -300,8 +301,8 @@ class GameDetailsViewModel @Inject constructor(
             flowOf(null)
         } else {
             // Read again as home comes back: the player keeps what it learned from its own process.
-            combine(playerSettings.enabled, tuningStore.changes, launcher.inFront, gameGraphics.changes) { on, _, _, _ ->
-                val ladder = CoreCatalog.forPlatform(game.platformSlug)?.let { app.genkan.core.TuningLadders.of(it.tuning) }
+            combine(playerSettings.enabled, tuningStore.changes, launcher.inFront, combine(gameGraphics.changes, gamePlayers.changes) { _, _ -> }) { on, _, _, _ ->
+                val ladder = coreFor(game)?.let { app.genkan.core.TuningLadders.of(it.tuning) }
                 if (!on || ladder == null) return@combine null
                 // Graphics chosen for it win over its step, which then has nothing to reset.
                 if (withContext(Dispatchers.IO) { gameGraphics.choice(game.id) } != null) return@combine null
@@ -320,20 +321,25 @@ class GameDetailsViewModel @Inject constructor(
         } else {
             combine(
                 combine(playerSettings.enabled, launcher.inFront) { on, _ -> on },
-                combine(gameGraphics.changes, optionPins.changes, tuningStore.changes) { _, _, _ -> },
+                combine(gameGraphics.changes, optionPins.changes, tuningStore.changes, gamePlayers.changes) { _, _, _, _ -> },
             ) { on, _ ->
-                val def = CoreCatalog.forPlatform(game.platformSlug) ?: return@combine null
                 if (!on) return@combine null
                 val rows = withContext(Dispatchers.IO) {
-                    app.genkan.core.GameSettings.rows(
-                        def,
-                        app.genkan.core.TuningLadders.of(def.tuning),
-                        gameTuning.resolve(game.id, def.tuning),
-                        app.genkan.core.CoreOptions.offered(def.id),
-                        optionPins.console(game.platformSlug),
-                        optionPins.game(game.id),
-                        gameTuning.renderer(game.id, def),
-                    )
+                    val own = gamePlayers.choice(game.id)
+                    val def = CoreCatalog.forGame(game.platformSlug, own)
+                    // What plays it first, where its console has a choice; then the core's settings, when a core plays it.
+                    listOfNotNull(app.genkan.core.GameSettings.playsWith(game.platformSlug, CoreCatalog.choice, own)) +
+                        (def?.let {
+                            app.genkan.core.GameSettings.rows(
+                                it,
+                                app.genkan.core.TuningLadders.of(it.tuning),
+                                gameTuning.resolve(game.id, it.tuning),
+                                app.genkan.core.CoreOptions.offered(it.id),
+                                optionPins.console(game.platformSlug),
+                                optionPins.game(game.id),
+                                gameTuning.renderer(game.id, it),
+                            )
+                        } ?: emptyList())
                 }
                 rows.takeIf { it.isNotEmpty() }?.let(::GameSettingsNote)
             }
@@ -358,8 +364,12 @@ class GameDetailsViewModel @Inject constructor(
      */
     fun pressSetting(key: String) {
         val game = details.value?.focus?.game ?: return
-        val def = CoreCatalog.forPlatform(game.platformSlug) ?: return
         viewModelScope.launch(Dispatchers.IO) {
+            if (key == app.genkan.core.GameSettings.PLAYS_WITH) {
+                gamePlayers.set(game.id, app.genkan.core.PlayerChoice.gameNext(game.platformSlug, gamePlayers.choice(game.id)))
+                return@launch
+            }
+            val def = coreFor(game) ?: return@launch
             if (key == app.genkan.core.GameSettings.GRAPHICS) {
                 val axis = def.renderers ?: return@launch
                 gameGraphics.set(game.id, app.genkan.core.RendererAxes.next(axis, gameGraphics.choice(game.id)))
@@ -370,10 +380,11 @@ class GameDetailsViewModel @Inject constructor(
         }
     }
 
-    /** Puts every setting of the focused game back as its console has them: its renderer Automatic, no option of its own. */
+    /** Puts every setting of the focused game back as its console has them: what plays it and its renderer Automatic, no option of its own. */
     fun resetSettings() {
         val game = details.value?.focus?.game ?: return
         viewModelScope.launch(Dispatchers.IO) {
+            gamePlayers.set(game.id, null)
             gameGraphics.set(game.id, null)
             optionPins.clearGame(game.id)
         }
@@ -386,11 +397,11 @@ class GameDetailsViewModel @Inject constructor(
     }
 
     private fun lookOf(game: GameEntity) =
-        if (LocalShelves.isLocal(game) || CoreCatalog.forPlatform(game.platformSlug) == null) {
+        if (LocalShelves.isLocal(game)) {
             flowOf(null)
         } else {
-            combine(playerSettings.enabled, screenLooks.game(game.id), screenLooks.console(game.platformSlug)) { on, own, console ->
-                if (on) GameLook(own, console) else null
+            combine(playerSettings.enabled, screenLooks.game(game.id), screenLooks.console(game.platformSlug), gamePlayers.changes) { on, own, console, _ ->
+                if (on && coreFor(game) != null) GameLook(own, console) else null
             }
         }
 
@@ -412,6 +423,9 @@ class GameDetailsViewModel @Inject constructor(
         _pickingLook.value = false
         viewModelScope.launch { screenLooks.setGame(game.id, look) }
     }
+
+    /** The built-in core that plays [game]: its own choice (GamePlayers), else its console's; null for its app. */
+    private fun coreFor(game: GameEntity) = CoreCatalog.forGame(game.platformSlug, gamePlayers.choice(game.id))
 
     private fun artFor(game: GameEntity): GameArt {
         if (LocalShelves.isLocal(game) || session.currentAccount() == null) return GameArt()

@@ -65,6 +65,7 @@ class GameLauncher @Inject constructor(
     private val wiiController: app.genkan.core.GameWiiController,
     private val optionPins: OptionPins,
     private val graphics: app.genkan.core.GameGraphics,
+    private val players: app.genkan.core.GamePlayers,
     private val testMode: app.genkan.play.TestMode,
     private val dualScreen: app.genkan.home.DualScreenState,
 ) {
@@ -89,9 +90,12 @@ class GameLauncher @Inject constructor(
             installedVersion(emulator.packageName)?.let { emulator to it.ifEmpty { null } }
         }
 
-    /** The built-in player, when it is switched on and has a core for [platformSlug]. */
-    private suspend fun builtInFor(platformSlug: String): CoreDef? =
-        CoreCatalog.forPlatform(platformSlug)?.takeIf { playerSettings.isEnabled() }
+    /**
+     * The built-in player's core for [game], when it is switched on and plays it: the game's own
+     * choice (GamePlayers), else its console's.
+     */
+    private suspend fun builtInFor(game: GameEntity): CoreDef? =
+        CoreCatalog.forGame(game.platformSlug, players.choice(game.id))?.takeIf { playerSettings.isEnabled() }
 
     /**
      * Gets [game] ready and starts it straight away, with no animation. The debug receiver uses
@@ -110,7 +114,7 @@ class GameLauncher @Inject constructor(
         val installed = File(download.path)
         val rom = if (installed.isDirectory) LaunchCommandBuilder.bootFileIn(installed) else installed
         if (rom == null || !rom.exists()) return@withContext LaunchPlan.Unavailable(LaunchResult.Failed("The game's files are missing; download it again"))
-        val builtIn = builtInFor(game.platformSlug)
+        val builtIn = builtInFor(game)
         if (builtIn != null) BuiltInBoot.fileFor(builtIn, rom)?.let { return@withContext prepareBuiltIn(game, it, builtIn) }
         // A file the built-in core can't play (nor a zip holding one) goes to an emulator app below, saying so.
         val note = builtIn?.let { "${it.displayName} can't play this file" }
