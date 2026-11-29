@@ -332,6 +332,7 @@ class GameDetailsViewModel @Inject constructor(
                         app.genkan.core.CoreOptions.offered(def.id),
                         optionPins.console(game.platformSlug),
                         optionPins.game(game.id),
+                        gameTuning.renderer(game.id, def),
                     )
                 }
                 rows.takeIf { it.isNotEmpty() }?.let(::GameSettingsNote)
@@ -360,8 +361,8 @@ class GameDetailsViewModel @Inject constructor(
         val def = CoreCatalog.forPlatform(game.platformSlug) ?: return
         viewModelScope.launch(Dispatchers.IO) {
             if (key == app.genkan.core.GameSettings.GRAPHICS) {
-                val ladder = app.genkan.core.TuningLadders.of(def.tuning)?.takeIf { it.renderers.isNotEmpty() } ?: return@launch
-                gameGraphics.set(game.id, app.genkan.core.GameGraphics.next(ladder, gameGraphics.choice(game.id)))
+                val axis = def.renderers ?: return@launch
+                gameGraphics.set(game.id, app.genkan.core.RendererAxes.next(axis, gameGraphics.choice(game.id)))
             } else {
                 val option = app.genkan.core.CoreOptions.option(def.id, key) ?: return@launch
                 optionPins.setGame(game.id, key, option.next(optionPins.game(game.id)[key]))

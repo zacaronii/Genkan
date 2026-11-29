@@ -13,8 +13,6 @@ data class TuningStep(
     val live: Boolean = true,
     /** What the step does, short enough for a button on the game's details (resolutions as the console's times). */
     val label: String = id,
-    /** The core is offered Vulkan (only a core that has it: CoreDef.vulkan). */
-    val vulkan: Boolean = false,
 )
 
 /**
@@ -28,17 +26,11 @@ data class TuningLadder(
     val defaults: Map<String, String>,
     /** Old ids of steps that were renamed, so a step kept under one (an override, a catalog entry) still means it. */
     val aliases: Map<String, String> = emptyMap(),
-    /**
-     * The steps that are each a renderer, in the order a game's Graphics offers them (GameGraphics);
-     * none for a ladder of resolutions.
-     */
-    val renderers: List<String> = emptyList(),
 ) {
     init {
         require(steps.any { it.id == defaultId }) { "No default step $defaultId" }
         require(steps.all { defaults.keys.containsAll(it.options.keys) }) { "A step sets a key with no default" }
         require(aliases.values.all { id -> steps.any { it.id == id } }) { "An alias names no step" }
-        require(renderers.all { id -> steps.any { it.id == id && !it.risky } }) { "A renderer names no safe step" }
     }
 
     fun step(id: String?): TuningStep? = (aliases[id] ?: id).let { wanted -> steps.firstOrNull { it.id == wanted } }
@@ -52,7 +44,7 @@ data class TuningLadder(
     fun without(pinned: Set<String>): TuningLadder =
         if (pinned.isEmpty()) this
         else steps.filter { it.id == defaultId || it.options.keys.none(pinned::contains) }.let { kept ->
-            copy(steps = kept, aliases = emptyMap(), renderers = renderers.filter { id -> kept.any { it.id == id } })
+            copy(steps = kept, aliases = emptyMap())
         }
 
     /** Every key the ladder touches, as [id] sets it (the defaults for those it leaves). */
@@ -109,39 +101,6 @@ object TuningLadders {
         defaults = mapOf("reicast_internal_resolution" to "640x480", "reicast_auto_skip_frame" to "disabled"),
     )
 
-    // LRPS2 draws with Vulkan by default ("Auto", libretrodroid offering Vulkan as its preferred
-    // context): full speed through the Thor's slow stretch, and the coolest of the three. Where
-    // Vulkan can't run, the same step gets GL (the probe refuses it, or the game starts again on
-    // GL), the step lighter on the GPU-bound frame though slower in that stretch (75-90%). Its GS
-    // on 6 CPU threads ("Software (HW)") also holds full speed but ran past 85 C: it stays to be
-    // chosen, never the default. The renderer is chosen at start: all wait for a restart. The
-    // learner doesn't run on the Vulkan step (CoreActivity), so it never moves a game off it.
-    private val lrps2 = TuningLadder(
-        steps = listOf(
-            TuningStep("vulkan", emptyMap(), live = false, label = "Vulkan", vulkan = true),
-            TuningStep("software", mapOf("pcsx2_renderer" to "Software (HW)"), live = false, label = "Software"),
-            TuningStep("gl", emptyMap(), live = false, label = "GL"),
-        ),
-        defaultId = "vulkan",
-        defaults = mapOf("pcsx2_renderer" to "Auto", "pcsx2_sw_renderer_threads" to "6"),
-        // Software was the default step, "default", until Vulkan was.
-        aliases = mapOf("default" to "software"),
-        renderers = listOf("vulkan", "gl", "software"),
-    )
-
-    // Azahar draws a 3DS game on Vulkan by default: on GL, some boots of a game showed a one-frame
-    // darker picture now and then on the Thor, none in six Vulkan boots. GL stays a renderer to
-    // choose for a game, and where a Vulkan context fails the game restarts on it (restartOnGl).
-    private val azahar = TuningLadder(
-        steps = listOf(
-            TuningStep("vulkan", mapOf("citra_graphics_api" to "Vulkan"), live = false, label = "Vulkan", vulkan = true),
-            TuningStep("gl", mapOf("citra_graphics_api" to "OpenGL"), live = false, label = "GL"),
-        ),
-        defaultId = "vulkan",
-        defaults = mapOf("citra_graphics_api" to "Auto"),
-        renderers = listOf("vulkan", "gl"),
-    )
-
     // PPSSPP's core aborts when its resolution changes as the game runs (measured on the Thor):
     // its steps wait for a restart.
     private val ppsspp = TuningLadder(
@@ -159,21 +118,17 @@ object TuningLadders {
     fun of(tuning: String): TuningLadder? = when (tuning) {
         "dolphin" -> dolphin
         "flycast" -> flycast
-        "lrps2" -> lrps2
         "ppsspp" -> ppsspp
-        "azahar_libretro" -> azahar
         else -> null
     }
 
     /**
-     * The step for a game: the renderer chosen for it on its details ([chosen], GameGraphics), then
-     * the device's own choice for the game ([override], never a risky step),
+     * The step for a game: the device's own choice for the game ([override], never a risky step),
      * then the catalog's for its release ([bundled]: a risky step only where it was measured on
      * this [device], else the safe step nearest it), then the core's default. A step the ladder
-     * doesn't have counts as none.
+     * doesn't have counts as none. (A game's renderer is apart: RendererAxes.)
      */
-    fun resolve(ladder: TuningLadder, override: String?, bundled: BundledTuning?, device: String, chosen: String? = null): ResolvedTuning {
-        ladder.step(chosen)?.takeIf { it.id in ladder.renderers }?.let { return ResolvedTuning(it, ResolvedTuning.Source.CHOSEN) }
+    fun resolve(ladder: TuningLadder, override: String?, bundled: BundledTuning?, device: String): ResolvedTuning {
         ladder.step(override)?.takeIf { !it.risky }?.let { return ResolvedTuning(it, ResolvedTuning.Source.OVERRIDE) }
         val fromCatalog = bundled?.let { ladder.step(it.step) }
         if (fromCatalog != null) {

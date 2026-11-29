@@ -215,12 +215,12 @@ class DictionaryDebugReceiver : BroadcastReceiver() {
                     }
                     "app.genkan.debug.GRAPHICS" -> {
                         val rom = intent.getLongExtra("rom", 0)
-                        val ladder = database.library().game(rom)
+                        val axis = database.library().game(rom)
                             ?.let { app.genkan.core.CoreCatalog.forPlatform(it.platformSlug) }
-                            ?.let { app.genkan.core.TuningLadders.of(it.tuning) }
+                            ?.renderers
                         val wanted = intent.getStringExtra("graphics")?.takeIf { it.isNotEmpty() }
-                        if (ladder == null || (wanted != null && wanted !in ladder.renderers)) {
-                            Log.w(TAG, "Graphics: no such renderer for rom $rom (${ladder?.renderers})")
+                        if (axis == null || (wanted != null && axis.renderer(wanted) == null)) {
+                            Log.w(TAG, "Graphics: no such renderer for rom $rom (${axis?.renderers?.map { it.id }})")
                         } else {
                             gameGraphics.set(rom, wanted)
                             Log.i(TAG, "Graphics for rom $rom: ${wanted ?: "automatic"}")

@@ -203,19 +203,19 @@ class CoreCatalogTest {
     }
 
     @Test
-    fun `LRPS2 boots with RomM's BIOS in its own folder, draws as its ladder says and reads the EE's 32 MB`() {
+    fun `LRPS2 boots with RomM's BIOS in its own folder, draws as its renderer says and reads the EE's 32 MB`() {
         val ps2 = CoreCatalog.byId("lrps2")!!
         assertEquals("libpcsx2_libretro_android.so", ps2.library)
         assertFalse(ps2.debugOnly)
         assertEquals(mapOf("ps2-0230a-20080220.bin" to "pcsx2/bios/ps2-0230a-20080220.bin"), ps2.firmware)
         assertEquals("ps2-0230a-20080220.bin", ps2.variables["pcsx2_bios"])
-        // The renderer is the ladder's: Vulkan by default, GL ("Auto" without Vulkan), or Software on 6 threads.
+        // The renderer is the game's (CoreDef.renderers): Vulkan by default, GL ("Auto" without Vulkan), or Software on 6 threads.
         assertNull(ps2.variables["pcsx2_renderer"])
-        val ladder = TuningLadders.of(ps2.tuning)!!
-        assertEquals("vulkan", ladder.defaultId)
-        assertEquals(mapOf("pcsx2_renderer" to "Software (HW)", "pcsx2_sw_renderer_threads" to "6"), ladder.assignment("software"))
-        assertEquals("Auto", ladder.assignment("gl")["pcsx2_renderer"])
-        // Only LRPS2 is ever offered Vulkan.
+        val axis = ps2.renderers!!
+        assertEquals("vulkan", axis.defaultId)
+        assertEquals(mapOf("pcsx2_renderer" to "Software (HW)", "pcsx2_sw_renderer_threads" to "6"), axis.assignment(axis.renderer("software")!!))
+        assertEquals("Auto", axis.assignment(axis.renderer("gl")!!)["pcsx2_renderer"])
+        // The cores offered Vulkan: LRPS2 and Azahar.
         assertTrue(ps2.vulkan)
         assertEquals(setOf("lrps2", "azahar_libretro"), CoreCatalog.cores.filter { it.vulkan }.map { it.id }.toSet())
         listOf("game.chd", "game.iso", "game.cso", "games.m3u").forEach { assertTrue(it, ps2.takes(it)) }
@@ -260,12 +260,11 @@ class CoreCatalogTest {
     }
 
     @Test
-    fun `Azahar draws as its ladder's step says, offered Vulkan, never its Auto`() {
+    fun `Azahar draws as its renderer says, offered Vulkan, never its Auto`() {
         val azahar = CoreCatalog.cores.single { it.id == "azahar_libretro" }
-        // "Auto" asks for the frontend's preferred context: the step sets the renderer, and the context given is the step's.
+        // "Auto" asks for the frontend's preferred context: the renderer sets it, and the context given is the renderer's.
         assertEquals(null, azahar.variables["citra_graphics_api"])
         assertEquals(true, azahar.vulkan)
-        val ladder = TuningLadders.of(azahar.tuning)!!
-        assertEquals(setOf("Vulkan", "OpenGL"), ladder.steps.map { it.options.getValue("citra_graphics_api") }.toSet())
+        assertEquals(setOf("Vulkan", "OpenGL"), azahar.renderers!!.renderers.map { it.options.getValue("citra_graphics_api") }.toSet())
     }
 }

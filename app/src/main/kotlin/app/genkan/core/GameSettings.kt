@@ -11,7 +11,7 @@ enum class SettingSource(val label: String) {
 
 /**
  * One row of a game's settings: [key] is the core option's, or [GRAPHICS] for the renderer
- * (GameGraphics); [value] what it is now, said as Genkan says it, and [source] why.
+ * (GameGraphics, CoreDef.renderers); [value] what it is now, said as Genkan says it, and [source] why.
  */
 data class SettingRow(val key: String, val label: String, val value: String, val source: SettingSource)
 
@@ -21,10 +21,11 @@ object GameSettings {
     const val GRAPHICS = "graphics"
 
     /**
-     * [def]'s rows for a game that starts at [resolved] on [ladder] (null: the core has none), with
-     * its console's and its own pins: the renderer where the ladder has a choice of them, then each of
-     * [options] (the offered ones). A pin wins (the game's over the console's), then the step, when
-     * it sets the key and came from learning or the catalog, then the core's own value.
+     * [def]'s rows for a game that starts at [resolved] on [ladder] (null: the core has none) and
+     * draws with [drawing] (null: the core has one way to draw), with its console's and its own
+     * pins: the renderer where the core has a choice of them, then each of [options] (the offered
+     * ones). A pin wins (the game's over the console's), then the step or the renderer, when it sets
+     * the key and didn't come from the core's default, then the core's own value.
      */
     fun rows(
         def: CoreDef,
@@ -33,17 +34,20 @@ object GameSettings {
         options: List<CoreOption>,
         console: Map<String, String>,
         game: Map<String, String>,
+        drawing: ResolvedRenderer? = null,
     ): List<SettingRow> = buildList {
-        if (ladder != null && ladder.renderers.isNotEmpty() && resolved != null) {
-            add(SettingRow(GRAPHICS, "Graphics", resolved.step.label, stepSource(resolved.source)))
+        if (def.renderers != null && drawing != null) {
+            add(SettingRow(GRAPHICS, "Graphics", drawing.renderer.label, stepSource(drawing.source)))
         }
         for (option in options) {
             val stepped = resolved?.takeIf { it.source != ResolvedTuning.Source.DEFAULT && option.key in it.step.options }
+            val drawn = drawing?.takeIf { it.source != ResolvedTuning.Source.DEFAULT && option.key in it.renderer.options }
             val (value, source) = when {
                 option.key in game -> game.getValue(option.key) to SettingSource.GAME
                 option.key in console -> console.getValue(option.key) to SettingSource.CONSOLE
+                drawn != null -> drawn.renderer.options.getValue(option.key) to stepSource(drawn.source)
                 stepped != null -> stepped.step.options.getValue(option.key) to stepSource(stepped.source)
-                else -> (def.variables[option.key] ?: ladder?.defaults?.get(option.key) ?: option.default) to SettingSource.DEFAULT
+                else -> (def.variables[option.key] ?: ladder?.defaults?.get(option.key) ?: def.renderers?.defaults?.get(option.key) ?: option.default) to SettingSource.DEFAULT
             }
             add(SettingRow(option.key, option.label, option.labelOf(value), source))
         }

@@ -117,6 +117,8 @@ class CoreActivity : ComponentActivity() {
     private var overlay: OverlayView? = null
     /** The core's ladder step the game runs at (see [TuningLadders]); null for a core with no ladder. */
     @Volatile private var tuningStep: String? = null
+    /** What the game draws with (CoreDef.renderers): the one it was started with, or the fallback after Vulkan failed. */
+    private var renderer: Renderer? = null
     /** The Wii controller plugged in (WiiController); null for another console. */
     @Volatile private var wiiController: String? = null
     /** Learns the game's step as it's played (null: off, or no ladder); its kept steps go to [tuningStore]. */
@@ -142,10 +144,19 @@ class CoreActivity : ComponentActivity() {
         romId = intent.getLongExtra(EXTRA_ROM_ID, 0)
         val ladder = TuningLadders.of(def.tuning)
         tuningStep = ladder?.let { it.step(intent.getStringExtra(EXTRA_TUNING_STEP))?.id ?: it.defaultId }
-        // The learner, which moves a hot game a step lighter, stays off on Vulkan: the next step is
-        // Software, which runs hotter (TuningLadders' lrps2).
-        vulkan = def.vulkan && ladder?.step(tuningStep)?.vulkan == true && !intent.getBooleanExtra(EXTRA_NO_VULKAN, false)
-        val learns = intent.getBooleanExtra(EXTRA_LEARN, false) && ladder?.step(tuningStep)?.vulkan != true
+        // The renderer it was started with; where Vulkan failed (the restart), the core's fallback,
+        // whose options replace the Vulkan one's (a core told to draw with Vulkan on a GL context
+        // can't load).
+        val noVulkan = intent.getBooleanExtra(EXTRA_NO_VULKAN, false)
+        renderer = def.renderers?.let { axis ->
+            val started = axis.renderer(intent.getStringExtra(EXTRA_RENDERER)) ?: axis.default
+            if (noVulkan) axis.withoutVulkan(started) else started
+        }
+        renderer?.let { Log.i(TAG, "Renderer ${it.id}" + if (noVulkan) " (Vulkan failed)" else "") }
+        vulkan = renderer?.vulkan == true
+        // The learner moves a hot game a step lighter on its ladder, which is about resolution only:
+        // never to another renderer.
+        val learns = intent.getBooleanExtra(EXTRA_LEARN, false)
         // The options the owner set (OptionPins): over the step's, and out of the learner's reach.
         pins = OptionPins.decode(intent.getStringExtra(EXTRA_PINS))
         if (pins.isNotEmpty()) Log.i(TAG, "Options set for this game: $pins")
@@ -224,7 +235,8 @@ class CoreActivity : ComponentActivity() {
             savesDirectory = CoreSaves.directoryFor(def, File(filesDir, "saves/${def.id}")).apply { mkdirs() }.absolutePath
             val controller = wiiControllerOf(def)
             wiiController = controller[WiiController.OPTION] ?: def.variables[WiiController.OPTION]
-            variables = (def.variables + controller + (tuningStep?.let { TuningLadders.of(def.tuning)?.assignment(it) } ?: emptyMap()) + pins)
+            val drawsWith = renderer?.let { def.renderers?.assignment(it) } ?: emptyMap()
+            variables = (def.variables + controller + (tuningStep?.let { TuningLadders.of(def.tuning)?.assignment(it) } ?: emptyMap()) + drawsWith + pins)
                 .map { (key, value) -> Variable(key, value) }.toTypedArray()
             portDevices = def.portDevices.toIntArray()
             sticksOnly = def.sticksOnly
@@ -1136,6 +1148,8 @@ class CoreActivity : ComponentActivity() {
         const val EXTRA_LEARN = "learn"
         /** The core's ladder step to start at (see [GameTuning]); absent, its default. */
         const val EXTRA_TUNING_STEP = "tuning_step"
+        /** The renderer to draw with (CoreDef.renderers); none: the core's default. */
+        const val EXTRA_RENDERER = "renderer"
         /** The core options set for the game and its console (OptionPins.encode); absent, none. */
         const val EXTRA_PINS = "pins"
         /** The game goes back to GL: its Vulkan context failed (see [restartOnGl]). */

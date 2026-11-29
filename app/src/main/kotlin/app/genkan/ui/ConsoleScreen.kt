@@ -28,7 +28,6 @@ import app.genkan.core.PlayerChoice
 import app.genkan.core.PlayerSettings
 import app.genkan.core.ScreenLook
 import app.genkan.core.ScreenLooks
-import app.genkan.core.TuningLadders
 import app.genkan.library.LibraryDatabase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -135,14 +134,14 @@ class ConsoleViewModel @Inject constructor(
     val ownSettings: StateFlow<List<OwnSettings>?> = combine(console, graphics.changes, pins.changes) { platform, _, _ -> platform }
         .mapLatest { platform ->
             val core = CoreCatalog.forPlatform(platform) ?: return@mapLatest null
-            val ladder = TuningLadders.of(core.tuning)
-            if (ladder?.renderers.isNullOrEmpty() && app.genkan.core.CoreOptions.of(core.id).isEmpty()) return@mapLatest null
+            val axis = core.renderers
+            if (axis == null && app.genkan.core.CoreOptions.of(core.id).isEmpty()) return@mapLatest null
             withContext(Dispatchers.IO) {
                 val chosen = graphics.all()
                 val pinned = pins.games()
                 (chosen.keys + pinned.keys).mapNotNull { romId ->
                     val game = database.library().game(romId)?.takeIf { it.platformSlug == platform } ?: return@mapNotNull null
-                    val renderer = chosen[romId]?.let { ladder?.step(it)?.label ?: it }
+                    val renderer = chosen[romId]?.let { axis?.renderer(it)?.label ?: it }
                     val options = pinned[romId].orEmpty().map { (key, value) ->
                         app.genkan.core.CoreOptions.option(core.id, key)?.let { "${it.label} ${it.labelOf(value)}" } ?: "$key $value"
                     }
