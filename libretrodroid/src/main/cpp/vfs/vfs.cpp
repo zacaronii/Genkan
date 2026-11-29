@@ -25,6 +25,9 @@
 #include "vfs/vfs_implementation.h"
 #include "../log.h"
 #include "../utils/utils.h"
+#include <android/log.h>
+#include <cerrno>
+#include <cstring>
 
 namespace libretrodroid {
 
@@ -40,7 +43,11 @@ struct retro_vfs_file_handle* VFS::open(const char* path, unsigned int mode, uns
         return result;
     }
 
-    return retro_vfs_file_open_impl(path, mode, hints);
+    auto *h = retro_vfs_file_open_impl(path, mode, hints);
+    if (path != nullptr && strstr(path, "shader") != nullptr) {
+        __android_log_print(ANDROID_LOG_WARN, "VFSDIAG", "open %s mode %u hints %u -> %p errno %d", path, mode, hints, (void *) h, errno);
+    }
+    return h;
 }
 
 int VFS::close(struct retro_vfs_file_handle *stream) {
@@ -70,7 +77,13 @@ int64_t VFS::read(struct retro_vfs_file_handle *stream, void *s, uint64_t len) {
 
 int64_t VFS::write(struct retro_vfs_file_handle *stream, const void *s, uint64_t len) {
     LOGV("VFS Calling write");
-    return retro_vfs_file_write_impl(stream, s, len);
+    errno = 0;
+    int64_t r = retro_vfs_file_write_impl(stream, s, len);
+    const char *p = retro_vfs_file_get_path_impl(stream);
+    if (p != nullptr && strstr(p, "shader") != nullptr) {
+        __android_log_print(ANDROID_LOG_WARN, "VFSDIAG", "write %s len %llu -> %lld errno %d", p, (unsigned long long) len, (long long) r, errno);
+    }
+    return r;
 }
 
 int VFS::flush(struct retro_vfs_file_handle *stream) {
