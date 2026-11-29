@@ -129,6 +129,19 @@ object TuningLadders {
         renderers = listOf("vulkan", "gl", "software"),
     )
 
+    // Azahar draws a 3DS game on Vulkan by default: on GL, some boots of a game showed a one-frame
+    // darker picture now and then on the Thor, none in six Vulkan boots. GL stays a renderer to
+    // choose for a game, and where a Vulkan context fails the game restarts on it (restartOnGl).
+    private val azahar = TuningLadder(
+        steps = listOf(
+            TuningStep("vulkan", mapOf("citra_graphics_api" to "Vulkan"), live = false, label = "Vulkan", vulkan = true),
+            TuningStep("gl", mapOf("citra_graphics_api" to "OpenGL"), live = false, label = "GL"),
+        ),
+        defaultId = "vulkan",
+        defaults = mapOf("citra_graphics_api" to "Auto"),
+        renderers = listOf("vulkan", "gl"),
+    )
+
     // PPSSPP's core aborts when its resolution changes as the game runs (measured on the Thor):
     // its steps wait for a restart.
     private val ppsspp = TuningLadder(
@@ -148,6 +161,7 @@ object TuningLadders {
         "flycast" -> flycast
         "lrps2" -> lrps2
         "ppsspp" -> ppsspp
+        "azahar_libretro" -> azahar
         else -> null
     }
 

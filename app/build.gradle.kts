@@ -792,6 +792,18 @@ val vulkanHandoverTest = tasks.register<NativeHostTest>("vulkanHandoverTest") {
     dependsOn("configureCMakeDebug[arm64-v8a]")
 }
 
+/** Where a hardware frame's rows start, and when a split Vulkan frame is copied before its readback. */
+val framesOriginTest = tasks.register<NativeHostTest>("framesOriginTest") {
+    testSources.set(rootProject.layout.projectDirectory.dir("libretrodroid/src/test/cpp"))
+    sources.from(rootProject.files("libretrodroid/src/main/cpp/framesorigin.h"))
+    commits.add(submoduleCommit("third_party/yomikata"))
+    target.set("frames_origin_test")
+    cmakeDir.set(androidComponents.sdkComponents.sdkDirectory.map { it.dir("cmake/3.31.6/bin") })
+    buildDir.set(layout.buildDirectory.dir("frames-origin-test"))
+    passed.set(layout.buildDirectory.file("frames-origin-test/passed"))
+    dependsOn("configureCMakeDebug[arm64-v8a]")
+}
+
 /** One sector of a CHD's data track through libchdr: a disc's boot block, read for its id. */
 val discSectorTest = tasks.register<NativeHostTest>("discSectorTest") {
     testSources.set(rootProject.layout.projectDirectory.dir("libretrodroid/src/test/cpp"))
@@ -855,7 +867,7 @@ val jsPopupTest = tasks.register<JsPopupTest>("jsPopupTest") {
     passed.set(layout.buildDirectory.file("js-tests/passed"))
 }
 
-tasks.matching { it.name == "testDebugUnitTest" }.configureEach { dependsOn(nativeLookupTest, scriptHostTest, frameFillTest, memoryMapTest, pointerTest, gameIdTest, audioPaceTest, vulkanHandoverTest, discSectorTest, jsPopupTest) }
+tasks.matching { it.name == "testDebugUnitTest" }.configureEach { dependsOn(nativeLookupTest, scriptHostTest, frameFillTest, memoryMapTest, pointerTest, gameIdTest, audioPaceTest, framesOriginTest, vulkanHandoverTest, discSectorTest, jsPopupTest) }
 
 androidComponents {
     onVariants { variant ->

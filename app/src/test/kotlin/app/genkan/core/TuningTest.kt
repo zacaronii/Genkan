@@ -3,6 +3,7 @@ package app.genkan.core
 import app.genkan.core.ResolvedTuning.Source
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -120,4 +121,20 @@ class TuningTest {
         assertFalse(lrps2.step("gl")!!.vulkan)
         listOf("dolphin", "flycast", "ppsspp").forEach { name -> assertFalse(TuningLadders.of(name)!!.steps.any { it.vulkan }) }
     }
+
+    @Test
+    fun `the built-in 3DS core draws on Vulkan, GL a renderer to choose`() {
+        val azahar = TuningLadders.of("azahar_libretro")!!
+        assertEquals(listOf("vulkan", "gl"), azahar.steps.map { it.id })
+        assertEquals("vulkan", azahar.defaultId)
+        assertEquals(listOf("vulkan", "gl"), azahar.renderers)
+        assertTrue(azahar.step("vulkan")!!.vulkan)
+        assertFalse(azahar.step("gl")!!.vulkan)
+        assertFalse(azahar.steps.any { it.live || it.risky })
+        assertEquals(mapOf("citra_graphics_api" to "Vulkan"), azahar.assignment("vulkan"))
+        assertEquals(mapOf("citra_graphics_api" to "OpenGL"), azahar.assignment("gl"))
+        assertEquals("gl", TuningLadders.resolve(azahar, override = null, bundled = null, device = "thor", chosen = "gl").step.id)
+        assertEquals("vulkan", TuningLadders.resolve(azahar, override = null, bundled = null, device = "thor").step.id)
+    }
+
 }

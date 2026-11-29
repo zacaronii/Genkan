@@ -217,7 +217,7 @@ class CoreCatalogTest {
         assertEquals("Auto", ladder.assignment("gl")["pcsx2_renderer"])
         // Only LRPS2 is ever offered Vulkan.
         assertTrue(ps2.vulkan)
-        assertEquals(listOf("lrps2"), CoreCatalog.cores.filter { it.vulkan }.map { it.id })
+        assertEquals(setOf("lrps2", "azahar_libretro"), CoreCatalog.cores.filter { it.vulkan }.map { it.id }.toSet())
         listOf("game.chd", "game.iso", "game.cso", "games.m3u").forEach { assertTrue(it, ps2.takes(it)) }
         assertFalse(ps2.takes("game.zip"))
         assertEquals(0L, ps2.ramBase)
@@ -260,10 +260,12 @@ class CoreCatalogTest {
     }
 
     @Test
-    fun `Azahar draws with OpenGL ES, the context it's given, never its Auto`() {
+    fun `Azahar draws as its ladder's step says, offered Vulkan, never its Auto`() {
         val azahar = CoreCatalog.cores.single { it.id == "azahar_libretro" }
-        // "Auto" asks for the frontend's preferred context, Vulkan, which the core isn't given: it couldn't load a game.
-        assertEquals("OpenGL", azahar.variables["citra_graphics_api"])
-        assertEquals(false, azahar.vulkan)
+        // "Auto" asks for the frontend's preferred context: the step sets the renderer, and the context given is the step's.
+        assertEquals(null, azahar.variables["citra_graphics_api"])
+        assertEquals(true, azahar.vulkan)
+        val ladder = TuningLadders.of(azahar.tuning)!!
+        assertEquals(setOf("Vulkan", "OpenGL"), ladder.steps.map { it.options.getValue("citra_graphics_api") }.toSet())
     }
 }
