@@ -263,6 +263,18 @@ object CoreCatalog {
             // Mupen64Plus-Next with GLideN64 on OpenGL ES 3, Lemuroid's build.
             id = "mupen64plus_next", displayName = "Mupen64Plus-Next", library = "libmupen64plus_next_gles3_libretro_android.so",
             platforms = setOf("n64"),
+            // GLideN64 (OpenGL ES) by default, as it has always drawn here; ParaLLEl-RDP on Vulkan, with
+            // its own RSP; Angrylion in software, the most accurate and the heaviest.
+            renderers = RendererAxis(
+                renderers = listOf(
+                    Renderer("gliden64", "GLideN64", mapOf("mupen64plus-rdp-plugin" to "gliden64", "mupen64plus-rsp-plugin" to "hle")),
+                    Renderer("parallel", "ParaLLEl (Vulkan)", mapOf("mupen64plus-rdp-plugin" to "parallel", "mupen64plus-rsp-plugin" to "parallel"), vulkan = true),
+                    Renderer("angrylion", "Angrylion", mapOf("mupen64plus-rdp-plugin" to "angrylion", "mupen64plus-rsp-plugin" to "cxd4")),
+                ),
+                defaultId = "gliden64",
+                fallbackId = "gliden64",
+                defaults = mapOf("mupen64plus-rdp-plugin" to "gliden64", "mupen64plus-rsp-plugin" to "hle"),
+            ),
             // Its memory map gives the RDRAM (8 MB, with the Expansion Pak's 4) at 0x80000000, the RSP's
             // memory and the cartridge, all as 32-bit words in the host's order: read in the console's
             // order, as Yomikata's harness does. Games point at the RDRAM past the cache too, at 0xA0000000.
