@@ -297,7 +297,7 @@ class CoreActivity : ComponentActivity() {
             val controller = wiiControllerOf(def)
             wiiController = controller[WiiController.OPTION] ?: def.variables[WiiController.OPTION]
             val drawsWith = renderer?.let { def.renderers?.assignment(it) } ?: emptyMap()
-            variables = (def.variables + controller + (tuningStep?.let { TuningLadders.of(def.tuning)?.assignment(it) } ?: emptyMap()) + drawsWith + pins)
+            variables = (def.variables + controller + (tuningStep?.let { TuningLadders.of(def.tuning)?.assignment(it) } ?: emptyMap()) + drawsWith + pins + experimentOptions())
                 .map { (key, value) -> Variable(key, value) }.toTypedArray()
             portDevices = def.portDevices.toIntArray()
             sticksOnly = def.sticksOnly
@@ -1739,4 +1739,12 @@ internal class BackPress(private val closedOnBottom: () -> Boolean) {
         }
         return taken
     }
+}
+
+/** Experiment only (never pushed): debug.genkan.opts = "key=value,key=value" over the core's options. */
+private fun experimentOptions(): Map<String, String> {
+    val raw = runCatching { Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, "debug.genkan.opts") as String }.getOrDefault("")
+    return raw.split(',').mapNotNull { it.split('=', limit = 2).takeIf { p -> p.size == 2 && p[0].isNotBlank() } }
+        .associate { (k, v) -> k.trim() to v.trim() }
+        .also { if (it.isNotEmpty()) android.util.Log.i("OptsExp", "Experiment options: $it") }
 }
