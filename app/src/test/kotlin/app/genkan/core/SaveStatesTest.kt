@@ -82,4 +82,37 @@ class SaveStatesTest {
         assertFalse(SaveStates.dirFor(root, "mgba", "7").exists())
         assertTrue(SaveStates.dirFor(root, "mgba", "8").exists())
     }
+
+    @Test
+    fun `peeking reads the header alone, and says what reading would`() {
+        val states = states()
+        assertEquals(SaveStates.Read.Empty, states.peek(1))
+        states.write(1, ByteArray(1 shl 20) { (it * 7).toByte() })
+        assertEquals(SaveStates.Read.Present(states.file(1).lastModified()), states.peek(1))
+        assertEquals(states.file(1).lastModified(), Resume.offer(states.peek(1)))
+        assertEquals(SaveStates.Read.OtherCore("snes9x"), states(core = "mgba").let { other ->
+            states.file(1).copyTo(other.file(1).apply { parentFile!!.mkdirs() }, overwrite = true)
+            other.peek(1)
+        })
+        states.file(2).writeBytes(byteArrayOf(0x1f, 0x8b.toByte()))
+        assertTrue(states.peek(2) is SaveStates.Read.Unreadable)
+    }
+
+    @Test
+    fun `a big state reads back byte for byte`() {
+        val states = states()
+        val big = ByteArray(24 shl 20) { (it xor (it ushr 11)).toByte() }
+        states.write(1, big)
+        assertArrayEquals(big, (states.read(1) as SaveStates.Read.State).bytes)
+    }
+
+    @Test
+    fun `a file with more in it than its trailer says is refused, not loaded`() {
+        val states = states()
+        states.write(1, byteArrayOf(1, 2, 3))
+        // A second gzip member after the first: the trailer at the end is that member's.
+        val extra = java.io.ByteArrayOutputStream().also { java.util.zip.GZIPOutputStream(it).use { gz -> gz.write(ByteArray(1000)) } }.toByteArray()
+        states.file(1).appendBytes(extra)
+        assertTrue(states.read(1) is SaveStates.Read.Unreadable)
+    }
 }

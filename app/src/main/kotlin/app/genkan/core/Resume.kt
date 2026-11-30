@@ -9,7 +9,11 @@ package app.genkan.core
  */
 object Resume {
     /** When the kept state was taken, when [read] (the resume file) is one this core can continue from; else null. */
-    fun offer(read: SaveStates.Read): Long? = (read as? SaveStates.Read.State)?.savedAt
+    fun offer(read: SaveStates.Read): Long? = when (read) {
+        is SaveStates.Read.Present -> read.savedAt
+        is SaveStates.Read.State -> read.savedAt
+        else -> null
+    }
 
     /**
      * Whether leaving now keeps where the game is: it has loaded, its Continue/Start question has
