@@ -96,6 +96,8 @@ class CoreActivity : ComponentActivity() {
     private var menuInfo = PauseMenu.Info()
     private var menuStickStep = 0
     private val menuPictures = mutableMapOf<Int, android.graphics.Bitmap?>()
+    private val menuBadges = mutableMapOf<String, android.graphics.Bitmap>()
+    private val badges by lazy { app.genkan.cheevos.RaBadges(app.genkan.cheevos.RaBadges.dir(filesDir)) }
     /** Fast-forward turned on in the menu (not held on R2): it stays on until turned off there. */
     // This play, for how its resume state is kept (Resume.keepAs): when it started (the first
     // frame, or the Continue/Start answer), whether it continued from the newest, and whether it
@@ -1406,9 +1408,24 @@ class CoreActivity : ComponentActivity() {
             PauseMenu.Page.LOAD -> "Load a state"
             PauseMenu.Page.ACHIEVEMENTS -> "Achievements"
         }
-        view.show(title, rows, menuIndex, ::menuPicture) { index ->
+        view.show(title, rows, menuIndex, ::menuPicture, ::menuBadge) { index ->
             menuIndex = index
             pickMenu()
+        }
+    }
+
+    /** An achievement's badge once kept (a badge not kept yet is fetched as its page opens). */
+    private fun menuBadge(url: String): android.graphics.Bitmap? = menuBadges[url] ?: badges.cached(url)
+        ?.let { android.graphics.BitmapFactory.decodeFile(it.path) }?.also { menuBadges[url] = it }
+
+    /** Fetches the badges the achievements page shows and isn't keeping yet, then draws it again. */
+    private fun fetchBadges() {
+        val urls = menuInfo.achievements.orEmpty().map { it.badge }.filter { it.isNotEmpty() && badges.cached(it) == null }.distinct()
+        if (urls.isEmpty()) return
+        lifecycleScope.launch(Dispatchers.IO) {
+            val fetched = urls.count { badges.fetch(it) != null }
+            Log.i(TAG, "Badges fetched: $fetched of ${urls.size}")
+            if (fetched > 0) runOnUiThread { if (menuView != null && menuPage == PauseMenu.Page.ACHIEVEMENTS) drawMenu() }
         }
     }
 
@@ -1449,6 +1466,7 @@ class CoreActivity : ComponentActivity() {
         PauseMenu.pageAfter(menuPage, action)?.let { page ->
             menuPage = page
             menuIndex = 0
+            if (page == PauseMenu.Page.ACHIEVEMENTS) fetchBadges()
             return drawMenu()
         }
         when (action) {

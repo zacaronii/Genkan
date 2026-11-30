@@ -29,7 +29,14 @@ class PauseMenuView(context: Context) : ScrollView(context) {
     }
 
     /** Shows [rows] under [title], [index] highlighted; [picture] is a slot's picture, [onPick] a touched row's index. */
-    fun show(title: String, rows: List<PauseMenu.Row>, index: Int, picture: (Int) -> Bitmap?, onPick: (Int) -> Unit) {
+    fun show(
+        title: String,
+        rows: List<PauseMenu.Row>,
+        index: Int,
+        picture: (Int) -> Bitmap?,
+        badge: (String) -> Bitmap? = { null },
+        onPick: (Int) -> Unit,
+    ) {
         list.removeAllViews()
         list.addView(TextView(context).apply {
             text = title
@@ -53,6 +60,12 @@ class PauseMenuView(context: Context) : ScrollView(context) {
                     adjustViewBounds = true
                     scaleType = ImageView.ScaleType.FIT_CENTER
                 }, LinearLayout.LayoutParams(dp(128), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(14) })
+            }
+            row.badge?.let(badge)?.let { bitmap ->
+                line.addView(ImageView(context).apply {
+                    setImageBitmap(bitmap)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(14) })
             }
             val words = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             val color = when {
