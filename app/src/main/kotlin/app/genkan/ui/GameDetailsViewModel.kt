@@ -227,6 +227,9 @@ class GameDetailsViewModel @Inject constructor(
      */
     fun openApps() = focusedGame.requestApps()
 
+    /** Asks for the "Sort & view" panel on the top screen, as Select would; the caller brings Genkan's home to the front for it. */
+    fun openSortView() = focusedGame.requestSortView()
+
     /** Play, download or cancel, exactly as A on the top screen would. */
     fun play() {
         details.value?.focus?.game?.let { focusedGame.requestPlay(it.id) }

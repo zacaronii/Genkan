@@ -72,7 +72,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -390,6 +392,32 @@ class LibraryViewModel @Inject constructor(
 
     val games: StateFlow<List<GameEntity>> = shelf.map { it.games }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /**
+     * The focused game's footer facts: its time played here and the achievements earned (from the
+     * list kept the last time it played with them), once the focus rests on it a moment, so a held
+     * D-pad doesn't query for every case it passes.
+     */
+    val footerFacts: StateFlow<FooterFacts?> =
+        combine(_focus, games) { focus, list -> list.getOrNull(focus.gameIndex)?.id }
+            .distinctUntilChanged()
+            .flatMapLatest { id ->
+                if (id == null) flowOf<FooterFacts?>(null)
+                else kotlinx.coroutines.flow.flow<FooterFacts?> {
+                    delay(FOOTER_SETTLE_MS)
+                    emitAll(playSessions.totals(id).map<app.genkan.play.PlayTotals, FooterFacts?> { totals -> FooterFacts(id, totals, achievementsOf(id)) })
+                }
+            }
+            .flowOn(kotlinx.coroutines.Dispatchers.IO)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** Earned to total from the game's kept achievement list (RetroAchievements.cacheFile), or null without one. */
+    private fun achievementsOf(romId: Long): Pair<Int, Int>? {
+        if (romId < 0) return null
+        val file = app.genkan.cheevos.RetroAchievements.cacheFile(context.filesDir, romId).takeIf { it.isFile } ?: return null
+        val list = runCatching { app.genkan.cheevos.RetroAchievements.parse(file.readText()) }.getOrNull() ?: return null
+        return list.takeIf { it.isNotEmpty() }?.let { all -> all.count { it.unlocked } to all.size }
+    }
+
     init {
         viewModelScope.launch { sessionTracker.ended.collect(::onPlayEnded) }
         // The focused console's games arrive or change (its first load, a sync, a sort or filter,
@@ -439,6 +467,16 @@ class LibraryViewModel @Inject constructor(
                 if (asked) {
                     openDrawer()
                     focusedGame.appsOpened()
+                }
+            }
+        }
+        viewModelScope.launch {
+            // The bottom screen's "Sort & view" opens the panel here, on the top screen.
+            focusedGame.sortViewRequested.collect { asked ->
+                if (asked) {
+                    closeDrawer()
+                    if (_orderPanel.value == null) _orderPanel.value = 0
+                    focusedGame.sortViewOpened()
                 }
             }
         }
@@ -790,6 +828,8 @@ class LibraryViewModel @Inject constructor(
     }
 
     private companion object {
+        /** How long the focus rests on a game before its footer facts are looked up. */
+        const val FOOTER_SETTLE_MS = 150L
         const val NOTICE_MS = 4_000L
         /** How long the focus rests before the artwork warmer stops looking ahead. */
         const val WARM_REST_MS = 250L
@@ -808,3 +848,6 @@ class LibraryViewModel @Inject constructor(
 
 /** A shelf's games ([games]) and the shelf they are of ([platformId]; null before there is one). */
 data class ShelfGames(val platformId: Long?, val games: List<GameEntity>)
+
+/** The focused game's footer facts ([LibraryViewModel.footerFacts]): its play totals here, and its achievements earned to total. */
+data class FooterFacts(val gameId: Long, val totals: app.genkan.play.PlayTotals?, val achievements: Pair<Int, Int>?)

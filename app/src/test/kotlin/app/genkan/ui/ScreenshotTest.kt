@@ -138,6 +138,20 @@ class ScreenshotTest {
         library(LibraryView.SHELF, platformIndex = 1, FakeData.psxGames, gameIndex = 3, staticMedia = false)
     }
 
+    /**
+     * The calm footer with everything known: the logo, the developer and year, and the stats line
+     * (time played, the owner's rating, achievements earned). Made-up names and numbers.
+     */
+    @Test
+    @Config(qualifiers = TOP_SCREEN)
+    fun shelfCalmFooter() = shoot("shelf_calm_footer", TOP_PIXELS) {
+        val games = FakeData.psxGames.mapIndexed { i, g -> if (i == 3) g.copy(developer = "Example Soft", userRating = 8) else g }
+        library(
+            LibraryView.SHELF, platformIndex = 1, games, gameIndex = 3, staticMedia = true,
+            footer = FooterFacts(games[3].id, app.genkan.play.PlayTotals(4, (5 * 60 + 42) * 60_000L, null), 12 to 40),
+        )
+    }
+
     /** "Downloaded only" on, flipped with L3 from the console strip: the header says "3 of 8". */
     @Test
     @Config(qualifiers = TOP_SCREEN)
@@ -363,6 +377,7 @@ class ScreenshotTest {
         orderPanel: Int? = null,
         platforms: List<PlatformEntity> = FakeData.platforms,
         turn: ShelfTurn = ShelfTurn(),
+        footer: FooterFacts? = null,
     ) {
         LibraryContent(
             view = view,
@@ -385,6 +400,7 @@ class ScreenshotTest {
             order = order,
             orderPanel = orderPanel,
             turn = turn,
+            footer = footer,
         )
     }
 

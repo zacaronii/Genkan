@@ -121,6 +121,7 @@ class LowerActivity : ComponentActivity() {
                         details,
                         onShowReader = details::showReader,
                         onOpenApps = ::openAppsOnTop,
+                        onOpenSortView = ::openSortViewOnTop,
                         // A tap on a word in the manual looks it up, counted for the game shown.
                         manualView = { file, close ->
                             val game by details.details.collectAsStateWithLifecycle()
@@ -158,10 +159,21 @@ class LowerActivity : ComponentActivity() {
      */
     private fun openAppsOnTop() {
         details.openApps()
+        bringHomeForward()
+    }
+
+    /** The bottom screen's "Sort & view": the library's panel, on the top screen with home brought to the front. */
+    private fun openSortViewOnTop() {
+        details.openSortView()
+        bringHomeForward()
+    }
+
+    /** Genkan's home to the front on the top screen, over whatever app is there. */
+    private fun bringHomeForward() {
         val home = Intent(this, HomeActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         runCatching { startActivity(home, ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle()) }
-            .onFailure { Log.w(TAG, "Couldn't bring home to the front for the apps: $it") }
+            .onFailure { Log.w(TAG, "Couldn't bring home to the front: $it") }
     }
 
     private fun makeHomeAgain() {
