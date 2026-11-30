@@ -27,6 +27,8 @@
 
     <!-- Package visibility for the emulators Genkan launches (launch/EmulatorCatalog.kt). -->
     <queries>
+        <!-- RAOfflineProxy's status (RetroAchievements through it, when chosen): read only. -->
+        <provider android:authorities="com.raofflineproxy.config" />
         <!-- The system's output picker, the headphones' fallback when Shizuku can't connect. -->
         <intent>
             <action android:name="com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG" />

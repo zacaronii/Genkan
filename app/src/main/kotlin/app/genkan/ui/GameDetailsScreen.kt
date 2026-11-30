@@ -98,6 +98,8 @@ fun GameDetailsScreen(
         onLook = viewModel::openLookPicker,
         onResetTuning = viewModel::resetTuning,
         onResolveSave = viewModel::resolveSave,
+        achievements = viewModel.achievements.collectAsStateWithLifecycle().value,
+        onAchievements = viewModel::openAchievements,
         onSettings = viewModel::openSettings,
         notice = notice,
         manualFetch = manualFetch,
@@ -126,6 +128,12 @@ fun GameDetailsScreen(
             onClose = viewModel::closeSettings,
         )
     }
+    val achievementsOpen by viewModel.achievementsOpen.collectAsStateWithLifecycle()
+    val achievements by viewModel.achievements.collectAsStateWithLifecycle()
+    achievements?.takeIf { achievementsOpen }?.let { list ->
+        BottomBackHandler(onBack = viewModel::closeAchievements)
+        AchievementsSheet(title = "${details!!.focus.game.name}: achievements", achievements = list, onClose = viewModel::closeAchievements)
+    }
     val manual by viewModel.manual.collectAsStateWithLifecycle()
     manual?.let { file -> manualView(file, viewModel::closeManual) }
 }
@@ -148,6 +156,8 @@ fun GameDetailsContent(
     onLook: () -> Unit = {},
     onResetTuning: () -> Unit = {},
     onResolveSave: (Boolean) -> Unit = {},
+    achievements: List<app.genkan.cheevos.RaAchievement>? = null,
+    onAchievements: () -> Unit = {},
     onSettings: () -> Unit = {},
     notice: String? = null,
     /** The manual being fetched for "Open manual", or why it couldn't be. */
@@ -183,7 +193,7 @@ fun GameDetailsContent(
                 Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                ArtAndActions(current, notice, manualFetch, onPlay, onOpenManual, onDelete, onToggleFavourite, onLook, onResetTuning, onResolveSave, onSettings, actionsScroll, Modifier.width(176.dp).fillMaxHeight())
+                ArtAndActions(current, notice, manualFetch, onPlay, onOpenManual, onDelete, onToggleFavourite, onLook, onResetTuning, onResolveSave, achievements, onAchievements, onSettings, actionsScroll, Modifier.width(176.dp).fillMaxHeight())
                 Facts(current, factsScroll, onScreenshot = { viewing = it }, Modifier.weight(1f).fillMaxHeight())
             }
         }
@@ -233,6 +243,8 @@ private fun ArtAndActions(
     onLook: () -> Unit,
     onResetTuning: () -> Unit,
     onResolveSave: (Boolean) -> Unit,
+    achievements: List<app.genkan.cheevos.RaAchievement>?,
+    onAchievements: () -> Unit,
     onSettings: () -> Unit,
     scroll: ScrollState,
     modifier: Modifier,
@@ -321,6 +333,8 @@ private fun ArtAndActions(
             details.tuning?.let { note ->
                 DetailsButton(GameDetailsFormat.tuningLabel(note), ButtonStyle.PLAIN, onResetTuning)
             }
+            // Its RetroAchievements as last seen while it played.
+            achievements?.let { list -> DetailsButton(AchievementsText.button(list), ButtonStyle.PLAIN, onAchievements) }
             // A save changed here and in RomM: both are kept until one is chosen.
             if (details.save is app.genkan.saves.SaveStatus.Conflict) {
                 DetailsButton("Keep this device's save", ButtonStyle.PLAIN) { onResolveSave(true) }

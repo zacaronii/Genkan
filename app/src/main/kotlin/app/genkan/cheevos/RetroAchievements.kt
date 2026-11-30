@@ -33,6 +33,9 @@ data class RaAchievement(
 )
 
 object RetroAchievements {
+    /** Where a game's last seen list is kept (files/retroachievements/<rom id>.json), for its details. */
+    fun cacheFile(filesDir: File, romId: Long): File = File(File(filesDir, "retroachievements"), "$romId.json")
+
     /** RetroAchievements' own server. */
     const val SERVER = "https://retroachievements.org"
 
