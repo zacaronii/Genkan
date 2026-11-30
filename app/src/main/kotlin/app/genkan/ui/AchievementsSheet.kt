@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
@@ -42,13 +43,29 @@ fun AchievementsSheet(title: String, achievements: List<RaAchievement>, onClose:
         Text(AchievementsText.summary(achievements), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
             items(achievements, key = { it.id }) { a ->
-                Column {
-                    Text((if (a.unlocked) "★ " else "") + a.title, style = MaterialTheme.typography.titleSmall, color = if (a.unlocked) colors.primary else colors.onSurface)
-                    Text(AchievementsText.detail(a), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Its badge: the one kept by the player when there is one, else fetched (and kept by Coil).
+                    badgeModel(a.badge)?.let { model ->
+                        coil3.compose.AsyncImage(model = model, contentDescription = null, modifier = Modifier.size(48.dp))
+                    }
+                    Column {
+                        Text((if (a.unlocked) "★ " else "") + a.title, style = MaterialTheme.typography.titleSmall, color = if (a.unlocked) colors.primary else colors.onSurface)
+                        Text(AchievementsText.detail(a), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    }
                 }
             }
         }
     }
+}
+
+/** A badge's image for [url]: the kept file, else the address itself; null for none, or a host it won't fetch from. */
+@Composable
+private fun badgeModel(url: String): Any? {
+    if (url.isEmpty()) return null
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val badges = androidx.compose.runtime.remember { app.genkan.cheevos.RaBadges(app.genkan.cheevos.RaBadges.dir(context.filesDir)) }
+    if (badges.file(url) == null) return null
+    return badges.cached(url) ?: url
 }
 
 object AchievementsText {

@@ -26,7 +26,15 @@ object PauseMenu {
     }
 
     /** One row: its words, a second line ([detail]), a slot's picture when it has one, and whether it can be picked. */
-    data class Row(val label: String, val detail: String? = null, val action: Action, val slot: Int? = null, val enabled: Boolean = true)
+    data class Row(
+        val label: String,
+        val detail: String? = null,
+        val action: Action,
+        val slot: Int? = null,
+        val enabled: Boolean = true,
+        /** An achievement's badge address, drawn beside it once kept (RaBadges). */
+        val badge: String? = null,
+    )
 
     /**
      * What the rows say: when each state was saved ([savedAt], by slot, including
@@ -90,6 +98,7 @@ object PauseMenu {
                 listOf(it.description, "${it.points} point${if (it.points == 1) "" else "s"}", it.progress.takeIf { p -> p.isNotEmpty() && !it.unlocked })
                     .filterNotNull().filter { d -> d.isNotEmpty() }.joinToString(" · "),
                 Action.Nothing,
+                badge = it.badge.ifEmpty { null },
             )
         } + Row("Back", action = Action.Back)
     }
