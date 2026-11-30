@@ -49,6 +49,34 @@ class ResumeTest {
     }
 
     @Test
+    fun `a resume state written in place replaces the newest only`() {
+        val states = states()
+        (1..3).forEach { states.write(SaveStates.RESUME, byteArrayOf(it.toByte())) }
+        states.write(SaveStates.RESUME, byteArrayOf(9), rotate = false)
+        assertArrayEquals(byteArrayOf(9), bytesOf(states.read(SaveStates.RESUME)))
+        assertArrayEquals(byteArrayOf(2), bytesOf(states.read(SaveStates.RESUME_BEFORE)))
+        assertArrayEquals(byteArrayOf(1), bytesOf(states.read(SaveStates.RESUME_BEFORE_THAT)))
+        assertEquals(setOf("resume.state.gz", "resume.1.state.gz", "resume.2.state.gz"), File(folder.root, "states").list()!!.toSet())
+    }
+
+    @Test
+    fun `a short play can't push a long one out, and a play rotates once`() {
+        val long = Resume.SHORT_PLAY_MS
+        val short = Resume.SHORT_PLAY_MS - 1
+        // A long play's first state rotates; its later ones (a pause, then the quit) replace its own.
+        assertEquals(Resume.Keep.ROTATE, Resume.keepAs(keptThisPlay = false, playedMs = long, continued = false, hasNewest = true))
+        assertEquals(Resume.Keep.REPLACE, Resume.keepAs(keptThisPlay = true, playedMs = long * 10, continued = false, hasNewest = true))
+        // A short play that continued from the newest carries on from it: in its place.
+        assertEquals(Resume.Keep.REPLACE, Resume.keepAs(keptThisPlay = false, playedMs = short, continued = true, hasNewest = true))
+        // A short play from the start (Start by mistake) keeps nothing...
+        assertEquals(Resume.Keep.SKIP, Resume.keepAs(keptThisPlay = false, playedMs = short, continued = false, hasNewest = true))
+        // ...unless there's nothing kept yet.
+        assertEquals(Resume.Keep.ROTATE, Resume.keepAs(keptThisPlay = false, playedMs = short, continued = false, hasNewest = false))
+        // Before the first frame (no start time yet) counts as short.
+        assertEquals(Resume.Keep.SKIP, Resume.keepAs(keptThisPlay = false, playedMs = -5, continued = false, hasNewest = true))
+    }
+
+    @Test
     fun `a resume state kept as a bak before is the one before, once`() {
         val states = states()
         states.write(SaveStates.RESUME, byteArrayOf(1))
