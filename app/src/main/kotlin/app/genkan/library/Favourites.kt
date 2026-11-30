@@ -55,8 +55,8 @@ interface FavouriteDao {
 }
 
 /**
- * The "Favourites" shelf: the games the player marked, on the console strip after "Continue
- * playing" and hidden while there are none. RomM games only (apps and PC games have no lasting
+ * The "Favourites" shelf: the games the player marked, first on the console strip, left of
+ * "Continue playing" (where the library opens), and hidden while there are none. RomM games only (apps and PC games have no lasting
  * id here); each stays on its own console's shelf too. A favourite deleted from the device stays
  * with the "not downloaded" state; one gone from RomM's library leaves the shelf, and comes back
  * if the game does.

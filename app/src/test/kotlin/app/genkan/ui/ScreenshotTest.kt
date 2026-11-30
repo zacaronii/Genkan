@@ -159,6 +159,20 @@ class ScreenshotTest {
         )
     }
 
+    /** The strip as the library opens with favourites marked: "Favourites" left of "Continue playing", which has the focus. */
+    @Test
+    @Config(qualifiers = TOP_SCREEN)
+    fun shelfFavouritesLeftOfContinue() = shoot("shelf_favourites_left_of_continue", TOP_PIXELS) {
+        library(
+            LibraryView.SHELF,
+            platformIndex = 1,
+            FakeData.psxGames.take(3) + FakeData.dsGames.take(2),
+            gameIndex = 0,
+            staticMedia = true,
+            platforms = listOf(app.genkan.library.Favourites.platform(4), app.genkan.library.ContinuePlaying.platform(5)) + FakeData.platforms,
+        )
+    }
+
     /** The full-box prototype at four turns: 0, a three-quarter view, side-on, and past 90 to the back. */
     @Test
     @Config(qualifiers = TOP_SCREEN)
