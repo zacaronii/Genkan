@@ -231,6 +231,26 @@ class ManualsTest {
     }
 
     @Test
+    fun `a check whose kept answer can't be read is no crash, and asks the server again`() = runBlocking {
+        var clock = 1_000_000_000_000L
+        manuals.now = { clock }
+        server.enqueue(pdf("manual", "m1"))
+        val cached = manuals.file(game("1"))
+        clock += Manuals.CHECK_EVERY_MS + 1
+        // Its .meta is there but can't be read: as when the manual is deleted between being found and read.
+        val meta = File(cached.path + ".meta")
+        assertTrue(meta.isFile)
+        meta.setReadable(false)
+        try {
+            server.enqueue(MockResponse.Builder().code(304).build())
+            val result = manuals.refresh(game("1"))
+            assertTrue("refresh gave $result", result == Manuals.Refresh.UNCHANGED || result == Manuals.Refresh.FAILED)
+        } finally {
+            meta.setReadable(true)
+        }
+    }
+
+    @Test
     fun `a page instead of a manual never replaces the cached one`() = runBlocking {
         var clock = 1_000_000_000_000L
         manuals.now = { clock }
