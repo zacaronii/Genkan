@@ -200,7 +200,15 @@ class Manuals @Inject constructor(
      * and takes the cached one's place (a reader that has the old one open keeps it until it reopens).
      */
     suspend fun refresh(game: GameEntity): Refresh = lockFor(game).withLock {
-        withContext(Dispatchers.IO) { checkNow(game) }.also { if (it != Refresh.NOT_DUE) Log.i(TAG, "Manual of rom ${game.id} checked: $it") }
+        withContext(Dispatchers.IO) {
+            // A manual deleted (or its folder cleared) while its check waited: a failed check, not a crash.
+            try {
+                checkNow(game)
+            } catch (e: java.io.IOException) {
+                Log.w(TAG, "Manual of rom ${game.id} couldn't be checked: $e")
+                Refresh.FAILED
+            }
+        }.also { if (it != Refresh.NOT_DUE) Log.i(TAG, "Manual of rom ${game.id} checked: $it") }
     }
 
     private fun checkNow(game: GameEntity): Refresh {
@@ -287,7 +295,8 @@ class Manuals @Inject constructor(
 
     private fun metaFile(file: File) = File(file.path + ".meta")
 
-    private fun readMeta(file: File): Meta? = metaFile(file).takeIf { it.isFile }?.readLines()?.let { lines ->
+    /** [file]'s kept check, or null for none, or one that can't be read (gone since it was looked for). */
+    private fun readMeta(file: File): Meta? = metaFile(file).takeIf { it.isFile }?.let { runCatching { it.readLines() }.getOrNull() }?.let { lines ->
         Meta(
             Validator(lines.getOrNull(0)?.ifEmpty { null }, lines.getOrNull(1)?.ifEmpty { null }),
             lines.getOrNull(2)?.toLongOrNull() ?: 0L,
