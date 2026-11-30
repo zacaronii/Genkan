@@ -141,4 +141,23 @@ class ShelfGeometryTest {
         val measured = mapOf(1L to 0.70f, 2L to tall, 3L to 0.74f, 4L to 0.71f, 5L to 1f)
         assertEquals(mapOf("snes" to tall), ShelfGeometry.learnable(shelf, measured).mapValues { (_, v) -> Math.round(v * 100) / 100f })
     }
+
+    @Test
+    fun `a console of one or two games goes by and learns from every cover it has`() {
+        val one = listOf(game(1, "n64"))
+        // Its one cover is enough: the slot is that cover's, and the shelf learns it.
+        assertEquals(0.73f, ShelfGeometry.slotAspect(one, 0, mapOf(1L to 0.73f), mapOf("n64" to 1.4f)), 0.0001f)
+        assertEquals(mapOf("n64" to 0.73f), ShelfGeometry.learnable(one, mapOf(1L to 0.73f)))
+        val two = listOf(game(1, "fds"), game(2, "fds"))
+        assertEquals(emptyMap<String, Float>(), ShelfGeometry.learnable(two, mapOf(1L to 1f)))
+        assertEquals(mapOf("fds" to 1f), ShelfGeometry.learnable(two, mapOf(1L to 1f, 2L to 1f)))
+    }
+
+    @Test
+    fun `on a shelf of several consoles one game's cover doesn't outweigh what its console learned`() {
+        val mixed = listOf(game(1, "n64"), game(2, "ps2"), game(3, "ps2"), game(4, "ps2"))
+        val measured = mapOf(1L to 1.3f, 2L to 0.71f, 3L to 0.71f, 4L to 0.71f)
+        assertEquals(setOf("ps2"), ShelfGeometry.learnable(mixed, measured).keys)
+        assertEquals(0.73f, ShelfGeometry.slotAspect(mixed, 0, measured, mapOf("n64" to 0.73f)), 0.0001f)
+    }
 }

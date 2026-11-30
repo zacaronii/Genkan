@@ -30,10 +30,10 @@ class GameCaseTest {
         // Consoles with games.
         check("psx", CaseStyle.JEWEL_CASE, 1.0f)
         check("ps2", CaseStyle.KEEP_CASE, 0.71f)
-        check("nds", CaseStyle.CARD_CASE, 0.89f)
-        check("3ds", CaseStyle.CARD_CASE, 0.89f)
+        check("nds", CaseStyle.CARD_CASE, 1.12f)
+        check("3ds", CaseStyle.CARD_CASE, 1.12f)
         check("psp", CaseStyle.KEEP_CASE, 0.59f)
-        check("snes", CaseStyle.CARDBOARD_BOX, 1.8f)
+        check("snes", CaseStyle.CARDBOARD_BOX, 0.55f)
         check("fds", CaseStyle.CARDBOARD_BOX, 1.42f)
         // Consoles whose case changed for Japanese packaging.
         check("nes", CaseStyle.CARDBOARD_BOX, 1.42f)
@@ -63,9 +63,17 @@ class GameCaseTest {
         assertEquals(1.0f, GameCase.specFor("psx").aspect, 0.001f)
         // The PSP's case is taller and narrower than the PS2's.
         assertTrue(GameCase.specFor("psp").aspect < GameCase.specFor("ps2").aspect)
-        // DS cases are a little taller than wide; Super Famicom boxes lie on their side.
-        assertTrue(GameCase.specFor("nds").aspect in 0.8f..1f)
-        assertTrue(GameCase.specFor("sfc").aspect > 1.5f)
+        // As RomM's covers measure: DS and 3DS ones a little wider than tall, Super Famicom ones
+        // tall and slim, Game Boy Advance boxes on their side.
+        assertTrue(GameCase.specFor("nds").aspect in 1f..1.2f)
+        assertEquals(GameCase.specFor("nds").aspect, GameCase.specFor("n3ds").aspect, 0f)
+        assertTrue(GameCase.specFor("sfc").aspect < 0.6f)
+        assertEquals(GameCase.specFor("snes").aspect, GameCase.specFor("sfam").aspect, 0f)
+        assertTrue(GameCase.specFor("gba").aspect > 1.5f)
+        // One cover each isn't enough to move these: they keep their boxes.
+        assertEquals(1.42f, GameCase.specFor("nes").aspect, 0f)
+        assertEquals(1.40f, GameCase.specFor("n64").aspect, 0f)
+        assertEquals(1.42f, GameCase.specFor("fds").aspect, 0f)
     }
 
     @Test

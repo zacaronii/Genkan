@@ -29,8 +29,12 @@ object GameCase {
      * RomM's platform slugs, by case. The library is Japanese releases filed under the western
      * slugs, so `nes` is the Famicom, `snes` the Super Famicom and `tg16` the PC Engine, and each
      * gets its Japanese packaging. The aspect ratios are the printed fronts' (a PS2 cover is
-     * 130x184 mm, a PSP one 100x170 mm, a jewel case's insert 120x120 mm); the Famicom, Super
-     * Famicom and Game Boy Advance boxes lie on their side, so theirs are wider than tall.
+     * 130x184 mm, a PSP one 100x170 mm, a jewel case's insert 120x120 mm); the Famicom and Game
+     * Boy Advance boxes lie on their side, so theirs are wider than tall. The Super Famicom's and
+     * the DS and 3DS cases' are the covers' as RomM serves them, measured on a device's library
+     * (a Super Famicom cover is tall and slim, about 0.55; the DS and 3DS ones a little wider
+     * than tall, about 1.12). They are only the shape before a cover loads: the shelf goes by
+     * the covers' own (see [CoverShapes]).
      */
     private val BY_SLUG: Map<String, CaseSpec> = buildMap {
         fun put(spec: CaseSpec, vararg slugs: String) = slugs.forEach { put(it, spec) }
@@ -46,11 +50,11 @@ object GameCase {
         put(CaseSpec(CaseStyle.KEEP_CASE, 0.59f, 0xFF1C1C21), "psp")
         put(CaseSpec(CaseStyle.KEEP_CASE, 0.72f, 0xFF1A1A1A), "genesis", "megadrive", "md", "sms")
         // Japanese DS cases are black; the white card case is the 3DS's.
-        put(CaseSpec(CaseStyle.CARD_CASE, 0.89f, 0xFF1E1E22), "nds")
-        put(CaseSpec(CaseStyle.CARD_CASE, 0.89f, 0xFFF0F0F2), "3ds", "n3ds", "new-nintendo-3ds")
+        put(CaseSpec(CaseStyle.CARD_CASE, 1.12f, 0xFF1E1E22), "nds")
+        put(CaseSpec(CaseStyle.CARD_CASE, 1.12f, 0xFFF0F0F2), "3ds", "n3ds", "new-nintendo-3ds")
         put(CaseSpec(CaseStyle.CARD_CASE, 0.82f, 0xFF2A5DB0), "psvita")
         put(CaseSpec(CaseStyle.CARD_CASE, 0.62f, 0xFFC8202E), "switch")
-        put(CaseSpec(CaseStyle.CARDBOARD_BOX, 1.8f, 0xFFD9D3C4), "snes", "sfc", "sfam")
+        put(CaseSpec(CaseStyle.CARDBOARD_BOX, 0.55f, 0xFFD9D3C4), "snes", "sfc", "sfam")
         put(CaseSpec(CaseStyle.CARDBOARD_BOX, 1.40f, 0xFFD9D3C4), "n64")
         put(CaseSpec(CaseStyle.CARDBOARD_BOX, 1.42f, 0xFFB52A32), "nes", "famicom", "fc", "fds")
         put(CaseSpec(CaseStyle.CARDBOARD_BOX, 0.86f, 0xFF6C6F78), "gb", "gbc")
@@ -88,7 +92,7 @@ object GameCase {
 
     /**
      * The largest case of [aspect] (width over height) that fits [maxWidth] by [maxHeight], as
-     * width to height. Tall cases fill the height; the wide Super Famicom boxes fill the width.
+     * width to height. Tall cases fill the height; wide boxes (a Game Boy Advance's) fill the width.
      */
     fun fit(aspect: Float, maxWidth: Float, maxHeight: Float): Pair<Float, Float> {
         val height = minOf(maxHeight, maxWidth / aspect)

@@ -142,7 +142,7 @@ internal object ShelfGeometry {
      * focus fits the case in it, whichever case comes first.
      *
      * The console's shape is the median of its covers [measured] on this shelf (by game id, each
-     * as its case draws it) once [CoverShapes.MIN_COVERS] have loaded; before that the shape
+     * as its case draws it) once enough have loaded ([enough]); before that the shape
      * [learned] on an earlier visit (by slug), else the median of the few measured, else the box
      * [GameCase] lists. Tall covers of a console listed with a wide box are spaced as tall.
      */
@@ -156,7 +156,7 @@ internal object ShelfGeometry {
         if (LocalShelves.isLocal(game)) return 1f
         val slug = game.platformSlug.lowercase()
         val here = consoleMedian(games, slug, measured)
-        return here?.takeIf { it.second >= CoverShapes.MIN_COVERS }?.first
+        return here?.takeIf { enough(games, slug, it.second) }?.first
             ?: learned[slug]?.let { GameCase.aspectFor(GameCase.specFor(slug), it) }
             ?: here?.first
             ?: GameCase.specFor(slug).aspect
@@ -174,10 +174,24 @@ internal object ShelfGeometry {
         return CoverShapes.median(shapes)?.let { it to shapes.size }
     }
 
-    /** Each console's median on the shelf with at least [CoverShapes.MIN_COVERS] covers measured, by slug: what the shelf learns. */
+    /**
+     * Whether [count] of [slug]'s covers measured on [games] are enough to go by and to learn:
+     * [CoverShapes.MIN_COVERS], or on a shelf of that console alone, every one it has when it has
+     * fewer (a console of one or two games learns from them). A shelf of several consoles
+     * ("Continue playing") always waits for [CoverShapes.MIN_COVERS], so one game there can't
+     * outweigh what its own console's shelf learned.
+     */
+    fun enough(games: List<GameEntity>, slug: String, count: Int): Boolean {
+        val console = games.filterNot(LocalShelves::isLocal)
+        val alone = console.isNotEmpty() && console.size == games.size && console.all { it.platformSlug.lowercase() == slug }
+        val needed = if (alone) minOf(CoverShapes.MIN_COVERS, console.size) else CoverShapes.MIN_COVERS
+        return count >= needed
+    }
+
+    /** Each console's median on the shelf once enough of its covers are measured ([enough]), by slug: what the shelf learns. */
     fun learnable(games: List<GameEntity>, measured: Map<Long, Float>): Map<String, Float> =
         games.filterNot(LocalShelves::isLocal).map { it.platformSlug.lowercase() }.distinct().mapNotNull { slug ->
-            consoleMedian(games, slug, measured)?.takeIf { it.second >= CoverShapes.MIN_COVERS }?.let { slug to it.first }
+            consoleMedian(games, slug, measured)?.takeIf { enough(games, slug, it.second) }?.let { slug to it.first }
         }.toMap()
 
     /** Horizontal offset of the case's centre from the shelf's middle, in case widths. */
