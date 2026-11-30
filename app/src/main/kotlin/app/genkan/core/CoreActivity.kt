@@ -959,7 +959,7 @@ class CoreActivity : ComponentActivity() {
     /** The game has drawn: when it was left before with a state kept, it asks Continue or Start. */
     private suspend fun offerResume() {
         if (quitting || failed) return
-        val savedAt = kotlinx.coroutines.withContext(Dispatchers.IO) { Resume.offer(states.read(SaveStates.RESUME)) } ?: return
+        val savedAt = kotlinx.coroutines.withContext(Dispatchers.IO) { Resume.offer(states.peek(SaveStates.RESUME)) } ?: return
         resumeAsking = true
         resumeChoice = Resume.Choice.CONTINUE
         val question = android.widget.LinearLayout(this).apply {
@@ -1045,6 +1045,8 @@ class CoreActivity : ComponentActivity() {
                 SaveStates.Read.Empty -> "Couldn't continue: the state is gone"
                 is SaveStates.Read.OtherCore -> "Couldn't continue: it was saved by another core (${read.core})"
                 is SaveStates.Read.Unreadable -> "Couldn't continue: ${read.reason}"
+                // read() never gives a header alone.
+                is SaveStates.Read.Present -> "Couldn't continue"
             }
             resumeAsking = false
             Log.i(TAG, "Resume: $note")
@@ -1441,23 +1443,36 @@ class CoreActivity : ComponentActivity() {
     private fun loadState() {
         if (!gameLoaded()) return
         val name = slotName(slot)
-        val note = when (val read = states.read(slot)) {
+        // Its header first: only a state this core can load goes on to be read.
+        val note = when (val peeked = states.peek(slot)) {
             SaveStates.Read.Empty -> "$name is empty"
-            is SaveStates.Read.OtherCore -> "Couldn't load $name: it was saved by another core (${read.core})"
-            is SaveStates.Read.Unreadable -> "Couldn't load $name: ${read.reason}"
-            is SaveStates.Read.State -> {
+            is SaveStates.Read.OtherCore -> "Couldn't load $name: it was saved by another core (${peeked.core})"
+            is SaveStates.Read.Unreadable -> "Couldn't load $name: ${peeked.reason}"
+            else -> {
                 save()
-                val before = retroView.serializeState()
-                if (slot != SaveStates.BEFORE_LOAD && before.isNotEmpty()) runCatching { states.write(SaveStates.BEFORE_LOAD, before) }
-                if (retroView.unserializeState(read.bytes)) {
-                    saver.stateLoaded()
-                    // The script forgets what it believed was on screen before its next frame.
-                    scriptStateLoaded = true
-                    "Loaded $name · saved ${clock(read.savedAt)}"
-                } else {
-                    // A core that refuses a state may have read part of it: the game goes back to where it was.
-                    if (before.isNotEmpty() && retroView.unserializeState(before)) scriptStateLoaded = true
-                    "Couldn't load $name: ${core.displayName} refused it"
+                // The state the game is in is written and let go before the slot's is read: one
+                // state in memory at a time (a Wii's at 2x is over 100 MB). A refused load goes
+                // back from the file.
+                val keptBefore = slot != SaveStates.BEFORE_LOAD && run {
+                    val before = retroView.serializeState()
+                    before.isNotEmpty() && runCatching { states.write(SaveStates.BEFORE_LOAD, before) }.isSuccess
+                }
+                when (val read = states.read(slot)) {
+                    is SaveStates.Read.State ->
+                        if (retroView.unserializeState(read.bytes)) {
+                            saver.stateLoaded()
+                            // The script forgets what it believed was on screen before its next frame.
+                            scriptStateLoaded = true
+                            "Loaded $name · saved ${clock(read.savedAt)}"
+                        } else {
+                            // A core that refuses a state may have read part of it: the game goes back to where it was.
+                            if (keptBefore) (states.read(SaveStates.BEFORE_LOAD) as? SaveStates.Read.State)?.let {
+                                if (retroView.unserializeState(it.bytes)) scriptStateLoaded = true
+                            }
+                            "Couldn't load $name: ${core.displayName} refused it"
+                        }
+                    is SaveStates.Read.Unreadable -> "Couldn't load $name: ${read.reason}"
+                    else -> "Couldn't load $name"
                 }
             }
         }

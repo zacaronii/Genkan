@@ -22,6 +22,8 @@ class SaveStates(private val dir: File, private val core: String) {
         /** A state, but another core's: it can't be loaded into this one. */
         data class OtherCore(val core: String) : Read
         data class Unreadable(val reason: String) : Read
+        /** This core's state is there, saved at [savedAt]: its header alone was read ([peek]). */
+        data class Present(val savedAt: Long) : Read
     }
 
     fun file(slot: Int): File = File(dir, when (slot) {
@@ -77,25 +79,65 @@ class SaveStates(private val dir: File, private val core: String) {
         }
     }
 
-    fun read(slot: Int): Read {
+    /**
+     * [slot]'s state, read straight into one array of its own size (the gzip trailer gives it), so a
+     * big state (a Wii's, at 2x) needs no more memory than itself: no growing buffer, no copy.
+     */
+    fun read(slot: Int): Read = open(slot) { input, total, headerLength ->
+        val size = total - headerLength
+        val bytes = if (total < 0 || size > Int.MAX_VALUE) {
+            input.readBytes()
+        } else {
+            ByteArray(size.toInt()).also { java.io.DataInputStream(input).readFully(it) }
+        }
+        // More than the trailer said: not a state Genkan wrote whole.
+        if (total >= 0 && input.read() != -1) return@open Read.Unreadable("its size doesn't match")
+        if (bytes.isEmpty()) Read.Unreadable("it's empty") else Read.State(bytes, file(slot).lastModified())
+    }
+
+    /**
+     * Whether [slot] holds a state this core can load, from its header line alone ([Read.Present]),
+     * else why not: what the Continue question and the menus need, without the state itself.
+     */
+    fun peek(slot: Int): Read = open(slot) { _, _, _ -> Read.Present(file(slot).lastModified()) }
+
+    /**
+     * Opens [slot]'s file, reads and checks its header line, and hands [body] the stream just after
+     * it, the uncompressed size (-1 when unknown) and the header's length with its newline.
+     */
+    private inline fun open(slot: Int, body: (java.io.InputStream, Long, Int) -> Read): Read {
         val file = file(slot)
         if (!file.isFile) return Read.Empty
-        val data = try {
-            GZIPInputStream(file.inputStream()).use { it.readBytes() }
+        return try {
+            GZIPInputStream(file.inputStream().buffered(BUFFER), BUFFER).use { input ->
+                val header = java.io.ByteArrayOutputStream()
+                while (true) {
+                    val b = input.read()
+                    if (b == -1) return Read.Unreadable(if (header.size() == 0) "it's empty" else "it isn't a Genkan state")
+                    if (b == '\n'.code) break
+                    if (header.size() >= MAX_HEADER) return Read.Unreadable("it isn't a Genkan state")
+                    header.write(b)
+                }
+                val line = header.toString(Charsets.US_ASCII.name()).split(' ')
+                if (header.size() == 0 || line.size != 3 || line[0] != MAGIC || line[1] != VERSION) return Read.Unreadable("it isn't a Genkan state")
+                if (line[2] != core) return Read.OtherCore(line[2])
+                body(input, uncompressedSize(file), header.size() + 1)
+            }
         } catch (e: EOFException) {
-            return Read.Unreadable("the file is cut short")
+            Read.Unreadable("the file is cut short")
         } catch (e: IOException) {
-            return Read.Unreadable(e.message ?: "it can't be read")
+            Read.Unreadable(e.message ?: "it can't be read")
         }
-        val end = data.indexOf('\n'.code.toByte()).takeIf { it in 1..MAX_HEADER }
-            ?: return Read.Unreadable("it isn't a Genkan state")
-        val line = String(data, 0, end, Charsets.US_ASCII).split(' ')
-        if (line.size != 3 || line[0] != MAGIC || line[1] != VERSION) return Read.Unreadable("it isn't a Genkan state")
-        if (line[2] != core) return Read.OtherCore(line[2])
-        val bytes = data.copyOfRange(end + 1, data.size)
-        if (bytes.isEmpty()) return Read.Unreadable("it's empty")
-        return Read.State(bytes, file.lastModified())
     }
+
+    /** The uncompressed size a gzip file's trailer gives (its last four bytes, little-endian); -1 when it can't. */
+    private fun uncompressedSize(file: File): Long = runCatching {
+        java.io.RandomAccessFile(file, "r").use {
+            if (it.length() < 18) return -1
+            it.seek(it.length() - 4)
+            Integer.reverseBytes(it.readInt()).toLong() and 0xFFFFFFFFL
+        }
+    }.getOrDefault(-1)
 
     companion object {
         const val SLOTS = 4
@@ -108,6 +150,7 @@ class SaveStates(private val dir: File, private val core: String) {
         private const val MAGIC = "GENKAN-STATE"
         private const val VERSION = "1"
         private const val MAX_HEADER = 128
+        private const val BUFFER = 64 * 1024
 
         fun header(core: String): ByteArray = "$MAGIC $VERSION $core\n".toByteArray(Charsets.US_ASCII)
 
