@@ -34,7 +34,8 @@ class TuningTest {
     fun `Flycast's ladder is its resolution, sharpest first, and frame skip only as a risky last step`() {
         val flycast = TuningLadders.of("flycast")!!
         assertEquals(listOf("1920x1440", "1280x960", "default", "320x240", "auto-skip"), flycast.steps.map { it.id })
-        assertEquals("default", flycast.defaultId)
+        // 2x by default, as measured on the Thor; the learner steps a hot game down.
+        assertEquals("1280x960", flycast.defaultId)
         assertEquals(listOf("auto-skip"), flycast.steps.filter { it.risky }.map { it.id })
         assertEquals(mapOf("reicast_internal_resolution" to "640x480", "reicast_auto_skip_frame" to "disabled"), flycast.assignment("default"))
         assertEquals(mapOf("reicast_internal_resolution" to "1280x960", "reicast_auto_skip_frame" to "disabled"), flycast.assignment("1280x960"))

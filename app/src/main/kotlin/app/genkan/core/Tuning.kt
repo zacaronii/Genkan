@@ -82,7 +82,9 @@ object TuningLadders {
             TuningStep("vi-skip", mapOf("dolphin_vi_skip" to "enabled"), risky = true, live = false, label = "VI skip"),
             TuningStep("vi-skip-cpu-80", mapOf("dolphin_vi_skip" to "enabled", "dolphin_cpu_clock_rate" to "0.80"), risky = true, live = false, label = "VI skip, CPU 80%"),
         ),
-        defaultId = "default",
+        // 2x by default: measured on the Thor (a GameCube scene 10 minutes at full speed, 66 C; a
+        // Wii scene at 70 C, its dips the same as at 1x). The learner steps a hot game down to 1x.
+        defaultId = "efb-2x",
         defaults = mapOf("dolphin_efb_scale" to "1", "dolphin_vi_skip" to "disabled", "dolphin_cpu_clock_rate" to "1.00"),
     )
 
@@ -97,7 +99,9 @@ object TuningLadders {
             TuningStep("320x240", mapOf("reicast_internal_resolution" to "320x240"), live = false, label = "½×"),
             TuningStep("auto-skip", mapOf("reicast_internal_resolution" to "320x240", "reicast_auto_skip_frame" to "some"), risky = true, live = false, label = "½×, frame skip"),
         ),
-        defaultId = "default",
+        // 2x by default: 1x, 2x and 3x all held full speed on the Thor (3x 10 minutes at 62 C on a
+        // light scene); 2x keeps room for heavier ones, and the learner steps a hot game down.
+        defaultId = "1280x960",
         defaults = mapOf("reicast_internal_resolution" to "640x480", "reicast_auto_skip_frame" to "disabled"),
     )
 
@@ -110,7 +114,9 @@ object TuningLadders {
             TuningStep("960x544", mapOf("ppsspp_internal_resolution" to "960x544"), live = false, label = "2×"),
             TuningStep("480x272", mapOf("ppsspp_internal_resolution" to "480x272"), live = false, label = "1×"),
         ),
-        defaultId = "default",
+        // 4x by default: 10 minutes at full speed on the Thor, the GPU at 3% and 53 C, on a light
+        // game; a heavier 3D game that runs hot is stepped down by the learner.
+        defaultId = "1920x1088",
         defaults = mapOf("ppsspp_internal_resolution" to "1440x816"),
     )
 
