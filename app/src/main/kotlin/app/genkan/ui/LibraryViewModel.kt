@@ -9,6 +9,7 @@ import app.genkan.download.DownloadEntity
 import app.genkan.download.DownloadQueue
 import app.genkan.download.DownloadState
 import app.genkan.input.PadKey
+import app.genkan.input.Wrap
 import app.genkan.launch.GameLauncher
 import app.genkan.launch.GameNative
 import app.genkan.launch.AppDrawer
@@ -237,7 +238,7 @@ class LibraryViewModel @Inject constructor(
             PadKey.X -> if (repeatCount == 0) focused?.let(::togglePin)
             PadKey.Y -> if (repeatCount == 0) focused?.let(::toggleHidden)
             PadKey.SELECT -> if (repeatCount == 0) toggleShowHidden()
-            else -> AppDrawer.move(focus, key, rows.map { it.second.size })?.let { _drawerFocus.value = it }
+            else -> AppDrawer.move(focus, key, rows.map { it.second.size }, repeatCount)?.let { _drawerFocus.value = it }
         }
         return true
     }
@@ -733,8 +734,8 @@ class LibraryViewModel @Inject constructor(
     private fun onOrderPanelKey(row: Int, key: PadKey, repeatCount: Int): Boolean {
         val fresh = repeatCount == 0
         when (key) {
-            PadKey.UP -> _orderPanel.value = (row - 1).coerceAtLeast(0)
-            PadKey.DOWN -> _orderPanel.value = (row + 1).coerceAtMost(OrderPanel.ROWS - 1)
+            PadKey.UP -> _orderPanel.value = Wrap.step(row, OrderPanel.ROWS, -1, repeatCount)
+            PadKey.DOWN -> _orderPanel.value = Wrap.step(row, OrderPanel.ROWS, 1, repeatCount)
             PadKey.LEFT -> if (fresh) setOrder(OrderPanel.change(order.value, row, -1))
             PadKey.RIGHT, PadKey.A -> if (fresh) setOrder(OrderPanel.change(order.value, row, 1))
             PadKey.B, PadKey.L2 -> if (fresh) closeOrderPanel()

@@ -1166,7 +1166,7 @@ class CoreActivity : ComponentActivity() {
                 y >= 0.5f -> 1
                 else -> 0
             }
-            if (step != 0 && step != menuStickStep) moveMenu(step)
+            if (step != 0 && step != menuStickStep) moveMenu(step, repeatCount = 0)
             menuStickStep = step
             return true
         }
@@ -1440,8 +1440,8 @@ class CoreActivity : ComponentActivity() {
         if (event.action != KeyEvent.ACTION_DOWN) return true
         val key = FaceButtons.map(event.keyCode, intent.getBooleanExtra(EXTRA_A_ON_RIGHT, false))
         when (key) {
-            KeyEvent.KEYCODE_DPAD_UP -> moveMenu(-1)
-            KeyEvent.KEYCODE_DPAD_DOWN -> moveMenu(+1)
+            KeyEvent.KEYCODE_DPAD_UP -> moveMenu(-1, event.repeatCount)
+            KeyEvent.KEYCODE_DPAD_DOWN -> moveMenu(+1, event.repeatCount)
             KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER ->
                 if (event.repeatCount == 0) pickMenu()
             KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK -> if (event.repeatCount == 0) menuAction(PauseMenu.Action.Back)
@@ -1450,8 +1450,8 @@ class CoreActivity : ComponentActivity() {
         return true
     }
 
-    private fun moveMenu(step: Int) {
-        menuIndex = PauseMenu.move(menuRows(), menuIndex, step)
+    private fun moveMenu(step: Int, repeatCount: Int) {
+        menuIndex = PauseMenu.move(menuRows(), menuIndex, step, repeatCount)
         drawMenu()
     }
 

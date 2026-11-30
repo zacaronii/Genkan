@@ -293,9 +293,9 @@ class SetupViewModel @Inject constructor(
      * consumed tells the activity whether to swallow the key. B on the group list is not
      * consumed, so the activity closes settings.
      */
-    fun onKey(key: PadKey): KeyResult {
+    fun onKey(key: PadKey, repeatCount: Int = 0): KeyResult {
         val current = _focus.value
-        val next = SettingsNavigator.onKey(current, key, groups) ?: return KeyResult(consumed = false)
+        val next = SettingsNavigator.onKey(current, key, groups, repeatCount) ?: return KeyResult(consumed = false)
         _focus.value = next
         val pressed = key == PadKey.A && current.pane == SettingsPane.ROWS
         return KeyResult(consumed = true, action = if (pressed) actionFor(groups[next.group].rows[next.row]) else null)

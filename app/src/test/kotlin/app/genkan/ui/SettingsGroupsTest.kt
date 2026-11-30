@@ -99,15 +99,18 @@ class SettingsGroupsTest {
         assertEquals(SetupAction.BUILT_IN_PLAYER, state(home = false, player = true).actionFor(player))
     }
 
-    private fun move(focus: SettingsFocus, key: PadKey) = SettingsNavigator.onKey(focus, key, groups)
+    private fun move(focus: SettingsFocus, key: PadKey, repeatCount: Int = 0) = SettingsNavigator.onKey(focus, key, groups, repeatCount)
 
     @Test
     fun `up and down on the group list switch group and reset the row`() {
         val next = move(SettingsFocus(group = 1, row = 2), PadKey.DOWN)!!
         assertEquals(2, next.group)
         assertEquals(0, next.row)
-        assertEquals(0, move(SettingsFocus(), PadKey.UP)!!.group)
-        assertEquals(groups.lastIndex, move(SettingsFocus(group = groups.lastIndex), PadKey.DOWN)!!.group)
+        // A fresh press past an end wraps round; a held one stops there.
+        assertEquals(groups.lastIndex, move(SettingsFocus(), PadKey.UP)!!.group)
+        assertEquals(0, move(SettingsFocus(group = groups.lastIndex), PadKey.DOWN)!!.group)
+        assertEquals(0, move(SettingsFocus(), PadKey.UP, repeatCount = 3)!!.group)
+        assertEquals(groups.lastIndex, move(SettingsFocus(group = groups.lastIndex), PadKey.DOWN, repeatCount = 3)!!.group)
     }
 
     @Test
@@ -126,11 +129,13 @@ class SettingsGroupsTest {
     }
 
     @Test
-    fun `rows stop at the ends of their group and A leaves the focus alone`() {
+    fun `rows wrap on a fresh press, stop at the ends when held, and A leaves the focus alone`() {
         val last = groups[1].rows.lastIndex
         val inRows = SettingsFocus(pane = SettingsPane.ROWS, group = 1, row = last)
-        assertEquals(last, move(inRows, PadKey.DOWN)!!.row)
-        assertEquals(0, move(inRows.copy(row = 0), PadKey.UP)!!.row)
+        assertEquals(0, move(inRows, PadKey.DOWN)!!.row)
+        assertEquals(last, move(inRows.copy(row = 0), PadKey.UP)!!.row)
+        assertEquals(last, move(inRows, PadKey.DOWN, repeatCount = 1)!!.row)
+        assertEquals(0, move(inRows.copy(row = 0), PadKey.UP, repeatCount = 1)!!.row)
         assertEquals(inRows, move(inRows, PadKey.A))
     }
 }

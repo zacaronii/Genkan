@@ -103,6 +103,10 @@ class AppDrawerTest {
         assertEquals(AppDrawer.Focus(2, 0), AppDrawer.move(AppDrawer.Focus(2, 0), PadKey.DOWN, sizes))
         assertNull(AppDrawer.move(AppDrawer.Focus(0, 0), PadKey.A, sizes))
         assertNull(AppDrawer.move(AppDrawer.Focus(0, 0), PadKey.LEFT, emptyList()))
+        // Rows wrap round on a fresh press; a held one stops (above). Columns never wrap.
+        assertEquals(AppDrawer.Focus(2, 0), AppDrawer.move(AppDrawer.Focus(0, 1), PadKey.UP, sizes, repeatCount = 0))
+        assertEquals(AppDrawer.Focus(0, 0), AppDrawer.move(AppDrawer.Focus(2, 0), PadKey.DOWN, sizes, repeatCount = 0))
+        assertEquals(AppDrawer.Focus(0, 1), AppDrawer.move(AppDrawer.Focus(0, 1), PadKey.RIGHT, sizes, repeatCount = 0))
     }
 
     @Test
