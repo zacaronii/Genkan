@@ -46,7 +46,7 @@ class OrderPanelCardTest {
 
     private fun show(from: LibraryOrder) {
         order = from
-        compose.setContent { GenkanTheme { OrderPanelCard(order, row = 0, onOrder = { order = it }, onClose = {}) } }
+        compose.setContent { GenkanTheme { OrderPanelCard(order, row = 0, view = app.genkan.library.LibraryView.SHELF, onOrder = { order = it }, onToggleView = {}, onClose = {}) } }
     }
 
     private fun arrow(glyph: String) = compose.onNodeWithTag("sort-arrow-$glyph")

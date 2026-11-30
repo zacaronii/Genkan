@@ -35,6 +35,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.genkan.input.HomeKeys
 import app.genkan.input.PadKey
+import app.genkan.input.StickTurn
 import app.genkan.library.CoverShapes
 import app.genkan.library.InsertKey
 import app.genkan.ui.AnkiSettingsScreen
@@ -252,6 +253,17 @@ class HomeActivity : ComponentActivity() {
 
     private fun startCompanionIfMissing() {
         dualScreen.startCompanionIfMissing(this)
+    }
+
+    /** The right stick on the library: pushed left or right, it turns the focused box (StickTurn). */
+    private val stickTurn = StickTurn()
+
+    override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean {
+        val joystick = event.isFromSource(android.view.InputDevice.SOURCE_JOYSTICK) && event.action == android.view.MotionEvent.ACTION_MOVE
+        if (joystick && appViewModel.screen.value == Screen.LIBRARY) {
+            if (stickTurn.onAxis(event.getAxisValue(android.view.MotionEvent.AXIS_Z))) libraryViewModel.turnBox()
+        }
+        return super.dispatchGenericMotionEvent(event)
     }
 
     /**

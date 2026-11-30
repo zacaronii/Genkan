@@ -43,9 +43,12 @@ data class LibraryOrder(val sort: LibrarySort = LibrarySort.DEFAULT, val downloa
     }
 }
 
-/** Where the pad is in the "Sort & filter" panel: its rows, and what a key does there. */
+/** Where the pad is in the "Sort & view" panel: its rows (the sort, the filter, the view), and what a key does there. */
 object OrderPanel {
-    const val ROWS = 2
+    const val ROWS = 3
+
+    /** The row that switches the library between the shelf and the grid. */
+    const val VIEW = 2
 
     /**
      * The order after a change on [row] (0 is the sort, 1 the filter): [step] (+1 right or A, -1
@@ -54,30 +57,5 @@ object OrderPanel {
     fun change(order: LibraryOrder, row: Int, step: Int): LibraryOrder = when (row) {
         0 -> order.copy(sort = order.sort.next(step))
         else -> order.copy(downloadedOnly = !order.downloadedOnly)
-    }
-}
-
-/**
- * The game the focus stays on while a new order rearranges a console's shelf. It lasts only as
- * long as its change: the next arrangement takes it, and closing the panel or moving the focus
- * drops it, so an arrangement that never changed can't pull the focus back later.
- */
-class FocusKeeper {
-    private var id: Long? = null
-
-    /** Keep the focus on [game] through the next arrangement. */
-    fun keep(game: Long?) {
-        id = game
-    }
-
-    fun drop() {
-        id = null
-    }
-
-    /** Where the focus goes in a new arrangement [games]: the kept game's place, the first when it's hidden, or null when nothing is kept. */
-    fun place(games: List<GameEntity>): Int? {
-        val kept = id ?: return null
-        id = null
-        return games.indexOfFirst { it.id == kept }.takeIf { it >= 0 } ?: 0
     }
 }

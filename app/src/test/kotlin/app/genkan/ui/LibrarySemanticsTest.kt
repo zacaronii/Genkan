@@ -10,7 +10,6 @@ import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.genkan.library.LibraryFocus
-import app.genkan.library.LibraryPane
 import app.genkan.library.LibraryView
 import app.genkan.library.SyncStatus
 import org.junit.Assert.assertEquals
@@ -45,7 +44,7 @@ class LibrarySemanticsTest {
                         view = view,
                         platforms = FakeData.platforms,
                         games = FakeData.psxGames,
-                        focus = LibraryFocus(pane = LibraryPane.GAMES, platformIndex = 1, gameIndex = gameIndex),
+                        focus = LibraryFocus(platformIndex = 1, gameIndex = gameIndex),
                         sync = SyncStatus.Done(games = 64),
                         downloads = FakeData.downloads,
                         notice = null,

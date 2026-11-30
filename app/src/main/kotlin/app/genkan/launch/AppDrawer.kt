@@ -159,12 +159,12 @@ object AppDrawer {
     }
 
     /**
-     * Whether [key] opens the drawer from the library: the pad's B on the console strip
-     * ([onStrip]), where it does nothing else. Not Android's Back ([fromBack], a key or gesture
-     * that arrives as B), and not a held key's repeat.
+     * Whether [key] opens the drawer from the library: the pad's B, which has nothing to go back
+     * to there. Not Android's Back ([fromBack], a key or gesture that arrives as B), and not a held
+     * key's repeat.
      */
-    fun opens(onStrip: Boolean, key: PadKey, repeatCount: Int, fromBack: Boolean = false): Boolean =
-        onStrip && key == PadKey.B && repeatCount == 0 && !fromBack
+    fun opens(key: PadKey, repeatCount: Int, fromBack: Boolean = false): Boolean =
+        key == PadKey.B && repeatCount == 0 && !fromBack
 
     /** [choices] with [target] pinned at the end (and shown), or taken out when it was pinned. */
     fun togglePin(choices: AppChoices, target: String): AppChoices =

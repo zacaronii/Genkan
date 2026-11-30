@@ -41,6 +41,10 @@ enum class PadButton(val label: String, val face: Boolean = false) {
     SELECT("Select"),
     L3("L3"),
     R3("R3"),
+    /** The D-pad's up and down, as one hint. */
+    UP_DOWN("▲▼"),
+    /** The D-pad's left and right, as one hint. */
+    LEFT_RIGHT("◀▶"),
 }
 
 /** One hint: what [buttons] (pressed alone, or either of them) do here. */
@@ -89,51 +93,30 @@ fun HintRow(hints: List<ButtonHint>, modifier: Modifier = Modifier) {
 object Hints {
 
     /**
-     * The library, shelf or grid: what the pad does to the focused game. On the console strip
-     * ([onGames] false) A goes down to the games; on a game it acts on it, X deletes an installed
-     * one, R2 marks a RomM game as a [favourite] or unmarks it, and B goes back to the strip. What
-     * works anywhere in the library is [libraryAnywhere].
+     * The library's few essentials, all there is in its hint row: how to change console (up and
+     * down on the shelf, L1 and R1 on the [grid]) and game, the favourite (on a RomM game), the
+     * "Sort & view" panel, and what A does on [game], in a word. Everything else is in the quick
+     * menus, Settings and the bottom screen.
      */
     fun library(
         game: GameEntity?,
         download: DownloadEntity?,
-        onGames: Boolean,
         emulatorFor: (String) -> String?,
         favourite: Boolean = false,
-        /** The focused game's full box can be turned round (it has a back), and whether it is now. */
-        canTurn: Boolean = false,
-        turned: Boolean = false,
+        grid: Boolean = false,
     ): List<ButtonHint> =
         buildList {
-            if (game != null && onGames) {
-                primary(game, download, emulatorFor)?.let { add(ButtonHint(PadButton.A, it)) }
-                if (download?.state == DownloadState.INSTALLED) add(ButtonHint(PadButton.X, "Delete"))
-                if (Favourites.canMark(game)) add(ButtonHint(PadButton.R2, if (favourite) "Unfavourite" else "Favourite"))
-                if (canTurn) add(ButtonHint(PadButton.R3, if (turned) "Box front" else "Box back"))
-                add(ButtonHint(PadButton.B, "Back"))
-            } else if (game != null) {
-                add(ButtonHint(PadButton.A, "Choose"))
-            }
+            add(if (grid) ButtonHint(listOf(PadButton.L1, PadButton.R1), "Console") else ButtonHint(PadButton.UP_DOWN, "Console"))
+            if (!grid) add(ButtonHint(PadButton.LEFT_RIGHT, "Game"))
+            if (game != null && Favourites.canMark(game)) add(ButtonHint(PadButton.X, if (favourite) "Unfavourite" else "Favourite"))
+            add(ButtonHint(PadButton.SELECT, "Sort & view"))
+            game?.let { primary(it, download, emulatorFor) }?.let { add(ButtonHint(PadButton.A, it.substringBefore(" in "))) }
         }
 
-    /** L3 flips "Downloaded only" ([downloadedOnly] now): the hint says what it would switch to. */
-    fun downloadedFilter(downloadedOnly: Boolean): ButtonHint =
-        ButtonHint(PadButton.L3, if (downloadedOnly) "All games" else "Downloaded")
-
-    /**
-     * What works anywhere in the library, whatever is focused. After a sync that [failed], Y
-     * retries it (and Settings is where the server's address is fixed).
-     */
-    fun libraryAnywhere(failed: Boolean = false): List<ButtonHint> = listOf(
-        ButtonHint(PadButton.L2, "Sort"),
-        ButtonHint(PadButton.Y, if (failed) "Retry" else "Sync"),
-        ButtonHint(PadButton.START, "Settings"),
-    )
-
-    /** The "Sort & filter" panel: A and right step the focused row, left steps back, B or L2 closes. */
+    /** The "Sort & view" panel: A and right step the focused row, left steps back, B or Select closes. */
     val orderPanel: List<ButtonHint> = listOf(
         ButtonHint(PadButton.A, "Change"),
-        ButtonHint(listOf(PadButton.B, PadButton.L2), "Close"),
+        ButtonHint(listOf(PadButton.B, PadButton.SELECT), "Close"),
     )
 
     /** What A does on [game], or null when it can't start it (no emulator for its console). */

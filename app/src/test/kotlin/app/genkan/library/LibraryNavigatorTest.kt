@@ -5,61 +5,45 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
+/** The grid: the D-pad moves over the covers in two dimensions; L1 and R1 change console. */
 class LibraryNavigatorTest {
-
-    private fun move(focus: LibraryFocus, key: PadKey, games: Int = 10, columns: Int = 4, platforms: Int = 3) =
-        LibraryNavigator.onKey(focus, key, platforms, games, columns)
-
-    private val inGames = LibraryFocus(pane = LibraryPane.GAMES)
+    private fun move(focus: LibraryFocus, key: PadKey, games: Int = 10, repeat: Int = 0) =
+        LibraryNavigator.onKey(focus, key, platformCount = 4, gameCount = games, columns = 4, view = LibraryView.GRID, repeatCount = repeat)
 
     @Test
-    fun `up and down on the rail switch platform and reset the game`() {
-        val next = move(LibraryFocus(gameIndex = 5), PadKey.DOWN)!!
-        assertEquals(1, next.platformIndex)
-        assertEquals(0, next.gameIndex)
-        assertEquals(0, move(LibraryFocus(), PadKey.UP)!!.platformIndex)
-        assertEquals(2, move(LibraryFocus(platformIndex = 2), PadKey.DOWN)!!.platformIndex)
+    fun `the D-pad moves over the grid`() {
+        val at = LibraryFocus(platformIndex = 1, gameIndex = 5)
+        assertEquals(at.copy(gameIndex = 6), move(at, PadKey.RIGHT))
+        assertEquals(at.copy(gameIndex = 4), move(at, PadKey.LEFT))
+        assertEquals(at.copy(gameIndex = 1), move(at, PadKey.UP))
+        assertEquals(at.copy(gameIndex = 9), move(at, PadKey.DOWN))
     }
 
     @Test
-    fun `right or A enters the grid, left from the first column leaves it`() {
-        assertEquals(LibraryPane.GAMES, move(LibraryFocus(), PadKey.RIGHT)!!.pane)
-        assertEquals(LibraryPane.GAMES, move(LibraryFocus(), PadKey.A)!!.pane)
-        assertEquals(LibraryPane.PLATFORMS, move(inGames.copy(gameIndex = 4), PadKey.LEFT)!!.pane)
-        assertEquals(4, move(inGames.copy(gameIndex = 5), PadKey.LEFT)!!.gameIndex)
+    fun `the grid's edges hold`() {
+        val firstColumn = LibraryFocus(platformIndex = 1, gameIndex = 4)
+        assertEquals(firstColumn, move(firstColumn, PadKey.LEFT))
+        val topRow = LibraryFocus(platformIndex = 1, gameIndex = 2)
+        assertEquals(topRow, move(topRow, PadKey.UP))
+        val lastRow = LibraryFocus(platformIndex = 1, gameIndex = 9)
+        assertEquals(lastRow, move(lastRow, PadKey.DOWN))
+        // Down onto a shorter row lands on its last game.
+        assertEquals(9, move(LibraryFocus(platformIndex = 1, gameIndex = 7), PadKey.DOWN)!!.gameIndex)
     }
 
     @Test
-    fun `an empty platform never enters the grid`() {
-        assertEquals(LibraryPane.PLATFORMS, move(LibraryFocus(), PadKey.RIGHT, games = 0)!!.pane)
-        assertEquals(LibraryPane.PLATFORMS, move(inGames, PadKey.DOWN, games = 0)!!.pane)
+    fun `L1 and R1 change console, wrapping on a fresh press`() {
+        val at = LibraryFocus(platformIndex = 1, gameIndex = 5)
+        assertEquals(LibraryFocus(platformIndex = 2), move(at, PadKey.R1))
+        assertEquals(LibraryFocus(platformIndex = 0), move(at, PadKey.L1))
+        assertEquals(LibraryFocus(platformIndex = 3), move(LibraryFocus(platformIndex = 0), PadKey.L1))
+        assertEquals(LibraryFocus(platformIndex = 0, gameIndex = 2), move(LibraryFocus(platformIndex = 0, gameIndex = 2), PadKey.L1, repeat = 1))
     }
 
     @Test
-    fun `up and down move whole rows within the grid`() {
-        assertEquals(5, move(inGames.copy(gameIndex = 1), PadKey.DOWN)!!.gameIndex)
-        assertEquals(1, move(inGames.copy(gameIndex = 5), PadKey.UP)!!.gameIndex)
-        assertEquals(1, move(inGames.copy(gameIndex = 1), PadKey.UP)!!.gameIndex)
-    }
-
-    @Test
-    fun `down onto a short last row lands on the last game, and stops at the bottom`() {
-        // 10 games in 4 columns: rows 0-3, 4-7, 8-9.
-        assertEquals(9, move(inGames.copy(gameIndex = 7), PadKey.DOWN)!!.gameIndex)
-        assertEquals(9, move(inGames.copy(gameIndex = 9), PadKey.DOWN)!!.gameIndex)
-        assertEquals(9, move(inGames.copy(gameIndex = 9), PadKey.RIGHT)!!.gameIndex)
-    }
-
-    @Test
-    fun `shoulder buttons switch platform from anywhere, B returns to the rail`() {
-        val next = move(inGames.copy(gameIndex = 6), PadKey.R1)!!
-        assertEquals(1, next.platformIndex)
-        assertEquals(0, next.gameIndex)
-        assertEquals(LibraryPane.PLATFORMS, move(inGames, PadKey.B)!!.pane)
-    }
-
-    @Test
-    fun `unhandled keys fall through`() {
-        assertNull(move(LibraryFocus(), PadKey.X))
+    fun `keys the grid doesn't move on are left alone`() {
+        for (key in listOf(PadKey.A, PadKey.B, PadKey.X, PadKey.Y, PadKey.SELECT, PadKey.START)) {
+            assertNull(key.name, move(LibraryFocus(), key))
+        }
     }
 }

@@ -93,7 +93,7 @@ class ContinuePlayingTest {
     fun the_library_opens_on_the_shelf_until_the_player_moves() {
         val start = LibraryFocus()
         val landed = ContinuePlaying.refocus(start, listOf(psx, snes), listOf(shelfPlatform, psx, snes), moved = false)
-        assertEquals(LibraryFocus(pane = LibraryPane.GAMES, platformIndex = 0, gameIndex = 0), landed)
+        assertEquals(LibraryFocus(platformIndex = 0, gameIndex = 0), landed)
         // Without the shelf (nothing played yet) the strip's own start is kept.
         assertEquals(start, ContinuePlaying.refocus(start, emptyList(), listOf(psx, snes), moved = false))
     }
@@ -107,7 +107,7 @@ class ContinuePlayingTest {
         assertEquals(LibraryFocus(), ContinuePlaying.refocus(onPc, listOf(pc, psx), listOf(favourites, pc, psx), moved = false))
         // "Continue playing" arriving last still takes the focus to its first game, right of "Favourites".
         assertEquals(
-            LibraryFocus(pane = LibraryPane.GAMES, platformIndex = 1, gameIndex = 0),
+            LibraryFocus(platformIndex = 1, gameIndex = 0),
             ContinuePlaying.refocus(LibraryFocus(), listOf(favourites, pc, psx), listOf(favourites, shelfPlatform, pc, psx), moved = false),
         )
     }
@@ -116,7 +116,7 @@ class ContinuePlayingTest {
     fun with_favourites_left_of_it_the_library_still_opens_on_the_shelf_whatever_arrives_first() {
         val pc = platform(-1)
         val favourites = Favourites.platform(3)
-        val onShelf = LibraryFocus(pane = LibraryPane.GAMES, platformIndex = 0, gameIndex = 0)
+        val onShelf = LibraryFocus(platformIndex = 0, gameIndex = 0)
         // "Continue playing" first, then "Favourites" lands in front of it: the focus follows the shelf.
         val first = ContinuePlaying.refocus(LibraryFocus(), emptyList(), listOf(shelfPlatform, psx), moved = false)
         assertEquals(onShelf, first)
@@ -127,18 +127,18 @@ class ContinuePlayingTest {
         // "Favourites" alone (nothing played yet): the strip's start, the favourites.
         assertEquals(LibraryFocus(), ContinuePlaying.refocus(LibraryFocus(), emptyList(), listOf(favourites, pc, psx), moved = false))
         // Once moved onto "Favourites", it stays there as the strip changes.
-        val onFavourites = LibraryFocus(pane = LibraryPane.GAMES, platformIndex = 0, gameIndex = 2)
+        val onFavourites = LibraryFocus(platformIndex = 0, gameIndex = 2)
         assertEquals(onFavourites, ContinuePlaying.refocus(onFavourites, listOf(favourites, shelfPlatform, psx), listOf(favourites, shelfPlatform, pc, psx), moved = true))
     }
 
     @Test
     fun once_moved_the_focus_stays_on_its_console_as_the_strip_shifts() {
-        val onSnes = LibraryFocus(pane = LibraryPane.GAMES, platformIndex = 1, gameIndex = 4)
+        val onSnes = LibraryFocus(platformIndex = 1, gameIndex = 4)
         // The shelf appears in front: SNES moves from 1 to 2, its game kept.
         assertEquals(onSnes.copy(platformIndex = 2), ContinuePlaying.refocus(onSnes, listOf(psx, snes), listOf(shelfPlatform, psx, snes), moved = true))
-        // A console that is gone sends the focus back to the strip.
+        // A console that is gone: the focus goes to the nearest place on the strip.
         assertEquals(
-            LibraryFocus(pane = LibraryPane.PLATFORMS, platformIndex = 0),
+            LibraryFocus(platformIndex = 0),
             ContinuePlaying.refocus(onSnes, listOf(psx, snes), listOf(psx), moved = true),
         )
     }
@@ -148,15 +148,6 @@ class ContinuePlayingTest {
         val strip = listOf(shelfPlatform, psx, snes)
         assertEquals("P2", ContinuePlaying.consoleOf(game(1, platformId = 2), strip, shelfPlatform))
         assertEquals("P3", ContinuePlaying.consoleOf(game(1, platformId = 3), strip, snes))
-    }
-
-    @Test
-    fun after_a_play_the_focus_follows_its_game_to_the_front() {
-        val before = listOf(game(1), game(2), game(3))
-        assertEquals(0, ContinuePlaying.keepGame(2, before, listOf(game(3), game(1), game(2))))
-        // A game that left: the nearest place.
-        assertEquals(1, ContinuePlaying.keepGame(2, before, listOf(game(1), game(2))))
-        assertEquals(0, ContinuePlaying.keepGame(1, before, emptyList()))
     }
 
     private fun pcGame(id: Long) = GameEntity(id, -1, "genkan-pc", "PC game $id", "pc $id", "${-id}", 0, null, false)

@@ -1,5 +1,10 @@
 package app.genkan.ui
 
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -57,7 +62,6 @@ import app.genkan.library.ContinuePlaying
 import app.genkan.library.GameEntity
 import app.genkan.library.LibraryFocus
 import app.genkan.library.LibraryOrder
-import app.genkan.library.LibraryPane
 import app.genkan.library.LibraryView
 import app.genkan.library.OrderPanel
 import app.genkan.library.PlatformEntity
@@ -182,10 +186,10 @@ fun LibraryContent(
         // While the insert animation has the disc or cartridge, the shelf's own goes back in its case.
         LibraryBody(
             view, platforms, games, focus, sync, downloads, notice, coverModel, artModel, emulatorFor,
-            onSelectPlatform, onColumns, onSelectGame, onToggleView, if (insert != null) false else staticMedia, favourites,
+            onSelectPlatform, onColumns, onSelectGame, onToggleOrderPanel, if (insert != null) false else staticMedia, favourites,
             order.downloadedOnly, gamesFor, turn, onOpenApps,
         )
-        if (orderPanel != null) OrderPanelCard(order, orderPanel, onOrder, onToggleOrderPanel, Modifier.align(Alignment.TopEnd))
+        if (orderPanel != null) OrderPanelCard(order, orderPanel, view, onOrder, onToggleView, onToggleOrderPanel, Modifier.align(Alignment.TopEnd))
         if (drawer != null) {
             AppDrawerScreen(
                 drawer, drawerIcon, onDrawerTap, onDrawerLongPress, onCloseDrawer,
@@ -211,7 +215,7 @@ private fun LibraryBody(
     onSelectPlatform: (Int) -> Unit,
     onColumns: (Int) -> Unit,
     onSelectGame: (Int) -> Unit,
-    onToggleView: () -> Unit,
+    onSortView: () -> Unit,
     staticMedia: Boolean?,
     favourites: Set<Long>,
     downloadedOnly: Boolean,
@@ -220,7 +224,7 @@ private fun LibraryBody(
     onOpenApps: () -> Unit = {},
 ) {
     if (view == LibraryView.SHELF) {
-        ShelfLibrary(platforms, games, focus, sync, downloads, notice, coverModel, artModel, emulatorFor, onSelectPlatform, onSelectGame, onToggleView, staticMedia, favourites, downloadedOnly, gamesFor, turn, onOpenApps)
+        ShelfLibrary(platforms, games, focus, sync, downloads, notice, coverModel, artModel, emulatorFor, onSelectPlatform, onSelectGame, onSortView, staticMedia, favourites, downloadedOnly, gamesFor, turn, onOpenApps)
         return
     }
     val colors = MaterialTheme.colorScheme
@@ -235,18 +239,17 @@ private fun LibraryBody(
         PlatformRail(
             names = platforms.map { p -> consoleLabel(p, shownCount(p, downloadedOnly, gamesFor, games.size)) },
             selected = focus.platformIndex,
-            railFocused = focus.pane == LibraryPane.PLATFORMS,
+            railFocused = false,
             onSelect = onSelectPlatform,
         )
         Column(Modifier.fillMaxSize()) {
-            val focusedGame = games.getOrNull(focus.gameIndex)?.takeIf { focus.pane == LibraryPane.GAMES }
+            val focusedGame = games.getOrNull(focus.gameIndex)
             val shelf = platforms.getOrNull(focus.platformIndex)
             Header(
                 title = shelf?.name?.let { if (downloadedOnly && shelf.id > 0) "$it  ·  downloaded only" else it } ?: "Library",
                 sync = sync,
                 subtitle = notice ?: focusedGame?.let { gameLine(it, downloads[it.id], emulatorFor) },
-                onToggleView = onToggleView,
-                stripFocused = focus.pane == LibraryPane.PLATFORMS,
+                onSortView = onSortView,
                 onOpenApps = onOpenApps,
             )
             Box(Modifier.weight(1f)) {
@@ -258,7 +261,7 @@ private fun LibraryBody(
                     GameGrid(
                         games = games,
                         downloads = downloads,
-                        focusedIndex = focus.gameIndex.takeIf { focus.pane == LibraryPane.GAMES },
+                        focusedIndex = focus.gameIndex,
                         coverModel = coverModel,
                         onColumns = onColumns,
                         onSelect = onSelectGame,
@@ -267,11 +270,7 @@ private fun LibraryBody(
             }
             val gridGame = games.getOrNull(focus.gameIndex)
             HintRow(
-                // On the console strip, where the row is short; on a game its status line needs the room.
-                listOfNotNull(Hints.downloadedFilter(downloadedOnly).takeIf { focus.pane != LibraryPane.GAMES }) + Hints.library(
-                    gridGame, gridGame?.let { downloads[it.id] }, onGames = focus.pane == LibraryPane.GAMES, emulatorFor = emulatorFor,
-                    favourite = gridGame?.id in favourites,
-                ),
+                Hints.library(gridGame, gridGame?.let { downloads[it.id] }, emulatorFor, favourite = gridGame?.id in favourites, grid = true),
                 Modifier.padding(top = 12.dp),
             )
         }
@@ -322,7 +321,7 @@ private fun ShelfLibrary(
     emulatorFor: (String) -> String?,
     onSelectPlatform: (Int) -> Unit,
     onSelectGame: (Int) -> Unit,
-    onToggleView: () -> Unit,
+    onSortView: () -> Unit,
     staticMedia: Boolean?,
     favourites: Set<Long>,
     downloadedOnly: Boolean,
@@ -342,10 +341,9 @@ private fun ShelfLibrary(
             selected = focus.platformIndex,
             shown = platforms.getOrNull(focus.platformIndex)?.let { shownCount(it, downloadedOnly, gamesFor, games.size) },
             downloadedOnly = downloadedOnly,
-            stripFocused = focus.pane == LibraryPane.PLATFORMS,
             sync = sync,
             onSelect = onSelectPlatform,
-            onToggleView = onToggleView,
+            onSortView = onSortView,
             onOpenApps = onOpenApps,
         )
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -357,7 +355,7 @@ private fun ShelfLibrary(
                 else -> GameShelf(
                     games = games,
                     focusedIndex = focus.gameIndex,
-                    active = focus.pane == LibraryPane.GAMES,
+                    active = true,
                     downloads = downloads,
                     coverModel = coverModel,
                     artModel = artModel,
@@ -375,19 +373,16 @@ private fun ShelfLibrary(
                 ?: platforms.getOrNull(focus.platformIndex)?.name.orEmpty(),
             download = game?.let { downloads[it.id] },
             notice = notice,
-            onShelf = focus.pane == LibraryPane.GAMES,
             emulatorFor = emulatorFor,
             favourite = game?.id in favourites,
-            canTurn = game != null && turn.canTurn(game),
-            turned = BoxTurn.isTurned(turn.turnedId, game),
-            downloadedOnly = downloadedOnly,
         )
     }
 }
 
 /**
- * The consoles: the selected one between its neighbours' names, with L1 and R1 either side, and
- * the sync state and the grid button on the right.
+ * The consoles: the selected one between its neighbours' names (up and down go through them; a
+ * change slides the name in from the way it came), the sync state, and the "Sort & view" and
+ * "Apps" chips on the right for touch.
  */
 @Composable
 private fun ConsoleStrip(
@@ -397,15 +392,13 @@ private fun ConsoleStrip(
     shown: Int?,
     /** "Downloaded only" is on: the console's name says so. */
     downloadedOnly: Boolean,
-    stripFocused: Boolean,
     sync: SyncStatus,
     onSelect: (Int) -> Unit,
-    onToggleView: () -> Unit,
+    onSortView: () -> Unit,
     onOpenApps: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
-        ButtonGlyph(PadButton.L1)
         Row(
             Modifier.weight(1f).padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
@@ -415,25 +408,33 @@ private fun ConsoleStrip(
                 NeighbourConsole(prev.name, Modifier.weight(1f, fill = false)) { onSelect(selected - 1) }
             }
             platforms.getOrNull(selected)?.let { current ->
-                val shape = RoundedCornerShape(8.dp)
-                Text(
-                    consoleLabel(current, shown, downloadedOnly),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = colors.primary,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .background(if (stripFocused) colors.primary.copy(alpha = 0.18f) else Color.Transparent, shape)
-                        .border(2.dp, if (stripFocused) colors.primary else Color.Transparent, shape)
-                        .padding(horizontal = 10.dp, vertical = 2.dp),
-                )
+                // Only the name slides; the focus has already moved, so a quick second press
+                // starts the next slide at once and none is lost.
+                androidx.compose.animation.AnimatedContent(
+                    targetState = selected to consoleLabel(current, shown, downloadedOnly),
+                    transitionSpec = {
+                        val down = targetState.first > initialState.first
+                        val slide = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(STRIP_SLIDE_MS)
+                        val fade = androidx.compose.animation.core.tween<Float>(STRIP_SLIDE_MS)
+                        (slideInVertically(slide) { if (down) it else -it } + fadeIn(fade)) togetherWith
+                            (slideOutVertically(slide) { if (down) -it else it } + fadeOut(fade))
+                    },
+                    label = "console",
+                ) { (_, label) ->
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = colors.primary,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                    )
+                }
             }
             platforms.getOrNull(selected + 1)?.let { next ->
                 NeighbourConsole(next.name, Modifier.weight(1f, fill = false)) { onSelect(selected + 1) }
             }
         }
-        ButtonGlyph(PadButton.R1)
-        // What the pad does anywhere in the library; the focused game's own hints are under the shelf.
-        // While a sync runs, its state stands in for them; after one failed, it comes first and Y retries.
+        // A sync's state; after one failed, Y retries it.
         if (sync is SyncStatus.Running || sync is SyncStatus.Failed) {
             Text(
                 if (sync is SyncStatus.Running) "Syncing ${sync.platform}…" else "Sync failed",
@@ -442,13 +443,13 @@ private fun ConsoleStrip(
                 modifier = Modifier.padding(start = 16.dp),
             )
         }
-        if (sync !is SyncStatus.Running) {
-            HintRow(Hints.libraryAnywhere(failed = sync is SyncStatus.Failed), Modifier.padding(start = 16.dp))
-        }
-        ViewToggle(LibraryView.GRID, onToggleView, Modifier.padding(start = 12.dp))
-        AppsChip(stripFocused, onOpenApps, Modifier.padding(start = 8.dp))
+        SortViewChip(onSortView, Modifier.padding(start = 12.dp))
+        AppsChip(onOpenApps, Modifier.padding(start = 8.dp))
     }
 }
+
+/** How long the console's name takes to slide in. */
+private const val STRIP_SLIDE_MS = 140
 
 /**
  * How many of [platform]'s games the shelf shows, for its label: with "Downloaded only", the size
@@ -483,16 +484,13 @@ private fun NeighbourConsole(name: String, modifier: Modifier, onClick: () -> Un
 
 /** The button that switches to [target]; Select does the same from the pad. */
 @Composable
-private fun ViewToggle(target: LibraryView, onToggle: () -> Unit, modifier: Modifier = Modifier) =
-    StripChip(PadButton.SELECT, if (target == LibraryView.GRID) "Grid" else "Shelf", onToggle, modifier)
+private fun SortViewChip(onOpen: () -> Unit, modifier: Modifier = Modifier) =
+    StripChip(PadButton.SELECT, "Sort & view", onOpen, modifier)
 
-/**
- * The app drawer's way in, tucked in the corner: a tap opens it, and B on the console strip
- * ([stripFocused]: its glyph shows only there, where B does it).
- */
+/** The app drawer's way in, tucked in the corner: a tap opens it, as B does. */
 @Composable
-private fun AppsChip(stripFocused: Boolean, onOpen: () -> Unit, modifier: Modifier = Modifier) =
-    StripChip(PadButton.B.takeIf { stripFocused }, "Apps", onOpen, modifier)
+private fun AppsChip(onOpen: () -> Unit, modifier: Modifier = Modifier) =
+    StripChip(PadButton.B, "Apps", onOpen, modifier)
 
 /** A small tappable chip: a pad button's glyph (when it has one) and what it does. */
 @Composable
@@ -512,19 +510,15 @@ private fun StripChip(button: PadButton?, label: String, onClick: () -> Unit, mo
     }
 }
 
-/** Under the shelf: the focused game's title and console, and what A, X and Y do. */
+/** Under the shelf: the focused game's title and console, and the library's few essential hints. */
 @Composable
 private fun HintBar(
     game: GameEntity?,
     console: String,
     download: DownloadEntity?,
     notice: String?,
-    onShelf: Boolean,
     emulatorFor: (String) -> String?,
     favourite: Boolean,
-    downloadedOnly: Boolean,
-    canTurn: Boolean = false,
-    turned: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -545,9 +539,7 @@ private fun HintBar(
             )
         }
         HintRow(
-            // On the console strip, where the row is short; on a game its status line needs the room.
-            listOfNotNull(Hints.downloadedFilter(downloadedOnly).takeIf { !onShelf }) +
-                Hints.library(game, download, onGames = onShelf, emulatorFor = emulatorFor, favourite = favourite, canTurn = canTurn, turned = turned),
+            Hints.library(game, download, emulatorFor, favourite = favourite),
             Modifier.padding(start = 16.dp),
         )
     }
@@ -573,7 +565,7 @@ private fun shelfStatus(game: GameEntity, console: String, download: DownloadEnt
 }
 
 @Composable
-private fun Header(title: String, sync: SyncStatus, subtitle: String?, onToggleView: () -> Unit, stripFocused: Boolean = false, onOpenApps: () -> Unit = {}) {
+private fun Header(title: String, sync: SyncStatus, subtitle: String?, onSortView: () -> Unit, onOpenApps: () -> Unit = {}) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -593,11 +585,10 @@ private fun Header(title: String, sync: SyncStatus, subtitle: String?, onToggleV
                 syncLabel(sync).takeIf { it.isNotEmpty() }?.let {
                     Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                 }
-                if (sync !is SyncStatus.Running) HintRow(Hints.libraryAnywhere(failed = sync is SyncStatus.Failed))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ViewToggle(LibraryView.SHELF, onToggleView)
-                AppsChip(stripFocused, onOpenApps)
+                SortViewChip(onSortView)
+                AppsChip(onOpenApps)
             }
         }
     }
@@ -748,7 +739,15 @@ private fun NothingDownloaded() {
  * focused row ([row]) marked. Taps work too: a row is changed by tapping it, Close shuts it.
  */
 @Composable
-internal fun OrderPanelCard(order: LibraryOrder, row: Int, onOrder: (LibraryOrder) -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
+internal fun OrderPanelCard(
+    order: LibraryOrder,
+    row: Int,
+    view: LibraryView,
+    onOrder: (LibraryOrder) -> Unit,
+    onToggleView: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(12.dp)
     Column(
@@ -761,8 +760,14 @@ internal fun OrderPanelCard(order: LibraryOrder, row: Int, onOrder: (LibraryOrde
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("Sort & filter", style = MaterialTheme.typography.titleMedium, color = colors.primary)
-        val rows = listOf("Sort" to order.sort.label, "Downloaded only" to if (order.downloadedOnly) "On" else "Off")
+        Text("Sort & view", style = MaterialTheme.typography.titleMedium, color = colors.primary)
+        val rows = listOf(
+            "Sort" to order.sort.label,
+            "Downloaded only" to if (order.downloadedOnly) "On" else "Off",
+            "View" to if (view == LibraryView.SHELF) "Shelf" else "Grid",
+        )
+        // A tap on a row changes it as A does: the sort and filter through the order, the view by switching.
+        val change = { index: Int, step: Int -> if (index == OrderPanel.VIEW) onToggleView() else onOrder(OrderPanel.change(order, index, step)) }
         rows.forEachIndexed { index, (name, value) ->
             val focused = index == row
             Row(
@@ -771,7 +776,7 @@ internal fun OrderPanelCard(order: LibraryOrder, row: Int, onOrder: (LibraryOrde
                     // The shape drawn, not clipped to: a Sort arrow's touch area reaches past the row.
                     .background(if (focused) colors.primary.copy(alpha = 0.18f) else Color.Transparent, RoundedCornerShape(8.dp))
                     .border(2.dp, if (focused) colors.primary else Color.Transparent, RoundedCornerShape(8.dp))
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onOrder(OrderPanel.change(order, index, 1)) }
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { change(index, 1) }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

@@ -110,14 +110,12 @@ class AppDrawerTest {
     }
 
     @Test
-    fun `B on the console strip opens the drawer, not on the games and not a held key`() {
-        assertEquals(true, AppDrawer.opens(onStrip = true, PadKey.B, repeatCount = 0))
-        // On the games B goes back to the strip.
-        assertEquals(false, AppDrawer.opens(onStrip = false, PadKey.B, repeatCount = 0))
-        assertEquals(false, AppDrawer.opens(onStrip = true, PadKey.B, repeatCount = 1))
-        assertEquals(false, AppDrawer.opens(onStrip = true, PadKey.A, repeatCount = 0))
-        // Android's Back arrives as B too, but leaves the strip as it is.
-        assertEquals(false, AppDrawer.opens(onStrip = true, PadKey.B, repeatCount = 0, fromBack = true))
+    fun `the pad's B opens the drawer, not Android's Back and not a held key`() {
+        assertEquals(true, AppDrawer.opens(PadKey.B, repeatCount = 0))
+        assertEquals(false, AppDrawer.opens(PadKey.B, repeatCount = 1))
+        assertEquals(false, AppDrawer.opens(PadKey.A, repeatCount = 0))
+        // Android's Back arrives as B too, but leaves the library as it is.
+        assertEquals(false, AppDrawer.opens(PadKey.B, repeatCount = 0, fromBack = true))
     }
 
     @Test
