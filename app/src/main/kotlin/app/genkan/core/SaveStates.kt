@@ -52,9 +52,10 @@ class SaveStates(private val dir: File, private val core: String) {
     /**
      * Writes [state] into [slot]; what the slot held is kept as its `.bak` (the one before it is let
      * go). The state is written whole to a `.part` first: a write that fails or is cut short leaves
-     * the slot as it was.
+     * the slot as it was. For [RESUME], [rotate] false replaces the newest resume state in place
+     * instead of moving the kept ones along ([Resume.keepAs]).
      */
-    fun write(slot: Int, state: ByteArray) {
+    fun write(slot: Int, state: ByteArray, rotate: Boolean = true) {
         dir.mkdirs()
         val target = file(slot)
         val part = File(dir, target.name + ".part")
@@ -67,7 +68,15 @@ class SaveStates(private val dir: File, private val core: String) {
             part.delete()
             throw e
         }
-        if (slot == RESUME) return keepResume(part)
+        if (slot == RESUME && rotate) return keepResume(part)
+        if (slot == RESUME) {
+            // In place: a rename that fails leaves the newest as it was.
+            if (!part.renameTo(target)) {
+                part.delete()
+                throw IOException("couldn't save it")
+            }
+            return
+        }
         val bak = File(dir, target.name + ".bak")
         val kept = target.isFile && slot != BEFORE_LOAD
         if (kept) {

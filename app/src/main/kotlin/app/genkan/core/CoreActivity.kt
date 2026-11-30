@@ -97,6 +97,12 @@ class CoreActivity : ComponentActivity() {
     private var menuStickStep = 0
     private val menuPictures = mutableMapOf<Int, android.graphics.Bitmap?>()
     /** Fast-forward turned on in the menu (not held on R2): it stays on until turned off there. */
+    // This play, for how its resume state is kept (Resume.keepAs): when it started (the first
+    // frame, or the Continue/Start answer), whether it continued from the newest, and whether it
+    // has kept one already.
+    @Volatile private var playStartedAt = Long.MAX_VALUE
+    @Volatile private var continuedThisPlay = false
+    @Volatile private var keptThisPlay = false
     private var fastForwardOn = false
     private val menuView: PauseMenuView? get() = menuScreen?.view ?: menuOverlay
     /** RetroAchievements for the game, when an account is signed in and RetroAchievements knows the console. */
@@ -354,6 +360,7 @@ class CoreActivity : ComponentActivity() {
         }
         lifecycleScope.launch {
             retroView.getGLRetroEvents().first { it == GLRetroEvents.FrameRendered }
+            playStartedAt = android.os.SystemClock.uptimeMillis()
             offerResume()
             // Its memory map is in by its first frame: RetroAchievements can look at it now.
             startAchievements(game.absolutePath)
@@ -930,12 +937,19 @@ class CoreActivity : ComponentActivity() {
      */
     private suspend fun keepResume() = resumeLock.withLock {
         try {
+            val played = android.os.SystemClock.uptimeMillis() - playStartedAt
+            val keep = Resume.keepAs(keptThisPlay, played, continuedThisPlay, states.savedAt(SaveStates.RESUME) != null)
+            if (keep == Resume.Keep.SKIP) {
+                Log.i(TAG, "A short play from the start (${played / 1000} s): the kept resume states stay")
+                return@withLock
+            }
             val state = retroView.serializeState()
             if (state.isEmpty()) {
                 Log.i(TAG, "${core.displayName} gave no state: no resume state kept")
             } else {
-                states.write(SaveStates.RESUME, state)
-                Log.i(TAG, "Resume state kept (${state.size} bytes)")
+                states.write(SaveStates.RESUME, state, rotate = keep == Resume.Keep.ROTATE)
+                keptThisPlay = true
+                Log.i(TAG, "Resume state kept (${state.size} bytes, $keep)")
             }
         } catch (e: Exception) {
             Log.w(TAG, "Resume state not kept, the one before stays: $e")
@@ -1083,6 +1097,8 @@ class CoreActivity : ComponentActivity() {
         if (!resumeAsking) return
         resumeQuestion?.let { root.removeView(it) }
         resumeQuestion = null
+        // The play starts with the answer: the question's time isn't play.
+        playStartedAt = android.os.SystemClock.uptimeMillis()
         if (choice == Resume.Choice.START) {
             resumeAsking = false
             Log.i(TAG, "Resume: Start")
@@ -1094,6 +1110,7 @@ class CoreActivity : ComponentActivity() {
                     if (retroView.unserializeState(read.bytes)) {
                         saver.stateLoaded()
                         scriptStateLoaded = true
+                        continuedThisPlay = true
                         "Continued from ${clock(read.savedAt)}"
                     } else {
                         "Couldn't continue: ${core.displayName} refused the state"
@@ -1548,6 +1565,8 @@ class CoreActivity : ComponentActivity() {
                     is SaveStates.Read.State ->
                         if (retroView.unserializeState(read.bytes)) {
                             saver.stateLoaded()
+                            // Where it was left, loaded from the menu: this play carries on from it.
+                            if (slot == SaveStates.RESUME) continuedThisPlay = true
                             // The script forgets what it believed was on screen before its next frame.
                             scriptStateLoaded = true
                             "Loaded $name · saved ${clock(read.savedAt)}"
