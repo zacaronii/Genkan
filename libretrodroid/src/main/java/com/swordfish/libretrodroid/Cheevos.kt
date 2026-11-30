@@ -36,6 +36,8 @@ object Cheevos {
     /** The game's achievements as a JSON array, for the pause menu. */
     fun achievements(): String = nativeAchievements()
     fun stop() = nativeStop()
+    /** The hash RetroAchievements knows the game at [path] by, for [consoleId]; empty when it can't be made. */
+    fun hash(path: String, consoleId: Int): String = nativeHash(path, consoleId)
 
     @JvmStatic private external fun nativeStart(bridge: Bridge, host: String?): Boolean
     @JvmStatic private external fun nativeLogin(user: String, token: String)
@@ -43,4 +45,5 @@ object Cheevos {
     @JvmStatic private external fun nativeServerResponse(handle: Long, body: String, status: Int)
     @JvmStatic private external fun nativeAchievements(): String
     @JvmStatic private external fun nativeStop()
+    @JvmStatic private external fun nativeHash(path: String, consoleId: Int): String
 }

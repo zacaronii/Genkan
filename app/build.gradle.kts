@@ -824,6 +824,20 @@ val discSectorTest = tasks.register<NativeHostTest>("discSectorTest") {
     dependsOn("configureCMakeDebug[arm64-v8a]")
 }
 
+/** rcheevos' CD reader with CHD images through libchdr: the tracks RetroAchievements' hashing asks for. */
+val chdHashTest = tasks.register<NativeHostTest>("chdHashTest") {
+    testSources.set(rootProject.layout.projectDirectory.dir("libretrodroid/src/test/cpp"))
+    sources.from(rootProject.files("libretrodroid/src/main/cpp/chdhash.h", "libretrodroid/src/main/cpp/chdhash.cpp"))
+    commits.add(submoduleCommit("third_party/yomikata"))
+    commits.add(submoduleCommit("third_party/libchdr"))
+    commits.add(submoduleCommit("third_party/rcheevos"))
+    target.set("chd_hash_test")
+    cmakeDir.set(androidComponents.sdkComponents.sdkDirectory.map { it.dir("cmake/3.31.6/bin") })
+    buildDir.set(layout.buildDirectory.dir("chd-hash-test"))
+    passed.set(layout.buildDirectory.file("chd-hash-test/passed"))
+    dependsOn("configureCMakeDebug[arm64-v8a]")
+}
+
 /** Where a touch leaves a core's pointer: off the screen with the finger, or where it was (a Wii's). */
 val pointerTest = tasks.register<NativeHostTest>("pointerTest") {
     testSources.set(rootProject.layout.projectDirectory.dir("libretrodroid/src/test/cpp"))
@@ -874,7 +888,7 @@ val jsPopupTest = tasks.register<JsPopupTest>("jsPopupTest") {
     passed.set(layout.buildDirectory.file("js-tests/passed"))
 }
 
-tasks.matching { it.name == "testDebugUnitTest" }.configureEach { dependsOn(nativeLookupTest, scriptHostTest, frameFillTest, memoryMapTest, pointerTest, gameIdTest, audioPaceTest, framesOriginTest, vulkanHandoverTest, discSectorTest, jsPopupTest) }
+tasks.matching { it.name == "testDebugUnitTest" }.configureEach { dependsOn(nativeLookupTest, scriptHostTest, frameFillTest, memoryMapTest, pointerTest, gameIdTest, audioPaceTest, framesOriginTest, vulkanHandoverTest, discSectorTest, chdHashTest, jsPopupTest) }
 
 androidComponents {
     onVariants { variant ->

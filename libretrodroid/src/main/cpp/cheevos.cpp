@@ -4,7 +4,9 @@
 #include <cstdio>
 #include <vector>
 
+#include "chdhash.h"
 #include "genkantap.h"
+#include <cstring>
 #include "log.h"
 
 namespace libretrodroid {
@@ -59,6 +61,11 @@ bool Cheevos::start(JNIEnv* jniEnv, jobject javaBridge, const std::string& host)
     // Softcore only: hardcore waits for its own rules here (no state loads, no fast-forward).
     rc_client_set_hardcore_enabled(client, 0);
     if (!host.empty()) rc_client_set_host(client, host.c_str());
+    // CHD discs read through libchdr; every other image by rcheevos' own readers.
+    rc_hash_callbacks_t hashing;
+    std::memset(&hashing, 0, sizeof(hashing));
+    chdCdReader(&hashing.cdreader);
+    rc_client_set_hash_callbacks(client, &hashing);
     return true;
 }
 

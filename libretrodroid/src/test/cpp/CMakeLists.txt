@@ -1,7 +1,7 @@
 # Genkan: the Yomikata script host (src/main/cpp/scripthost.cpp) with the reader runtime, built for this
 # machine and run on made-up memory. app/build.gradle.kts's scriptHostTest builds and runs it.
 cmake_minimum_required(VERSION 3.20)
-project(script_host_test LANGUAGES CXX)
+project(script_host_test LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -45,6 +45,16 @@ add_executable(disc_sector_test disc_sector_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}
 target_include_directories(disc_sector_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../main/cpp)
 target_link_libraries(disc_sector_test PRIVATE chdr-static)
 target_compile_definitions(disc_sector_test PRIVATE DISC_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/pce-cd-test.chd")
+
+# rcheevos' CD reader with CHD images through libchdr (src/main/cpp/chdhash.cpp), on the same disc.
+set(RCHEEVOS ${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party/rcheevos)
+file(GLOB RCHEEVOS_HASH_SOURCES ${RCHEEVOS}/src/rhash/*.c ${RCHEEVOS}/src/rcheevos/*.c ${RCHEEVOS}/src/rapi/*.c)
+add_library(rcheevos_host STATIC ${RCHEEVOS_HASH_SOURCES} ${RCHEEVOS}/src/rc_compat.c ${RCHEEVOS}/src/rc_util.c ${RCHEEVOS}/src/rc_version.c)
+target_include_directories(rcheevos_host PUBLIC ${RCHEEVOS}/include ${RCHEEVOS}/src)
+add_executable(chd_hash_test chd_hash_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../../main/cpp/chdhash.cpp)
+target_include_directories(chd_hash_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../main/cpp)
+target_link_libraries(chd_hash_test PRIVATE chdr-static rcheevos_host)
+target_compile_definitions(chd_hash_test PRIVATE DISC_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/pce-cd-test.chd")
 
 # The frontend's side of libretro's Vulkan handover: slots, semaphores, command buffers (src/main/cpp/vulkanhandover.h).
 add_executable(vulkan_handover_test vulkan_handover_test.cpp)
