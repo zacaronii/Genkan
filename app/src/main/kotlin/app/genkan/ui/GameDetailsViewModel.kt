@@ -128,6 +128,7 @@ class GameDetailsViewModel @Inject constructor(
     private val tuningStore: app.genkan.core.TuningStore,
     private val gameGraphics: app.genkan.core.GameGraphics,
     private val gamePlayers: app.genkan.core.GamePlayers,
+    private val buttonMaps: app.genkan.core.ButtonMaps,
     private val optionPins: app.genkan.core.OptionPins,
     private val gameTuning: app.genkan.core.GameTuning,
 ) : ViewModel() {
@@ -321,7 +322,7 @@ class GameDetailsViewModel @Inject constructor(
         } else {
             combine(
                 combine(playerSettings.enabled, launcher.inFront) { on, _ -> on },
-                combine(gameGraphics.changes, optionPins.changes, tuningStore.changes, gamePlayers.changes) { _, _, _, _ -> },
+                combine(gameGraphics.changes, optionPins.changes, tuningStore.changes, gamePlayers.changes, buttonMaps.changes) { _, _, _, _, _ -> },
             ) { on, _ ->
                 if (!on) return@combine null
                 val rows = withContext(Dispatchers.IO) {
@@ -338,6 +339,9 @@ class GameDetailsViewModel @Inject constructor(
                                 optionPins.console(game.platformSlug),
                                 optionPins.game(game.id),
                                 gameTuning.renderer(game.id, it),
+                            ) + app.genkan.core.GameSettings.buttonRows(
+                                game.platformSlug, playerSettings.aOnRight(game.platformSlug),
+                                buttonMaps.console(game.platformSlug), buttonMaps.game(game.id),
                             )
                         } ?: emptyList())
                 }
@@ -365,6 +369,14 @@ class GameDetailsViewModel @Inject constructor(
     fun pressSetting(key: String) {
         val game = details.value?.focus?.game ?: return
         viewModelScope.launch(Dispatchers.IO) {
+            key.removePrefix(app.genkan.core.GameSettings.BUTTON).takeIf { key.startsWith(app.genkan.core.GameSettings.BUTTON) }?.toIntOrNull()?.let { button ->
+                // From the game's own map, else its console's; back to none when it matches the console's.
+                val aOnRight = playerSettings.aOnRight(game.platformSlug)
+                val console = app.genkan.core.ButtonMap.effective(buttonMaps.console(game.platformSlug).orEmpty(), aOnRight)
+                val next = app.genkan.core.ButtonMap.next(buttonMaps.game(game.id)?.let { app.genkan.core.ButtonMap.effective(it, aOnRight) } ?: console, button)
+                buttonMaps.setGame(game.id, next.takeUnless { it == console })
+                return@launch
+            }
             if (key == app.genkan.core.GameSettings.PLAYS_WITH) {
                 gamePlayers.set(game.id, app.genkan.core.PlayerChoice.gameNext(game.platformSlug, gamePlayers.choice(game.id)))
                 return@launch
@@ -385,6 +397,7 @@ class GameDetailsViewModel @Inject constructor(
         val game = details.value?.focus?.game ?: return
         viewModelScope.launch(Dispatchers.IO) {
             gamePlayers.set(game.id, null)
+            buttonMaps.setGame(game.id, null)
             gameGraphics.set(game.id, null)
             optionPins.clearGame(game.id)
         }

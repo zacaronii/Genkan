@@ -92,6 +92,19 @@ class PlayerSettings @Inject constructor(@ApplicationContext private val context
         }
     }
 
+    /** The consoles whose stick-as-D-pad is turned the other way from its default (CoreDef.dpadOnly). */
+    val stickDpadFlipped: Flow<Set<String>> = context.playerStore.data.map { it[STICK_DPAD_FLIPPED].orEmpty() }
+
+    suspend fun toggleStickDpad(platform: String) {
+        context.playerStore.edit { prefs ->
+            val on = prefs[STICK_DPAD_FLIPPED].orEmpty()
+            prefs[STICK_DPAD_FLIPPED] = if (platform in on) on - platform else on + platform
+        }
+    }
+
+    /** Whether [platform]'s left stick also presses the D-pad: on for a console whose pad has none, unless switched. */
+    suspend fun stickAsDpad(platform: String, dpadOnly: Boolean): Boolean = StickDpad.on(dpadOnly, platform in stickDpadFlipped.first())
+
     /** Whether [platform]'s game is played with A on the right ([FaceButtons.aOnRight]). */
     /**
      * What plays each console, by platform: a built-in core's id, or CoreCatalog.EXTERNAL for its
@@ -115,6 +128,7 @@ class PlayerSettings @Inject constructor(@ApplicationContext private val context
         val A_ON_RIGHT = booleanPreferencesKey("a_on_right")
         val CORE_CHOICE = stringSetPreferencesKey("core_choice")
         val FACE_SWAPPED = stringSetPreferencesKey("face_swapped")
+        val STICK_DPAD_FLIPPED = stringSetPreferencesKey("stick_dpad_flipped")
         val LOW_LATENCY_OFF = stringSetPreferencesKey("low_latency_off")
         val ENABLED = booleanPreferencesKey("enabled")
         val SAMPLES = booleanPreferencesKey("yomikata_samples")
@@ -129,4 +143,9 @@ object BuiltInDefault {
 
     /** Whether the app has never been updated since it was installed: an install, not an update. */
     fun isFreshInstall(firstInstallTime: Long, lastUpdateTime: Long): Boolean = firstInstallTime == lastUpdateTime
+}
+
+/** Stick as D-pad: a console's default (its pad has no stick), turned the other way when switched. */
+object StickDpad {
+    fun on(dpadOnly: Boolean, flipped: Boolean): Boolean = dpadOnly != flipped
 }

@@ -8,6 +8,7 @@ import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import android.content.Intent
 import app.genkan.core.BuiltInPlayer
+import app.genkan.core.ButtonMap
 import app.genkan.core.CoreActivity
 import app.genkan.core.CoreCatalog
 import app.genkan.core.GameFile
@@ -65,6 +66,7 @@ class GameLauncher @Inject constructor(
     private val wiiController: app.genkan.core.GameWiiController,
     private val optionPins: OptionPins,
     private val graphics: app.genkan.core.GameGraphics,
+    private val buttonMaps: app.genkan.core.ButtonMaps,
     private val players: app.genkan.core.GamePlayers,
     private val testMode: app.genkan.play.TestMode,
     private val dualScreen: app.genkan.home.DualScreenState,
@@ -166,6 +168,9 @@ class GameLauncher @Inject constructor(
             .putExtra(CoreActivity.EXTRA_LOOK, screenLooks.forLaunch(game.id, game.platformSlug).name)
             .putExtra(CoreActivity.EXTRA_LOW_LATENCY, playerSettings.lowLatency(game.platformSlug))
             .putExtra(CoreActivity.EXTRA_A_ON_RIGHT, playerSettings.aOnRight(game.platformSlug))
+            .putExtra(CoreActivity.EXTRA_STICK_DPAD, playerSettings.stickAsDpad(game.platformSlug, core.dpadOnly))
+        // The game's button map, else its console's (ButtonMaps); none plays as the device's buttons.
+        buttonMaps.forLaunch(game.id, game.platformSlug)?.let { intent.putExtra(CoreActivity.EXTRA_BUTTONS, ButtonMap.encode(it)) }
         // The options set for the console and the game, the core's own only.
         val pins = OptionPins.applied(optionPins.console(game.platformSlug), optionPins.game(game.id))
             .filterKeys { key -> CoreOptions.option(core.id, key) != null }

@@ -17,10 +17,12 @@ class StickMotionTest {
                 StickMotion.Move(LibretroDroid.MOTION_SOURCE_DPAD, 0f, 0f),
                 StickMotion.Move(LibretroDroid.MOTION_SOURCE_ANALOG_LEFT, 0.9f, -0.2f),
                 StickMotion.Move(LibretroDroid.MOTION_SOURCE_ANALOG_RIGHT, -0.5f, 0.7f),
+                // The triggers' depth, untouched here.
+                StickMotion.Move(LibretroDroid.MOTION_SOURCE_TRIGGERS, 0f, 0f),
             ),
             moves,
         )
-        // A stick pushed right moves no D-pad of its own accord.
+        // A stick pushed right moves no D-pad of its own accord (unless the console's stick is its D-pad).
         assertEquals(0f, moves.single { it.source == LibretroDroid.MOTION_SOURCE_DPAD }.x)
     }
 

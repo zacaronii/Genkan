@@ -301,6 +301,7 @@ class CoreActivity : ComponentActivity() {
                 .map { (key, value) -> Variable(key, value) }.toTypedArray()
             portDevices = def.portDevices.toIntArray()
             sticksOnly = def.sticksOnly
+            stickAsDpad = intent.getBooleanExtra(EXTRA_STICK_DPAD, def.dpadOnly)
             saveRAMState = saveFile.takeIf { it.isFile }?.readBytes()
             shader = look.shader(::readAsset)
             // Per console (Settings > Playing): low latency unless it was switched off there, or the
@@ -318,7 +319,9 @@ class CoreActivity : ComponentActivity() {
             setOnKeyListener { _, _, event -> onPadKey(event) }
             // Settings > Playing: which of the device's face buttons is the core's A.
             val aOnRight = intent.getBooleanExtra(EXTRA_A_ON_RIGHT, false)
-            keyMap = { FaceButtons.map(it, aOnRight) }
+            // The game's (or its console's) button map, when one is set; else the face buttons' layout.
+            val moved = intent.getStringExtra(EXTRA_BUTTONS)?.let { ButtonMap.deviceToGame(ButtonMap.effective(ButtonMap.decode(it), aOnRight)) }
+            keyMap = { code -> moved?.get(code) ?: FaceButtons.map(code, aOnRight) }
             // The upper screen of a DS takes no touches: the lower one does, on the bottom display.
             if (def.splitScreens) setOnTouchListener(ignoreTouches)
         }
@@ -1647,6 +1650,10 @@ class CoreActivity : ComponentActivity() {
         const val EXTRA_LOW_LATENCY = "low_latency"
         /** Whether the device's A is its right button; no (the bottom one) when absent. */
         const val EXTRA_A_ON_RIGHT = "a_on_right"
+        /** Whether the left stick also presses the D-pad ([StickDpad]). */
+        const val EXTRA_STICK_DPAD = "stick_dpad"
+        /** The button map the game plays with ([ButtonMap.encode]); absent for the device's own. */
+        const val EXTRA_BUTTONS = "buttons"
         private const val MAX_READ = 64 * 1024
         private const val FRAME_WAIT_MS = 500L
         /** How long Back waits for the launcher to say whether it closed something on the bottom screen. */

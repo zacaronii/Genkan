@@ -40,6 +40,9 @@ private:
         float joypadLeftYAxis = 0;
         float joypadRightXAxis = 0;
         float joypadRightYAxis = 0;
+        // Genkan: the analog triggers' depth, 0 to 1 (L2, R2), for cores that read them so.
+        float triggerLeft = 0;
+        float triggerRight = 0;
         PointerState pointer;
     };
 
@@ -48,6 +51,8 @@ public:
     static constexpr int MOTION_SOURCE_ANALOG_LEFT = 1;
     static constexpr int MOTION_SOURCE_ANALOG_RIGHT = 2;
     static constexpr int MOTION_SOURCE_POINTER = 3;
+    // Genkan: the analog triggers, x the left (L2) and y the right (R2), each 0 to 1.
+    static constexpr int MOTION_SOURCE_TRIGGERS = 4;
     static constexpr int MAX_RANGE_MOTION = 0x7fff;
 
     static constexpr int RETRO_DEVICE_ID_JOYPAD_UP_LEFT = 50;

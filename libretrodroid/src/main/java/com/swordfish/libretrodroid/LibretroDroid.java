@@ -29,6 +29,8 @@ public class LibretroDroid {
     public static final int MOTION_SOURCE_ANALOG_LEFT = 1;
     public static final int MOTION_SOURCE_ANALOG_RIGHT = 2;
     public static final int MOTION_SOURCE_POINTER = 3;
+    // Genkan: the analog triggers' depth, x the left (L2) and y the right (R2).
+    public static final int MOTION_SOURCE_TRIGGERS = 4;
 
     public static final int SHADER_DEFAULT = 0;
     public static final int SHADER_CRT = 1;

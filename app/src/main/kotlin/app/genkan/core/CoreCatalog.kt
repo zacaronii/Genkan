@@ -87,6 +87,11 @@ data class CoreDef(
      */
     val sticksOnly: Boolean = false,
     /**
+     * Its console's own pad has no stick, only a D-pad: the left stick also presses the D-pad by
+     * default ([PlayerSettings.stickAsDpad], switchable per console).
+     */
+    val dpadOnly: Boolean = false,
+    /**
      * A folder under shared storage the core keeps everything in as its saves folder (Dolphin's
      * User folder: memory cards, and its config and shader cache), instead of Genkan's own files.
      */
@@ -140,6 +145,7 @@ object CoreCatalog {
     val cores: List<CoreDef> = listOf(
         CoreDef(
             id = "mgba", displayName = "mGBA", library = "libmgba_libretro_android.so",
+            dpadOnly = true,
             platforms = setOf("gb", "gbc", "gba"),
             extensions = setOf("gb", "gbc", "sgb", "gba"),
         ),
@@ -179,6 +185,7 @@ object CoreCatalog {
         ),
         CoreDef(
             id = "melonds", displayName = "melonDS DS", library = "libmelonds_libretro_android.so",
+            dpadOnly = true,
             platforms = setOf("nds"),
             variables = mapOf(
                 // One frame, upper screen over lower and nothing between, which Genkan splits.
@@ -200,6 +207,7 @@ object CoreCatalog {
         ),
         CoreDef(
             id = "bsnes_mercury", displayName = "bsnes-mercury", library = "libbsnes_mercury_libretro_android.so",
+            dpadOnly = true,
             platforms = setOf("snes", "sfam"),
             // Pointers are 24-bit. The core's memory map gives the bus's own addresses (work RAM at
             // 0x7E0000, mirrored low in banks 00-3F), so no base is added to them.
@@ -208,6 +216,7 @@ object CoreCatalog {
         ),
         CoreDef(
             id = "beetle_pce_fast", displayName = "Beetle PCE Fast", library = "libmednafen_pce_fast_libretro_android.so",
+            dpadOnly = true,
             // HuCards, and CD-ROM² discs, which boot through a System Card.
             platforms = setOf("tg16", "turbografx-cd"),
             // System Card 3, which CD-ROM² and Super CD-ROM² discs both boot with. RomM keeps it
@@ -224,6 +233,7 @@ object CoreCatalog {
             // CPU spare (YabaSanshiro, the other candidate, drew no picture here). It boots with the
             // Japanese BIOS from RomM's Saturn firmware.
             id = "beetle_saturn", displayName = "Beetle Saturn", library = "libmednafen_saturn_libretro_android.so",
+            dpadOnly = true,
             platforms = setOf("saturn"),
             firmware = mapOf("sega_101.bin" to "sega_101.bin"),
             // No memory map: its system RAM is the work RAM, the low 1 MB and then the high, as 16-bit
@@ -239,6 +249,7 @@ object CoreCatalog {
         CoreDef(
             // Genesis Plus GX, Lemuroid's build: Mega Drive cartridges (RomM's genesis and its other names).
             id = "genesis_plus_gx", displayName = "Genesis Plus GX", library = "libgenesis_plus_gx_libretro_android.so",
+            dpadOnly = true,
             platforms = setOf("genesis", "genesis-slash-megadrive", "megadrive"),
             // No memory map: its system RAM is the 68000's 64 KB of work RAM, as 16-bit words in the
             // host's order. Read at the console's address and in its order, as Yomikata's harness does;
@@ -255,6 +266,7 @@ object CoreCatalog {
             // FCEUmm, Lemuroid's build: Famicom cartridges, and Famicom Disk System disks, which boot
             // through the Disk System's BIOS from RomM's FDS firmware.
             id = "fceumm", displayName = "FCEUmm", library = "libfceumm_libretro_android.so",
+            dpadOnly = true,
             platforms = setOf("nes", "famicom", "fds"),
             firmware = mapOf("disksys.rom" to "disksys.rom"),
             extensions = setOf("nes", "fds", "unf", "unif"),
