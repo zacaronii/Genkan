@@ -1,0 +1,67 @@
+package app.genkan.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
+import app.genkan.cheevos.RaAchievement
+
+/**
+ * A game's RetroAchievements as last seen while it played (RetroAchievements lists them only for a
+ * running game): earned ones starred, each with its points and progress. Close or Back closes it.
+ */
+@Composable
+fun AchievementsSheet(title: String, achievements: List<RaAchievement>, onClose: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {}
+            .background(colors.background)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleLarge, color = colors.primary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Chip("Close", onClose)
+        }
+        Text(AchievementsText.summary(achievements), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+            items(achievements, key = { it.id }) { a ->
+                Column {
+                    Text((if (a.unlocked) "★ " else "") + a.title, style = MaterialTheme.typography.titleSmall, color = if (a.unlocked) colors.primary else colors.onSurface)
+                    Text(AchievementsText.detail(a), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+object AchievementsText {
+    /** "3 of 12 earned · 25 of 100 points", as last seen. */
+    fun summary(list: List<RaAchievement>): String {
+        val earned = list.filter { it.unlocked }
+        return "${earned.size} of ${list.size} earned · ${earned.sumOf { it.points }} of ${list.sumOf { it.points }} points, as last seen while playing"
+    }
+
+    fun detail(a: RaAchievement): String =
+        listOfNotNull(a.description.ifEmpty { null }, "${a.points} point${if (a.points == 1) "" else "s"}", a.progress.takeIf { it.isNotEmpty() && !a.unlocked })
+            .joinToString(" · ")
+
+    /** The details button's words. */
+    fun button(list: List<RaAchievement>): String = "Achievements: ${list.count { it.unlocked }} of ${list.size} earned"
+}

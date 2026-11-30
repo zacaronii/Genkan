@@ -51,6 +51,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -348,6 +350,30 @@ class GameDetailsViewModel @Inject constructor(
                 rows.takeIf { it.isNotEmpty() }?.let(::GameSettingsNote)
             }
         }
+
+    /** The focused game's RetroAchievements as last seen while it played (files/retroachievements), or null. */
+    val achievements: StateFlow<List<app.genkan.cheevos.RaAchievement>?> = details
+        .map { it?.focus?.game?.id }
+        .distinctUntilChanged()
+        .mapLatest { romId ->
+            romId ?: return@mapLatest null
+            withContext(Dispatchers.IO) {
+                app.genkan.cheevos.RetroAchievements.cacheFile(context.filesDir, romId).takeIf { it.isFile }
+                    ?.let { app.genkan.cheevos.RetroAchievements.parse(it.readText()) }?.takeIf { it.isNotEmpty() }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private val _achievementsOpen = MutableStateFlow(false)
+    val achievementsOpen: StateFlow<Boolean> = _achievementsOpen.asStateFlow()
+
+    fun openAchievements() {
+        if (achievements.value != null) _achievementsOpen.value = true
+    }
+
+    fun closeAchievements() {
+        _achievementsOpen.value = false
+    }
 
     private val _settingsOpen = MutableStateFlow(false)
     /** Whether the focused game's settings are open. */

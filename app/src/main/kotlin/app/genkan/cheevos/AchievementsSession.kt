@@ -23,6 +23,8 @@ class AchievementsSession(
     private val say: (String) -> Unit,
     /** RetroAchievements' address, or a local proxy's (RAOfflineProxy); null for RetroAchievements itself. */
     private val host: String? = null,
+    /** Where the game's list is kept as the session ends, for its details (null: not kept). */
+    private val cache: java.io.File? = null,
 ) : Cheevos.Bridge {
     private val http = OkHttpClient.Builder().callTimeout(60, TimeUnit.SECONDS).build()
     // One request at a time, in order, as rc_client sends them.
@@ -43,6 +45,16 @@ class AchievementsSession(
     fun achievements(): List<RaAchievement> = if (active) RetroAchievements.parse(Cheevos.achievements()) else emptyList()
 
     fun stop() {
+        // The list as it stands, for the game's details: RetroAchievements lists only while it plays.
+        val keep = cache
+        if (active && keep != null) {
+            runCatching {
+                keep.parentFile?.mkdirs()
+                val part = java.io.File(keep.path + ".part")
+                part.writeText(Cheevos.achievements())
+                if (!part.renameTo(keep)) part.delete()
+            }.onFailure { Log.w(TAG, "The game's list wasn't kept: $it") }
+        }
         active = false
         Cheevos.stop()
         calls.shutdownNow()

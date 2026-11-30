@@ -972,10 +972,16 @@ class CoreActivity : ComponentActivity() {
         if (testSaves || achievements != null) return
         val account = app.genkan.cheevos.RaAccounts(File(filesDir, app.genkan.cheevos.RaAccounts.FILE)).read() ?: return
         val consoleId = app.genkan.cheevos.RetroAchievements.consoleId(intent.getStringExtra(EXTRA_PLATFORM).orEmpty()) ?: return
+        // Through RAOfflineProxy when chosen and it runs; else RetroAchievements itself, said so.
+        val viaProxy = app.genkan.cheevos.RaSettings(this).viaProxy()
+        val host = if (viaProxy) app.genkan.cheevos.RaOfflineProxy.serverFor(app.genkan.cheevos.RaOfflineProxy.status(this)) else null
+        if (viaProxy && host == null) say("RAOfflineProxy isn't running: achievements go to RetroAchievements directly", NOTE_MS)
         val session = app.genkan.cheevos.AchievementsSession(
             account, consoleId,
             app.genkan.cheevos.RetroAchievements.userAgent(app.genkan.BuildConfig.VERSION_NAME, android.os.Build.VERSION.RELEASE),
             say = { text -> runOnUiThread { say(text, NOTE_MS) } },
+            host = host,
+            cache = app.genkan.cheevos.RetroAchievements.cacheFile(filesDir, romId),
         )
         achievements = session
         lifecycleScope.launch(Dispatchers.IO) {
