@@ -20,6 +20,25 @@ object GameSettings {
     /** The key of the renderer's row, which GameGraphics keeps rather than OptionPins. */
     const val GRAPHICS = "graphics"
 
+    /** A game button's row key: "button:" and its key code (ButtonMap). */
+    const val BUTTON = "button:"
+
+    /**
+     * A game's button rows: each of its console's game buttons and the device button that presses
+     * it, from the game's own map, else its console's, else the device's own after the layout.
+     */
+    fun buttonRows(platform: String, aOnRight: Boolean, console: Map<Int, Int>?, game: Map<Int, Int>?): List<SettingRow> {
+        val map = ButtonMap.effective(game ?: console ?: emptyMap(), aOnRight)
+        val source = when {
+            game != null -> SettingSource.GAME
+            console != null -> SettingSource.CONSOLE
+            else -> SettingSource.DEFAULT
+        }
+        return ButtonMap.buttonsOf(platform).map { button ->
+            SettingRow("$BUTTON$button", "Button ${ButtonMap.label(button)}", "the device's ${ButtonMap.label(map.getValue(button))}", source)
+        }
+    }
+
     /** The key of the row choosing what plays the game (GamePlayers): a built-in core or the app. */
     const val PLAYS_WITH = "plays_with"
 

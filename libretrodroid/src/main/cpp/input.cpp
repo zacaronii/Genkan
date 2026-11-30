@@ -105,9 +105,15 @@ int16_t Input::getInputState(unsigned port, unsigned device, unsigned index, uns
                         default:
                             return 0;
                     }
-                // Genkan: a button's pressure (DualShock 2 cores read buttons so): full while it's down.
-                case RETRO_DEVICE_INDEX_ANALOG_BUTTON:
+                // Genkan: a button's pressure (DualShock 2 cores read buttons so; a GameCube's L and R
+                // are analog): the analog triggers' own depth for L2 and R2 when the pad has them,
+                // else full while the button is down.
+                case RETRO_DEVICE_INDEX_ANALOG_BUTTON: {
+                    float depth = id == RETRO_DEVICE_ID_JOYPAD_L2 ? pads[port].triggerLeft
+                        : id == RETRO_DEVICE_ID_JOYPAD_R2 ? pads[port].triggerRight : 0;
+                    if (depth > 0) return (int16_t) (fminf(depth, 1.0f) * MAX_RANGE_MOTION);
                     return getInputState(port, RETRO_DEVICE_JOYPAD, 0, id) ? MAX_RANGE_MOTION : 0;
+                }
                 default:
                     return 0;
             }
@@ -218,6 +224,11 @@ void Input::onMotionEvent(int port, int motionSource, float xAxis, float yAxis) 
 
         case Input::MOTION_SOURCE_POINTER:
             pads[port].pointer.touch(xAxis, yAxis, keepPointer);
+            break;
+
+        case Input::MOTION_SOURCE_TRIGGERS:
+            pads[port].triggerLeft = xAxis;
+            pads[port].triggerRight = yAxis;
             break;
     }
 }

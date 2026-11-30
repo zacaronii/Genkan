@@ -76,6 +76,12 @@ data class OwnSettings(val romId: Long, val title: String, val summary: String)
 data class ConsoleOption(val key: String, val label: String, val value: String, val set: Boolean)
 
 /**
+ * A console's buttons in the built-in player: whether its stick presses the D-pad (and whether
+ * that's its default), and each game button's device button ([moved]: the console has a map).
+ */
+data class ConsoleButtons(val stickAsDpad: Boolean, val stickDefault: Boolean, val rows: List<Pair<Int, Int>>, val moved: Boolean)
+
+/**
  * One console's page of settings (Settings › Consoles): its look, its sound, its face buttons, what
  * plays it where there's a choice, and where its text comes from. The settings are kept where
  * they always were (ScreenLooks, PlayerSettings); only the page is new.
@@ -88,7 +94,50 @@ class ConsoleViewModel @Inject constructor(
     private val graphics: GameGraphics,
     private val database: LibraryDatabase,
     private val pins: app.genkan.core.OptionPins,
+    private val buttonMaps: app.genkan.core.ButtonMaps,
 ) : ViewModel() {
+
+    /** The console's buttons, for one the built-in player plays; null otherwise. */
+    val buttons: StateFlow<ConsoleButtons?> by lazy { buttonsFlow() }
+
+    private fun buttonsFlow(): StateFlow<ConsoleButtons?> = combine(console, buttonMaps.changes, player.stickDpadFlipped, player.faceSwapped) { platform, _, _, _ -> platform }
+        .mapLatest { platform ->
+            val core = CoreCatalog.forPlatform(platform) ?: return@mapLatest null
+            withContext(Dispatchers.IO) {
+                val aOnRight = player.aOnRight(platform)
+                val own = buttonMaps.console(platform)
+                val map = app.genkan.core.ButtonMap.effective(own.orEmpty(), aOnRight)
+                val stick = player.stickAsDpad(platform, core.dpadOnly)
+                ConsoleButtons(
+                    stickAsDpad = stick,
+                    stickDefault = stick == core.dpadOnly,
+                    rows = app.genkan.core.ButtonMap.buttonsOf(platform).map { it to map.getValue(it) },
+                    moved = own != null,
+                )
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    fun toggleStickDpad() {
+        val platform = console.value
+        viewModelScope.launch { player.toggleStickDpad(platform) }
+    }
+
+    /** Moves one of the console's game buttons to the next device button (swapping with the one that had it). */
+    fun pressButton(game: Int) {
+        val platform = console.value
+        viewModelScope.launch(Dispatchers.IO) {
+            val aOnRight = player.aOnRight(platform)
+            val next = app.genkan.core.ButtonMap.next(app.genkan.core.ButtonMap.effective(buttonMaps.console(platform).orEmpty(), aOnRight), game)
+            buttonMaps.setConsole(platform, next.takeUnless { app.genkan.core.ButtonMap.isDefault(it, aOnRight) })
+        }
+    }
+
+    /** Puts the console's buttons back as the device's. */
+    fun resetButtons() {
+        val platform = console.value
+        viewModelScope.launch(Dispatchers.IO) { buttonMaps.setConsole(platform, null) }
+    }
 
     private val _console = MutableStateFlow(LOOK_CONSOLES.first().first)
     /** The console the page shows, by platform slug. */
@@ -221,6 +270,7 @@ fun ConsoleScreen(viewModel: ConsoleViewModel, state: SetupState, onAction: (Set
     val coreChoice by viewModel.coreChoice.collectAsStateWithLifecycle()
     val ownSettings by viewModel.ownSettings.collectAsStateWithLifecycle()
     val options by viewModel.options.collectAsStateWithLifecycle()
+    val buttons by viewModel.buttons.collectAsStateWithLifecycle()
     // The view model is the activity's: a list left open (Start out of settings) mustn't greet the next visit.
     DisposableEffect(Unit) { onDispose { viewModel.closePicker() } }
     ConsoleContent(
@@ -234,6 +284,7 @@ fun ConsoleScreen(viewModel: ConsoleViewModel, state: SetupState, onAction: (Set
         text = consoleText(platform, state), onAction = onAction,
         ownSettings = ownSettings, onResetSettings = viewModel::resetSettings,
         options = options, onPressOption = viewModel::pressOption,
+        buttons = buttons, onToggleStickDpad = viewModel::toggleStickDpad, onPressButton = viewModel::pressButton, onResetButtons = viewModel::resetButtons,
     )
 }
 
@@ -262,6 +313,11 @@ fun ConsoleContent(
     /** The console's offered core options (none until measured on the device). */
     options: List<ConsoleOption> = emptyList(),
     onPressOption: (String) -> Unit = {},
+    /** The console's buttons in the built-in player, or null for a console it doesn't play. */
+    buttons: ConsoleButtons? = null,
+    onToggleStickDpad: () -> Unit = {},
+    onPressButton: (Int) -> Unit = {},
+    onResetButtons: () -> Unit = {},
 ) {
     val name = consoleName(platform)
     if (picking) {
@@ -301,6 +357,29 @@ fun ConsoleContent(
             ActionRow("Swap A/B and X/Y: ${if (faceSwapped) "swapped" else "as the device"}", focused = null, onClick = onToggleFaceSwap)
             playsWith?.let { ActionRow("Plays with: ${it.label}", focused = null, onClick = onCyclePlaysWith) }
             text?.let { ActionRow("Text: ${if (it.on) it.from else "OCR"}", focused = null, onClick = { onAction(it.action) }) }
+        }
+        buttons?.let { b ->
+            Text("Buttons", style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
+            Text(
+                "In the built-in player. A press moves a button to the device's next one, swapping with the button that had it; a game can have its own in its settings.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ActionRow(
+                    "Stick as D-pad: ${if (b.stickAsDpad) "on" else "off"}${if (b.stickDefault) " (default)" else ""}",
+                    focused = null,
+                    onClick = onToggleStickDpad,
+                )
+                b.rows.forEach { (game, device) ->
+                    ActionRow(
+                        "${app.genkan.core.ButtonMap.label(game)}: the device's ${app.genkan.core.ButtonMap.label(device)}",
+                        focused = null,
+                        onClick = { onPressButton(game) },
+                    )
+                }
+                if (b.moved) ActionRow("Put the buttons back as the device's", focused = null, onClick = onResetButtons)
+            }
         }
         if (options.isNotEmpty()) {
             Text("Speed and picture", style = MaterialTheme.typography.titleMedium, color = colors.onSurface)

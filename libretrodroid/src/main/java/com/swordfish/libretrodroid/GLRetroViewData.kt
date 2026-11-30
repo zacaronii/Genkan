@@ -45,6 +45,8 @@ class GLRetroViewData(context: Context) {
      * D-pad presses made of them (see StickMotion).
      */
     var sticksOnly: Boolean = false
+    /** Genkan: the left stick also presses the D-pad (a console whose own pad has no stick). */
+    var stickAsDpad: Boolean = false
     /** Genkan: the core may draw with Vulkan, shown through GL (libretrodroid's vulkanbridge.h). */
     var vulkan: Boolean = false
     /** Genkan: a Vulkan failure to force (LibretroDroid.offerVulkan), to see the way back to GL. */

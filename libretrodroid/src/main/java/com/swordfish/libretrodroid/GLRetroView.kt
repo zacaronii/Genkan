@@ -319,8 +319,12 @@ class GLRetroView(
                         event.getAxisValue(MotionEvent.AXIS_HAT_X), event.getAxisValue(MotionEvent.AXIS_HAT_Y),
                         event.getAxisValue(MotionEvent.AXIS_X), event.getAxisValue(MotionEvent.AXIS_Y),
                         event.getAxisValue(MotionEvent.AXIS_Z), event.getAxisValue(MotionEvent.AXIS_RZ),
+                        stickAsDpad = data.stickAsDpad,
+                        // A pad reports its triggers as one pair or the other (the Thor's: brake and gas).
+                        triggerL = maxOf(event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_BRAKE)),
+                        triggerR = maxOf(event.getAxisValue(MotionEvent.AXIS_RTRIGGER), event.getAxisValue(MotionEvent.AXIS_GAS)),
                     ).forEach { sendMotionEvent(it.source, it.x, it.y, port) }
-                    if (StickMotion.handled(data.sticksOnly)) return true
+                    if (StickMotion.handled(data.sticksOnly, data.stickAsDpad)) return true
                 }
             }
         }
