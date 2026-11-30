@@ -17,48 +17,45 @@ class HintsTest {
     private fun List<ButtonHint>.text() = joinToString(" | ") { h -> h.buttons.joinToString("/") { it.label } + " " + h.action }
 
     @Test
-    fun a_game_that_would_download_never_says_play() {
-        assertEquals("A Download | R2 Favourite | B Back", Hints.library(game, null, onGames = true, emulatorFor = emulator).text())
-        assertEquals(
-            "A Play in DuckStation | X Delete | R2 Favourite | B Back",
-            Hints.library(game, download(DownloadState.INSTALLED), onGames = true, emulatorFor = emulator).text(),
-        )
-        assertEquals("A Cancel | R2 Favourite | B Back", Hints.library(game, download(DownloadState.RUNNING), onGames = true, emulatorFor = emulator).text())
-        assertEquals("A Retry | R2 Favourite | B Back", Hints.library(game, download(DownloadState.FAILED), onGames = true, emulatorFor = emulator).text())
+    fun the_library_shows_its_few_essentials_and_a_in_a_word() {
+        val nav = "▲▼ Console | ◀▶ Game"
+        assertEquals("$nav | X Favourite | Select Sort & view | A Download", Hints.library(game, null, emulator).text())
+        assertEquals("$nav | X Favourite | Select Sort & view | A Play", Hints.library(game, download(DownloadState.INSTALLED), emulator).text())
+        assertEquals("$nav | X Favourite | Select Sort & view | A Cancel", Hints.library(game, download(DownloadState.RUNNING), emulator).text())
+        assertEquals("$nav | X Favourite | Select Sort & view | A Retry", Hints.library(game, download(DownloadState.FAILED), emulator).text())
     }
 
     @Test
-    fun without_an_emulator_a_has_no_hint_but_delete_stays() {
-        assertEquals("X Delete | R2 Favourite | B Back", Hints.library(game, download(DownloadState.INSTALLED), onGames = true, emulatorFor = none).text())
+    fun without_an_emulator_a_has_no_hint() {
+        assertEquals("▲▼ Console | ◀▶ Game | X Favourite | Select Sort & view", Hints.library(game, download(DownloadState.INSTALLED), none).text())
     }
 
     @Test
-    fun on_the_console_strip_a_chooses() {
-        assertEquals("A Choose", Hints.library(game, download(DownloadState.INSTALLED), onGames = false, emulatorFor = emulator).text())
-        assertEquals("", Hints.library(null, null, onGames = false, emulatorFor = emulator).text())
+    fun an_empty_console_keeps_the_way_around() {
+        assertEquals("▲▼ Console | ◀▶ Game | Select Sort & view", Hints.library(null, null, emulator).text())
     }
 
     @Test
-    fun sync_and_settings_work_anywhere_in_the_library() {
-        assertEquals("L2 Sort | Y Sync | Start Settings", Hints.libraryAnywhere().text())
-        assertEquals("L3 Downloaded", listOf(Hints.downloadedFilter(false)).text())
-        assertEquals("L3 All games", listOf(Hints.downloadedFilter(true)).text())
-        // After a failed sync both stay: retry, or fix the server in settings.
-        assertEquals("L2 Sort | Y Retry | Start Settings", Hints.libraryAnywhere(failed = true).text())
+    fun x_marks_or_unmarks_a_favourite() {
+        assertEquals("▲▼ Console | ◀▶ Game | X Unfavourite | Select Sort & view | A Download", Hints.library(game, null, emulator, favourite = true).text())
     }
 
     @Test
-    fun r2_marks_or_unmarks_a_favourite() {
-        assertEquals(
-            "A Download | R2 Unfavourite | B Back",
-            Hints.library(game, null, onGames = true, emulatorFor = emulator, favourite = true).text(),
-        )
-    }
-
-    @Test
-    fun local_games_open_and_have_nothing_to_delete() {
+    fun local_games_open_and_have_no_favourite() {
         val app = game.copy(platformId = LocalShelves.APPS_ID, platformSlug = LocalShelves.APPS_SLUG)
-        assertEquals("A Open | B Back", Hints.library(app, null, onGames = true, emulatorFor = emulator).text())
+        assertEquals("▲▼ Console | ◀▶ Game | Select Sort & view | A Open", Hints.library(app, null, emulator).text())
+        val pc = game.copy(platformId = LocalShelves.PC_ID, platformSlug = LocalShelves.PC_SLUG)
+        assertEquals("▲▼ Console | ◀▶ Game | Select Sort & view | A Play", Hints.library(pc, null, emulator).text())
+    }
+
+    @Test
+    fun the_grid_says_l1_and_r1_change_console() {
+        assertEquals("L1/R1 Console | X Favourite | Select Sort & view | A Download", Hints.library(game, null, emulator, grid = true).text())
+    }
+
+    @Test
+    fun the_sort_and_view_panel_closes_with_b_or_select() {
+        assertEquals("A Change | B/Select Close", Hints.orderPanel.text())
     }
 
     @Test
@@ -80,13 +77,5 @@ class HintsTest {
             "A Turn on | L1/R1 Move up / down | X Remove (press again) | B Back",
             Hints.dictionaries(onImport = false, enabled = false, removalArmed = true).text(),
         )
-    }
-
-    @Test
-    fun `R3 turns a box that has a back, and says which way`() {
-        val game = FakeData.psxGames.first()
-        assertEquals("A Download | R2 Favourite | R3 Box back | B Back", Hints.library(game, null, onGames = true, emulatorFor = { "DuckStation" }, canTurn = true).text())
-        assertEquals("A Download | R2 Favourite | R3 Box front | B Back", Hints.library(game, null, onGames = true, emulatorFor = { "DuckStation" }, canTurn = true, turned = true).text())
-        assertEquals("A Download | R2 Favourite | B Back", Hints.library(game, null, onGames = true, emulatorFor = { "DuckStation" }).text())
     }
 }

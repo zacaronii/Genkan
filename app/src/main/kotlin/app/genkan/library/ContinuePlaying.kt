@@ -53,23 +53,12 @@ object ContinuePlaying {
         // on whichever console happened to be there a moment ago.
         if (!moved) {
             val shelf = after.indexOfFirst { it.id == ID }
-            return if (shelf >= 0) LibraryFocus(pane = LibraryPane.GAMES, platformIndex = shelf, gameIndex = 0) else LibraryFocus()
+            return if (shelf >= 0) LibraryFocus(platformIndex = shelf, gameIndex = 0) else LibraryFocus()
         }
         val id = before.getOrNull(focus.platformIndex)?.id
         val index = after.indexOfFirst { it.id == id }
         if (index == focus.platformIndex) return focus
         if (index >= 0) return focus.copy(platformIndex = index)
-        return LibraryFocus(pane = LibraryPane.PLATFORMS, platformIndex = focus.platformIndex.coerceIn(0, (after.size - 1).coerceAtLeast(0)))
-    }
-
-    /**
-     * Where the focus goes on this shelf when its order changes: to the same game, which after a
-     * play is the first; to the nearest place when that game has left the shelf.
-     */
-    fun keepGame(index: Int, before: List<GameEntity>, after: List<GameEntity>): Int {
-        if (after.isEmpty()) return 0
-        val id = before.getOrNull(index)?.id
-        val now = after.indexOfFirst { it.id == id }
-        return if (now >= 0) now else index.coerceIn(0, after.size - 1)
+        return LibraryFocus(platformIndex = focus.platformIndex.coerceIn(0, (after.size - 1).coerceAtLeast(0)))
     }
 }

@@ -53,11 +53,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 import app.genkan.library.GameEntity
 import app.genkan.library.LibraryDao
 import app.genkan.library.LibraryFocus
-import app.genkan.library.FocusKeeper
+import app.genkan.library.FocusMemory
 import app.genkan.library.LibraryNavigator
 import app.genkan.library.LibraryOrder
 import app.genkan.library.OrderPanel
-import app.genkan.library.LibraryPane
 import app.genkan.library.LibrarySync
 import app.genkan.library.LibraryView
 import app.genkan.library.LibraryViewSettings
@@ -255,10 +254,9 @@ class LibraryViewModel @Inject constructor(
     val events: SharedFlow<LibraryEvent> = _events.asSharedFlow()
 
     private val _notice = MutableStateFlow<String?>(null)
-    /** A short message under the title, e.g. the delete confirmation. Clears itself. */
+    /** A short message under the title, e.g. a favourite marked. Clears itself. */
     val notice: StateFlow<String?> = _notice.asStateFlow()
     private var noticeJob: Job? = null
-    private var deleteArmedFor: Long? = null
 
     /** Set by the activity: whether Genkan may write to shared storage. */
     var hasStorageAccess: () -> Boolean = { true }
@@ -367,8 +365,8 @@ class LibraryViewModel @Inject constructor(
     /** The bottom screen's next focus, and whether a held key's repeat moved it. */
     private data class FollowedFocus(val focus: FocusedGame.Focus?, val repeat: Boolean)
 
-    /** The game the focus stays on while a new order rearranges a console's shelf. */
-    private val keeper = FocusKeeper()
+    /** The game the focus is on in each console, so it comes back there and follows its game as the list changes. */
+    private val memory = FocusMemory()
 
     /**
      * The selected shelf's games, with the shelf they are of. Switching shelves keeps the last
@@ -394,11 +392,17 @@ class LibraryViewModel @Inject constructor(
 
     init {
         viewModelScope.launch { sessionTracker.ended.collect(::onPlayEnded) }
-        // A new sort or filter moves the games: the focus stays on the one it was on, if shown.
+        // The focused console's games arrive or change (its first load, a sync, a sort or filter,
+        // a download or play finishing): the focus goes to the game it was last on there, or
+        // stays near its place when that game has gone.
         viewModelScope.launch {
-            games.collect { list ->
-                val index = keeper.place(list) ?: return@collect
-                _focus.update { it.copy(gameIndex = index) }
+            shelf.collect { (id, list) ->
+                if (id == null || id != platforms.value.getOrNull(_focus.value.platformIndex)?.id) return@collect
+                _focus.update { focus ->
+                    val index = memory.place(id, list, focus.gameIndex)
+                    memory.note(id, list, index)
+                    if (index == focus.gameIndex) focus else focus.copy(gameIndex = index)
+                }
             }
         }
         // The strip changes under the focus: "Continue playing" appears, a local shelf loads.
@@ -407,19 +411,6 @@ class LibraryViewModel @Inject constructor(
             platforms.collect { after ->
                 _focus.update { ContinuePlaying.refocus(it, before, after, moved) }
                 before = after
-            }
-        }
-        // A play moves its game to the front of "Continue playing", and marking or unmarking a
-        // favourite changes "Favourites": the focus stays on its game, or the nearest place.
-        for ((shelf, list) in listOf(ContinuePlaying.ID to recent, Favourites.ID to favourites)) {
-            viewModelScope.launch {
-                var before = emptyList<GameEntity>()
-                list.collect { after ->
-                    if (platforms.value.getOrNull(_focus.value.platformIndex)?.id == shelf) {
-                        _focus.update { it.copy(gameIndex = ContinuePlaying.keepGame(it.gameIndex, before, after)) }
-                    }
-                    before = after
-                }
             }
         }
         refreshLocal()
@@ -453,7 +444,7 @@ class LibraryViewModel @Inject constructor(
         }
         // A turned box turns back when the focus moves (or the shelf changes).
         viewModelScope.launch {
-            _focus.map { Triple(it.platformIndex, it.gameIndex, it.pane) }.distinctUntilChanged().collect { _turnedId.value = BoxTurn.onFocusMoved() }
+            _focus.map { it.platformIndex to it.gameIndex }.distinctUntilChanged().collect { _turnedId.value = BoxTurn.onFocusMoved() }
         }
         // The artwork around the focused game: ahead of it while it moves, all the shelf shows
         // once it rests.
@@ -522,76 +513,70 @@ class LibraryViewModel @Inject constructor(
         // The "Sort & filter" panel has the pad while it is open, the app drawer likewise.
         _orderPanel.value?.let { row -> return onOrderPanelKey(row, key, repeatCount) }
         if (_drawerOpen.value) return onDrawerKey(key, repeatCount)
-        // The pad's B on the console strip, where it does nothing else, opens the app drawer.
-        if (AppDrawer.opens(onStrip = _focus.value.pane == LibraryPane.PLATFORMS, key, repeatCount, fromBack)) {
+        // The pad's B, which has nothing to go back to here, opens the app drawer.
+        if (AppDrawer.opens(key, repeatCount, fromBack)) {
             openDrawer()
-            return true
-        }
-        if (key == PadKey.L2) {
-            if (repeatCount == 0) _orderPanel.value = 0
             return true
         }
         if (key == PadKey.Y) {
             sync(); return true
         }
-        // The right stick's click turns the focused game's full box round, to its back and again.
-        if (key == PadKey.R3) {
-            val game = games.value.getOrNull(_focus.value.gameIndex).takeIf { _focus.value.pane == LibraryPane.GAMES }
-            if (repeatCount == 0) _turnedId.value = BoxTurn.onR3(_turnedId.value, game, fullBox.value)
-            return true
-        }
-        // The left stick's click flips "Downloaded only", the panel's filter, without opening it.
-        if (key == PadKey.L3) {
-            if (repeatCount == 0) {
-                val on = !order.value.downloadedOnly
-                setOrder(order.value.copy(downloadedOnly = on))
-                // A click is easy to make by accident while pushing the stick: say what happened.
-                show(if (on) "Downloaded only · L3: all games" else "All games")
-            }
-            return true
-        }
         if (key == PadKey.SELECT) {
-            // Select closes a lingering emulator when one is offered; otherwise it switches view.
-            if (lingering != null) closeLingering() else if (repeatCount == 0) toggleView()
+            // Select closes a lingering emulator when one is offered; otherwise it opens "Sort & view".
+            if (lingering != null) closeLingering() else if (repeatCount == 0) _orderPanel.value = 0
             return true
         }
-        val focusedGame = games.value.getOrNull(_focus.value.gameIndex).takeIf { _focus.value.pane == LibraryPane.GAMES }
+        val focusedGame = games.value.getOrNull(_focus.value.gameIndex)
         if (focusedGame != null && key == PadKey.A) {
             primaryAction(focusedGame); return true
         }
-        if (focusedGame != null && key == PadKey.X) {
-            deleteAction(focusedGame); return true
-        }
-        if (key == PadKey.R2) {
-            // Only on a RomM game; on the console strip R2 does nothing, and the hints don't offer it.
+        if (key == PadKey.X) {
+            // Only on a RomM game; the hints don't offer it on an app or PC game.
             val game = focusedGame?.takeIf(Favourites::canMark) ?: return false
-            toggleFavourite(game)
+            if (repeatCount == 0) toggleFavourite(game)
             return true
         }
         val next = LibraryNavigator.onKey(_focus.value, key, platforms.value.size, games.value.size, columns, view.value, repeatCount)
             ?: return false
-        moved = true
-        // Said with the focus it led to, so the details can tell a held D-pad's repeat from a press.
-        keyStep.value = KeyStep(next, repeat = repeatCount > 0)
-        _focus.value = next
+        moveTo(next, repeat = repeatCount > 0)
         return true
     }
 
-    fun selectPlatform(index: Int) {
+    /**
+     * The focus to [next], by a key ([repeat] when a held key's repeat moved it) or a tap. Within
+     * a console the game is remembered there; a new console's game is placed once its games are
+     * in (the shelf's collector).
+     */
+    private fun moveTo(next: LibraryFocus, repeat: Boolean = false) {
         moved = true
-        keeper.drop()
-        _focus.update {
-            if (it.platformIndex == index) it.copy(pane = LibraryPane.PLATFORMS)
-            else LibraryFocus(pane = LibraryPane.PLATFORMS, platformIndex = index)
-        }
+        // Said with the focus it led to, so the details can tell a held D-pad's repeat from a press.
+        keyStep.value = KeyStep(next, repeat = repeat)
+        _focus.value = next
+        val id = platforms.value.getOrNull(next.platformIndex)?.id ?: return
+        if (shelf.value.platformId == id) memory.note(id, shelf.value.games, next.gameIndex)
+    }
+
+    /**
+     * The right stick pushed left or right (StickTurn): the focused game's full box turns round,
+     * to its back and again.
+     */
+    fun turnBox() {
+        // Not under a panel, the drawer or the insert animation, where the box isn't what's in hand.
+        if (_orderPanel.value != null || _drawerOpen.value || _insert.value != null || view.value != LibraryView.SHELF) return
+        val game = games.value.getOrNull(_focus.value.gameIndex)
+        _turnedId.value = BoxTurn.onR3(_turnedId.value, game, fullBox.value)
+    }
+
+    /** A tap on a console: it becomes the focused one, on the game it was last on. */
+    fun selectPlatform(index: Int) {
+        if (index == _focus.value.platformIndex) return
+        moveTo(LibraryFocus(platformIndex = index, gameIndex = 0))
     }
 
     /** A tap on a game focuses it; a tap on the focused game acts like A. */
     fun selectGame(index: Int) {
-        moved = true
-        keeper.drop()
-        val wasFocused = _focus.value.pane == LibraryPane.GAMES && _focus.value.gameIndex == index
-        _focus.update { it.copy(pane = LibraryPane.GAMES, gameIndex = index) }
+        val wasFocused = _focus.value.gameIndex == index
+        moveTo(_focus.value.copy(gameIndex = index))
         if (wasFocused) games.value.getOrNull(index)?.let(::primaryAction)
     }
 
@@ -727,37 +712,39 @@ class LibraryViewModel @Inject constructor(
     }
 
     /**
-     * Up and down pick a row (and may repeat: they stop at the ends); left, right and A change it
-     * once per press, so a held button doesn't race through the sorts; B or L2 closes; every
-     * other key waits.
+     * Up and down pick a row (wrapping on a fresh press, stopping at the ends when held); left,
+     * right and A change it once per press, so a held button doesn't race through the sorts (on
+     * the View row, any of them switches shelf and grid); B or Select closes; every other key waits.
      */
     private fun onOrderPanelKey(row: Int, key: PadKey, repeatCount: Int): Boolean {
         val fresh = repeatCount == 0
         when (key) {
             PadKey.UP -> _orderPanel.value = Wrap.step(row, OrderPanel.ROWS, -1, repeatCount)
             PadKey.DOWN -> _orderPanel.value = Wrap.step(row, OrderPanel.ROWS, 1, repeatCount)
-            PadKey.LEFT -> if (fresh) setOrder(OrderPanel.change(order.value, row, -1))
-            PadKey.RIGHT, PadKey.A -> if (fresh) setOrder(OrderPanel.change(order.value, row, 1))
-            PadKey.B, PadKey.L2 -> if (fresh) closeOrderPanel()
+            PadKey.LEFT -> if (fresh) changeOrderRow(row, -1)
+            PadKey.RIGHT, PadKey.A -> if (fresh) changeOrderRow(row, 1)
+            PadKey.B, PadKey.SELECT -> if (fresh) closeOrderPanel()
             else -> Unit
         }
         return true
     }
 
-    /** Opens or closes the "Sort & filter" panel (a tap on its Close, or L2). */
+    /** A change on the "Sort & view" panel's [row]: the sort or the filter, or on [OrderPanel.VIEW] the view. */
+    fun changeOrderRow(row: Int, step: Int) {
+        if (row == OrderPanel.VIEW) toggleView() else setOrder(OrderPanel.change(order.value, row, step))
+    }
+
+    /** Opens or closes the "Sort & view" panel (Select, or a tap on its Close). */
     fun toggleOrderPanel() {
         if (_orderPanel.value == null) _orderPanel.value = 0 else closeOrderPanel()
     }
 
     private fun closeOrderPanel() {
         _orderPanel.value = null
-        keeper.drop()
     }
 
+    /** A new sort or filter: the shelf rearranges, and the focus follows its game (FocusMemory). */
     fun setOrder(next: LibraryOrder) {
-        // Only a console's shelf is rearranged; the others keep their own order.
-        val shelf = platforms.value.getOrNull(_focus.value.platformIndex)?.id ?: 0
-        keeper.keep(games.value.getOrNull(_focus.value.gameIndex)?.id?.takeIf { shelf > 0 })
         viewModelScope.launch { viewSettings.setOrder(next) }
     }
 
@@ -766,18 +753,6 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch {
             val marked = favouriteDao.toggle(game.id, System.currentTimeMillis())
             show(if (marked) "Added ${game.name} to favourites" else "Removed ${game.name} from favourites")
-        }
-    }
-
-    private fun deleteAction(game: GameEntity) {
-        if (downloads.value[game.id]?.state != DownloadState.INSTALLED) return
-        if (deleteArmedFor == game.id) {
-            deleteArmedFor = null
-            downloadQueue.delete(game.id)
-            show("Deleted ${game.name}")
-        } else {
-            deleteArmedFor = game.id
-            show("Press X again to delete ${game.name} from this device")
         }
     }
 
@@ -811,7 +786,6 @@ class LibraryViewModel @Inject constructor(
         noticeJob = viewModelScope.launch {
             delay(NOTICE_MS)
             _notice.value = null
-            deleteArmedFor = null
         }
     }
 

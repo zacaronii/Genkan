@@ -25,7 +25,6 @@ import app.genkan.library.GameEntity
 import app.genkan.library.LibraryFocus
 import app.genkan.library.LibraryOrder
 import app.genkan.library.LibrarySort
-import app.genkan.library.LibraryPane
 import app.genkan.library.LibraryView
 import app.genkan.anki.AnkiStatus
 import app.genkan.library.PlatformEntity
@@ -145,7 +144,7 @@ class ScreenshotTest {
     fun shelfDownloadedOnly() = shoot("shelf_downloaded_only", TOP_PIXELS) {
         library(
             LibraryView.SHELF, platformIndex = 1, FakeData.psxGames.subList(2, 5), gameIndex = 1, staticMedia = true,
-            order = LibraryOrder(downloadedOnly = true), pane = LibraryPane.PLATFORMS,
+            order = LibraryOrder(downloadedOnly = true),
         )
     }
 
@@ -362,7 +361,6 @@ class ScreenshotTest {
         insertProgress: Float? = null,
         order: LibraryOrder = LibraryOrder(),
         orderPanel: Int? = null,
-        pane: LibraryPane = LibraryPane.GAMES,
         platforms: List<PlatformEntity> = FakeData.platforms,
         turn: ShelfTurn = ShelfTurn(),
     ) {
@@ -370,7 +368,7 @@ class ScreenshotTest {
             view = view,
             platforms = platforms,
             games = games,
-            focus = LibraryFocus(pane = pane, platformIndex = platformIndex, gameIndex = gameIndex),
+            focus = LibraryFocus(platformIndex = platformIndex, gameIndex = gameIndex),
             sync = SyncStatus.Done(games = 64),
             downloads = FakeData.downloads,
             notice = null,
