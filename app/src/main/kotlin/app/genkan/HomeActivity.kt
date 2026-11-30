@@ -138,6 +138,7 @@ class HomeActivity : ComponentActivity() {
                         Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, "package:$packageName".toUri())
                     )
                     LibraryEvent.OpenSystemQuickSettings -> openSystemQuickSettings()
+                    LibraryEvent.OpenAndroidSettings -> openAndroidSettings()
                     LibraryEvent.NeedNotifications -> if (!askedForNotifications &&
                         checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                     ) {
@@ -270,6 +271,17 @@ class HomeActivity : ComponentActivity() {
      * bar service's own method, which EXPAND_STATUS_BAR allows; where that is refused, the library
      * says so.
      */
+    /**
+     * Android's own settings page, for what Genkan as Home leaves no other way to: Wi-Fi, developer
+     * options (wireless debugging) and the rest. Settings and the quick settings both open it.
+     */
+    private fun openAndroidSettings() {
+        val opened = runCatching {
+            startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.isSuccess
+        if (!opened) libraryViewModel.showNotice("Android's settings didn't open")
+    }
+
     @SuppressLint("WrongConstant")
     private fun openSystemQuickSettings() {
         val opened = runCatching {
@@ -394,6 +406,7 @@ class HomeActivity : ComponentActivity() {
                 viewModel.playerSettings.setLearning(!viewModel.playerSettings.learning.first())
             }
             SetupAction.HEADPHONES -> appViewModel.openPage(Screen.HEADPHONES)
+            SetupAction.ANDROID_SETTINGS -> openAndroidSettings()
             SetupAction.NOTICE -> appViewModel.openPage(Screen.NOTICE)
             SetupAction.TUNING_STEPS -> appViewModel.openPage(Screen.TUNING_STEPS)
             SetupAction.CLEAR_MANUALS -> if (viewModel.confirmed(action)) viewModel.clearManuals()

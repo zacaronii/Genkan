@@ -1,8 +1,8 @@
 package app.genkan.library
 
 /**
- * The quick settings (R3): the screen's brightness, the home screen's sounds and haptics, and a
- * way to AYN's own quick settings (performance, fan) in the system's panel. Pure, so the rows and
+ * The quick settings (R3): the screen's brightness, the home screen's sounds and haptics, a way
+ * to AYN's own quick settings (performance, fan) in the system's panel, and Android's settings. Pure, so the rows and
  * a brightness step are tested without a screen.
  */
 object QuickSettings {
@@ -12,6 +12,7 @@ object QuickSettings {
         UI_SOUNDS("UI sounds"),
         HAPTICS("Haptics"),
         AYN("AYN quick settings"),
+        ANDROID("Android settings"),
     }
 
     /** Android's brightness scale (Settings.System.SCREEN_BRIGHTNESS). */
