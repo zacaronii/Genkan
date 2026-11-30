@@ -59,6 +59,9 @@ object PauseMenu {
         } + Row("Back", action = Action.Back)
         Page.LOAD -> buildList {
             info.savedAt[SaveStates.RESUME]?.let { add(Row("Where you left off", "Saved ${clock(it)}", Action.Load(SaveStates.RESUME), SaveStates.RESUME)) }
+            // The two kept before it: a Start chosen by mistake left the long session here.
+            info.savedAt[SaveStates.RESUME_BEFORE]?.let { add(Row("Where you left off before", "Saved ${clock(it)}", Action.Load(SaveStates.RESUME_BEFORE), SaveStates.RESUME_BEFORE)) }
+            info.savedAt[SaveStates.RESUME_BEFORE_THAT]?.let { add(Row("Where you left off before that", "Saved ${clock(it)}", Action.Load(SaveStates.RESUME_BEFORE_THAT), SaveStates.RESUME_BEFORE_THAT)) }
             for (slot in 1..SaveStates.SLOTS) {
                 val at = info.savedAt[slot]
                 add(Row("Slot $slot", at?.let { "Saved ${clock(it)}" } ?: "Empty", Action.Load(slot), slot, enabled = at != null))

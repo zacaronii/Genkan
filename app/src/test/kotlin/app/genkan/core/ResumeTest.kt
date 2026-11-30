@@ -32,8 +32,64 @@ class ResumeTest {
         assertArrayEquals(byteArrayOf(8, 8), bytesOf(states.read(SaveStates.RESUME)))
         for ((file, bytes) in before) assertArrayEquals(file.name, bytes, file.readBytes())
         assertArrayEquals(byteArrayOf(1), bytesOf(states.read(1)))
-        // The one before is kept once, as its .bak.
-        assertTrue(File(states.file(SaveStates.RESUME).path + ".bak").isFile)
+        // The one before is kept, as the one before (three are).
+        assertArrayEquals(byteArrayOf(9, 9), bytesOf(states.read(SaveStates.RESUME_BEFORE)))
+        assertFalse(File(states.file(SaveStates.RESUME).path + ".bak").exists())
+    }
+
+    @Test
+    fun `the last three resume states are kept, newest first, the oldest let go`() {
+        val states = states()
+        (1..5).forEach { states.write(SaveStates.RESUME, byteArrayOf(it.toByte())) }
+        assertArrayEquals(byteArrayOf(5), bytesOf(states.read(SaveStates.RESUME)))
+        assertArrayEquals(byteArrayOf(4), bytesOf(states.read(SaveStates.RESUME_BEFORE)))
+        assertArrayEquals(byteArrayOf(3), bytesOf(states.read(SaveStates.RESUME_BEFORE_THAT)))
+        val names = File(folder.root, "states").list()!!.toSet()
+        assertEquals(setOf("resume.state.gz", "resume.1.state.gz", "resume.2.state.gz"), names)
+    }
+
+    @Test
+    fun `a resume state kept as a bak before is the one before, once`() {
+        val states = states()
+        states.write(SaveStates.RESUME, byteArrayOf(1))
+        states.file(SaveStates.RESUME).copyTo(File(states.file(SaveStates.RESUME).path + ".bak"))
+        states.write(SaveStates.RESUME, byteArrayOf(2))
+        assertArrayEquals(byteArrayOf(2), bytesOf(states.read(SaveStates.RESUME)))
+        assertArrayEquals(byteArrayOf(1), bytesOf(states.read(SaveStates.RESUME_BEFORE)))
+        assertFalse(File(states.file(SaveStates.RESUME).path + ".bak").exists())
+    }
+
+    @Test
+    fun `a resume write that fails leaves all three as they were`() {
+        val states = states()
+        (1..3).forEach { states.write(SaveStates.RESUME, byteArrayOf(it.toByte())) }
+        val parent = states.file(SaveStates.RESUME).parentFile!!
+        // Its folder can't be written: the new state can't be, and nothing is moved.
+        parent.setWritable(false)
+        try {
+            states.write(SaveStates.RESUME, byteArrayOf(4))
+            fail("the write should fail")
+        } catch (e: java.io.IOException) {
+            // expected
+        } finally {
+            parent.setWritable(true)
+        }
+        assertArrayEquals(byteArrayOf(3), bytesOf(states.read(SaveStates.RESUME)))
+        assertArrayEquals(byteArrayOf(2), bytesOf(states.read(SaveStates.RESUME_BEFORE)))
+        assertArrayEquals(byteArrayOf(1), bytesOf(states.read(SaveStates.RESUME_BEFORE_THAT)))
+    }
+
+    @Test
+    fun `the load page offers the resume states kept before the newest`() {
+        val rows = PauseMenu.rows(
+            PauseMenu.Page.LOAD,
+            PauseMenu.Info(savedAt = mapOf(SaveStates.RESUME to 3L, SaveStates.RESUME_BEFORE to 2L, SaveStates.RESUME_BEFORE_THAT to 1L)),
+        ) { "t$it" }
+        assertEquals(
+            listOf("Where you left off", "Where you left off before", "Where you left off before that"),
+            rows.take(3).map { it.label },
+        )
+        assertEquals(PauseMenu.Action.Load(SaveStates.RESUME_BEFORE_THAT), rows[2].action)
     }
 
     @Test
@@ -124,5 +180,19 @@ class ResumeTest {
         val scratch = TestSaves.redirect(File(folder.root, "test-saves"), "core", "42", real)
         assertTrue(TestSaves.prepare(real, scratch))
         assertEquals(at, SaveStates(scratch.statesDirectory, "core").savedAt(1))
+    }
+
+    @Test
+    fun `a test play carries all three of its resume states to the next`() {
+        val realStates = File(folder.root, "real/states").apply { mkdirs() }
+        val real = TestSaves.Paths(File(folder.root, "real/battery/game.srm"), File(folder.root, "real/saves"), realStates)
+        val scratch = TestSaves.redirect(File(folder.root, "test-saves"), "core", "42", real)
+        assertTrue(TestSaves.prepare(real, scratch))
+        val test = SaveStates(scratch.statesDirectory, "core")
+        (1..3).forEach { test.write(SaveStates.RESUME, byteArrayOf(it.toByte())) }
+        assertTrue(TestSaves.prepare(real, scratch))
+        assertArrayEquals(byteArrayOf(3), bytesOf(test.read(SaveStates.RESUME)))
+        assertArrayEquals(byteArrayOf(2), bytesOf(test.read(SaveStates.RESUME_BEFORE)))
+        assertArrayEquals(byteArrayOf(1), bytesOf(test.read(SaveStates.RESUME_BEFORE_THAT)))
     }
 }

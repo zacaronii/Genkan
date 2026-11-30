@@ -1260,6 +1260,8 @@ class CoreActivity : ComponentActivity() {
     private fun slotName(slot: Int) = when (slot) {
         SaveStates.BEFORE_LOAD -> "Before the last load"
         SaveStates.RESUME -> "Where you left off"
+        SaveStates.RESUME_BEFORE -> "Where you left off before"
+        SaveStates.RESUME_BEFORE_THAT -> "Where you left off before that"
         else -> "Slot $slot"
     }
 
@@ -1304,7 +1306,7 @@ class CoreActivity : ComponentActivity() {
 
     /** What the menu's rows say now: each state's time, fast-forward, the game's graphics and player choices. */
     private fun menuInfoNow(): PauseMenu.Info {
-        val slots = (1..SaveStates.SLOTS) + SaveStates.BEFORE_LOAD + SaveStates.RESUME
+        val slots = (1..SaveStates.SLOTS) + SaveStates.BEFORE_LOAD + SaveStates.RESUME + SaveStates.RESUME_BEFORE + SaveStates.RESUME_BEFORE_THAT
         val tuning = File(filesDir, "tuning")
         val graphics = core.renderers?.let { axis -> axis.renderer(GameGraphics(tuning).choice(romId))?.label ?: "Automatic" }
         val platform = intent.getStringExtra(EXTRA_PLATFORM).orEmpty()
