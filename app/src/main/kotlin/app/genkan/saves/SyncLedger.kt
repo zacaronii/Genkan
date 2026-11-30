@@ -1,0 +1,133 @@
+package app.genkan.saves
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.time.Instant
+
+/**
+ * Where a sync files a game's save and state in RomM: the real ones under the save's own emulator
+ * folder and Genkan's slot; a test play's (test mode, a device round) under [TEST] for both, from
+ * its scratch copies only, so it never meets the real save or the real slot.
+ */
+data class SyncScope(val test: Boolean) {
+    /** The save's emulator folder in RomM. */
+    fun emulator(real: String): String = if (test) TEST else real
+
+    /** The slot the save pairs on. */
+    val slot: String get() = if (test) TEST else SaveSync.SLOT
+
+    /** The emulator folder a built-in core's states are filed under. */
+    fun stateEmulator(coreId: String): String = if (test) TEST else "genkan-$coreId"
+
+    companion object {
+        const val TEST = "genkan-test"
+    }
+}
+
+/**
+ * What the sync remembers across restarts (files/save-sync.json): the games whose sync failed and
+ * wait to be tried again ([pending]), the conflicts waiting for the player's choice ([conflicts],
+ * when each was found), and, per game, the resume state's times when it was last in step with RomM
+ * ([stateMark]). Written whole, as Genkan's other small stores.
+ */
+class SyncLedger(private val file: File) {
+    data class StateMark(val serverUpdatedAt: Long, val localModified: Long)
+
+    @Synchronized fun pending(): Set<Long> = read().optJSONArray(PENDING).longs()
+
+    @Synchronized fun markPending(romId: Long, waiting: Boolean) = edit {
+        val set = it.optJSONArray(PENDING).longs().toMutableSet()
+        if (waiting) set += romId else set -= romId
+        it.put(PENDING, JSONArray(set.sorted()))
+    }
+
+    @Synchronized fun conflicts(): Map<Long, Long> = read().optJSONObject(CONFLICTS).longMap()
+
+    @Synchronized fun setConflict(romId: Long, at: Long?) = edit {
+        val all = it.optJSONObject(CONFLICTS) ?: JSONObject()
+        if (at == null) all.remove(romId.toString()) else all.put(romId.toString(), at)
+        it.put(CONFLICTS, all)
+    }
+
+    @Synchronized fun stateMark(romId: Long): StateMark? =
+        read().optJSONObject(STATES)?.optJSONObject(romId.toString())?.let { StateMark(it.optLong("server"), it.optLong("local")) }
+
+    @Synchronized fun setStateMark(romId: Long, mark: StateMark?) = edit {
+        val all = it.optJSONObject(STATES) ?: JSONObject()
+        if (mark == null) all.remove(romId.toString())
+        else all.put(romId.toString(), JSONObject().put("server", mark.serverUpdatedAt).put("local", mark.localModified))
+        it.put(STATES, all)
+    }
+
+    private fun read(): JSONObject = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
+
+    private fun edit(change: (JSONObject) -> Unit) {
+        val all = read()
+        change(all)
+        file.parentFile?.mkdirs()
+        val part = File(file.path + ".part")
+        part.writeText(all.toString())
+        if (!part.renameTo(file)) part.delete()
+    }
+
+    private fun JSONArray?.longs(): Set<Long> = this?.let { a -> (0 until a.length()).map { a.optLong(it) }.filter { it != 0L }.toSet() } ?: emptySet()
+
+    private fun JSONObject?.longMap(): Map<Long, Long> = this?.let { o ->
+        o.keys().asSequence().mapNotNull { k -> k.toLongOrNull()?.let { it to o.optLong(k) } }.toMap()
+    } ?: emptyMap()
+
+    companion object {
+        const val FILE = "save-sync.json"
+        private const val PENDING = "pending"
+        private const val CONFLICTS = "conflicts"
+        private const val STATES = "states"
+    }
+}
+
+/**
+ * What to do with a game's resume state against RomM's copy. Never an older copy over a newer one:
+ * a side that changed since the last sync ([mark]) goes to the other; both changed (or never synced
+ * and both there) keeps both: the device's stays, and is uploaded beside RomM's under its own name.
+ */
+object StateSync {
+    enum class Action { NOTHING, UPLOAD_NEW, UPLOAD_REPLACE, DOWNLOAD, KEEP_BOTH }
+
+    /** [local]: the device's state's modified time (null: none); [server]: RomM's updated time (null: none). */
+    fun decide(local: Long?, server: Long?, mark: SyncLedger.StateMark?, sameSize: Boolean = false): Action = when {
+        local == null && server == null -> Action.NOTHING
+        server == null -> Action.UPLOAD_NEW
+        local == null -> Action.DOWNLOAD
+        // Never synced from here (or the record lost), both there and the same size: the same state
+        // (RomM's states carry no hash; a gzip of other contents has the same size only by chance).
+        mark == null && sameSize -> Action.NOTHING
+        // Never synced from here, and both there: neither is known to be the other's later self.
+        mark == null -> Action.KEEP_BOTH
+        else -> {
+            val localChanged = local != mark.localModified
+            val serverChanged = server != mark.serverUpdatedAt
+            when {
+                !localChanged && !serverChanged -> Action.NOTHING
+                localChanged && !serverChanged -> Action.UPLOAD_REPLACE
+                !localChanged && serverChanged -> if (server > local) Action.DOWNLOAD else Action.NOTHING
+                else -> Action.KEEP_BOTH
+            }
+        }
+    }
+
+    /** RomM's time (ISO-8601) in milliseconds; null when it doesn't read. */
+    fun millis(iso: String?): Long? {
+        val text = iso?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        // RomM writes an offset (+00:00); Android's Instant.parse takes only a Z, so the offset
+        // form is read as such, and one with no zone as UTC.
+        return runCatching { java.time.OffsetDateTime.parse(text).toInstant().toEpochMilli() }.getOrNull()
+            ?: runCatching { Instant.parse(text).toEpochMilli() }.getOrNull()
+            ?: runCatching { java.time.LocalDateTime.parse(text).toInstant(java.time.ZoneOffset.UTC).toEpochMilli() }.getOrNull()
+    }
+
+    /** Whether RomM's save ([serverIso]) is older than the device's ([localModified]): then it mustn't replace it. */
+    fun olderThanLocal(serverIso: String?, localModified: Long?): Boolean {
+        val server = millis(serverIso) ?: return false
+        return localModified != null && server < localModified
+    }
+}

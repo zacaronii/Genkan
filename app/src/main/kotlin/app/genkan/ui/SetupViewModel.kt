@@ -113,6 +113,7 @@ class SetupViewModel @Inject constructor(
     private val ankiConnect: AnkiConnect,
     private val manuals: Manuals,
     val tuningStore: TuningStore,
+    private val saveSync: app.genkan.saves.SaveSync,
     private val logSaver: LogSaver,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
@@ -173,7 +174,7 @@ class SetupViewModel @Inject constructor(
         librarySettings.insertAnimation, librarySettings.fullBox, librarySettings.prefetchManuals,
         playerSettings.aOnRight, armsxText.enabled, yomikataCatalog.status, ankiMiner.status, readingLog.status,
         playerSettings.learning, looks.consoles, playerSettings.lowLatencyOff, playerSettings.faceSwapped, playerSettings.coreChoice,
-        ankiReach, storage, pressAgainArmed, tuningCount, logSaved,
+        ankiReach, storage, pressAgainArmed, tuningCount, logSaved, saveSync.counts,
     ) { v ->
         SetupState(
             status = v[0] as DualScreenStatus,
@@ -207,6 +208,7 @@ class SetupViewModel @Inject constructor(
             armed = v[25] as SetupAction?,
             tuningSteps = v[26] as Int,
             logSaved = v[27] as String?,
+            saveSync = v[28] as app.genkan.saves.SyncCounts,
         )
     }.stateIn(
         viewModelScope,

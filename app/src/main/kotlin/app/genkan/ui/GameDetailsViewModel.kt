@@ -120,7 +120,7 @@ class GameDetailsViewModel @Inject constructor(
     private val catalog: YomikataCatalog,
     private val playerSettings: PlayerSettings,
     private val screenLooks: ScreenLooks,
-    saveSync: SaveSync,
+    private val saveSyncRef: SaveSync,
     private val session: RomMSession,
     private val manuals: Manuals,
     private val steamStore: SteamStore,
@@ -162,7 +162,7 @@ class GameDetailsViewModel @Inject constructor(
                 // Reading and lookups are both kept per game key.
                 combine(readingDao.gameTotals("game:${game.id}"), gameLookups.totals("game:${game.id}")) { r, l -> r to l },
                 downloadQueue.downloads.map { it[game.id] },
-                saveSync.status.map { it[game.id] },
+                saveSyncRef.status.map { it[game.id] },
                 // Favourite, and how its text would be read (the cached catalog only, off the main thread).
                 combine(favouriteDao.ids().map { game.id in it }, textSourceOf(game), lookOf(game), tuningOf(game), settingsOf(game)) { f, t, l, n, g -> Extras(f, t, l, n, g) },
             ) { (p, st), r, d, s, f ->
@@ -391,6 +391,18 @@ class GameDetailsViewModel @Inject constructor(
     }
 
     /** Forgets the focused game's own step: it starts at the catalog's or its core's again. */
+    /**
+     * Settles the focused game's save conflict: [keepDevice] makes this device's save RomM's newest;
+     * otherwise RomM's replaces it here (this device's is backed up first). Neither copy is lost.
+     */
+    fun resolveSave(keepDevice: Boolean) {
+        val game = details.value?.focus?.game ?: return
+        viewModelScope.launch {
+            val ok = saveSyncRef.resolve(game.id, keepDevice)
+            show(if (ok) (if (keepDevice) "This device's save is RomM's newest now" else "RomM's save is in place; this device's was backed up") else "Couldn't settle the save: is RomM reachable?")
+        }
+    }
+
     fun resetTuning() {
         val game = details.value?.focus?.game ?: return
         viewModelScope.launch(Dispatchers.IO) { tuningStore.clearOverride(game.id) }
