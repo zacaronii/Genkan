@@ -1,6 +1,7 @@
 package app.genkan.ui
 
 import app.genkan.input.PadKey
+import app.genkan.input.Wrap
 
 /**
  * A group of the settings page: its name in the list on the left, the status lines shown above
@@ -179,21 +180,22 @@ object SettingsNavigator {
      * group list is one of those: it leaves settings, which the activity does. A on a row leaves
      * the focus where it is; the caller presses the row.
      */
-    fun onKey(focus: SettingsFocus, key: PadKey, groups: List<SettingsGroup>): SettingsFocus? {
+    fun onKey(focus: SettingsFocus, key: PadKey, groups: List<SettingsGroup>, repeatCount: Int = 0): SettingsFocus? {
         if (groups.isEmpty()) return null
         // An open help closes on B, Y or A; nothing else moves under it.
         if (focus.help) return if (key == PadKey.B || key == PadKey.Y || key == PadKey.A) focus.copy(help = false) else focus
         return when (focus.pane) {
             SettingsPane.GROUPS -> when (key) {
-                PadKey.UP -> focus.copy(group = (focus.group - 1).coerceAtLeast(0), row = 0)
-                PadKey.DOWN -> focus.copy(group = (focus.group + 1).coerceAtMost(groups.lastIndex), row = 0)
+                // Up and down wrap round on a fresh press and stop at the ends when held (Wrap).
+                PadKey.UP -> focus.copy(group = Wrap.step(focus.group, groups.size, -1, repeatCount), row = 0)
+                PadKey.DOWN -> focus.copy(group = Wrap.step(focus.group, groups.size, 1, repeatCount), row = 0)
                 PadKey.RIGHT, PadKey.A ->
                     if (groups[focus.group].rows.isEmpty()) focus else focus.copy(pane = SettingsPane.ROWS)
                 else -> null
             }
             SettingsPane.ROWS -> when (key) {
-                PadKey.UP -> focus.copy(row = (focus.row - 1).coerceAtLeast(0))
-                PadKey.DOWN -> focus.copy(row = (focus.row + 1).coerceAtMost(groups[focus.group].rows.lastIndex))
+                PadKey.UP -> focus.copy(row = Wrap.step(focus.row, groups[focus.group].rows.size, -1, repeatCount))
+                PadKey.DOWN -> focus.copy(row = Wrap.step(focus.row, groups[focus.group].rows.size, 1, repeatCount))
                 PadKey.LEFT, PadKey.B -> focus.copy(pane = SettingsPane.GROUPS)
                 PadKey.A -> focus
                 // Y opens the row's longer help, where it has one.

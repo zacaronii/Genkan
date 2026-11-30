@@ -2,6 +2,7 @@ package app.genkan.launch
 
 import android.content.pm.ApplicationInfo
 import app.genkan.input.PadKey
+import app.genkan.input.Wrap
 
 /** One app in the drawer: its name, what it opens (AppEntry.target), and Android's category for it (ApplicationInfo.category). */
 data class DrawerApp(val label: String, val target: String, val category: Int = ApplicationInfo.CATEGORY_UNDEFINED) {
@@ -125,18 +126,22 @@ object AppDrawer {
     data class Focus(val row: Int = 0, val column: Int = 0)
 
     /**
-     * The focus after [key] on rows of [sizes]: left and right along a row, up and down between rows
-     * (onto the nearest app, the last one when the row is shorter). Null for a key that doesn't move.
+     * The focus after [key] on rows of [sizes]: left and right along a row (stopping at its ends),
+     * up and down between rows (onto the nearest app, the last one when the row is shorter),
+     * wrapping round on a fresh press and stopping at the ends when held ([repeatCount], Wrap).
+     * Null for a key that doesn't move.
      */
-    fun move(focus: Focus, key: PadKey, sizes: List<Int>): Focus? {
+    fun move(focus: Focus, key: PadKey, sizes: List<Int>, repeatCount: Int = 1): Focus? {
         if (sizes.isEmpty()) return null
         val row = focus.row.coerceIn(0, sizes.size - 1)
         val column = focus.column.coerceIn(0, (sizes[row] - 1).coerceAtLeast(0))
         return when (key) {
             PadKey.LEFT -> Focus(row, (column - 1).coerceAtLeast(0))
             PadKey.RIGHT -> Focus(row, (column + 1).coerceAtMost(sizes[row] - 1))
-            PadKey.UP -> (row - 1).takeIf { it >= 0 }?.let { Focus(it, column.coerceAtMost(sizes[it] - 1)) } ?: Focus(row, column)
-            PadKey.DOWN -> (row + 1).takeIf { it < sizes.size }?.let { Focus(it, column.coerceAtMost(sizes[it] - 1)) } ?: Focus(row, column)
+            PadKey.UP, PadKey.DOWN -> {
+                val to = Wrap.step(row, sizes.size, if (key == PadKey.UP) -1 else 1, repeatCount)
+                Focus(to, column.coerceAtMost(sizes[to] - 1))
+            }
             else -> null
         }
     }

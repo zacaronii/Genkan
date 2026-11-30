@@ -78,6 +78,9 @@ class PauseMenuTest {
         assertEquals(0, PauseMenu.move(rows, 4, -1))
         assertEquals(0, PauseMenu.move(rows, 0, -1))
         assertEquals(4, PauseMenu.move(rows, 4, +1))
+        // A fresh press wraps round, skipping rows that can't be picked; a held one stops (above).
+        assertEquals(4, PauseMenu.move(rows, 0, -1, repeatCount = 0))
+        assertEquals(0, PauseMenu.move(rows, 4, +1, repeatCount = 0))
     }
 
     @Test

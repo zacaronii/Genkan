@@ -105,16 +105,12 @@ object PauseMenu {
 
     const val OFF_IN_HARDCORE = "Off in hardcore"
 
-    /** The row after a move of [step] from [index], skipping rows that can't be picked, staying at either end. */
-    fun move(rows: List<Row>, index: Int, step: Int): Int {
-        var at = index
-        while (true) {
-            val next = at + step
-            if (next !in rows.indices) return index
-            if (rows[next].enabled) return next
-            at = next
-        }
-    }
+    /**
+     * The row after a move of [step] from [index], skipping rows that can't be picked: a fresh
+     * press past an end wraps round, a held one ([repeatCount] above 0) stops there (Wrap).
+     */
+    fun move(rows: List<Row>, index: Int, step: Int, repeatCount: Int = 1): Int =
+        app.genkan.input.Wrap.stepUsable(index, rows.size, step, repeatCount) { rows[it].enabled }
 
     /** The page a row's [action] leads to from [page]; null when it leaves the page as it is (or closes the menu). */
     fun pageAfter(page: Page, action: Action): Page? = when (action) {

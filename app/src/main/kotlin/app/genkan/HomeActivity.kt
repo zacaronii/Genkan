@@ -297,7 +297,7 @@ class HomeActivity : ComponentActivity() {
             }
             // B steps from a group's rows back to the group list, and only then out of settings.
             Screen.SETTINGS -> {
-                val result = pad?.takeIf { it != PadKey.START }?.let(viewModel::onKey)
+                val result = pad?.takeIf { it != PadKey.START }?.let { viewModel.onKey(it, event.repeatCount) }
                 when {
                     pad == PadKey.START -> appViewModel.closeSettings()
                     result?.consumed == true -> result.action?.let(::run)
