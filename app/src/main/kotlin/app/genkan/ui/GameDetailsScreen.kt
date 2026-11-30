@@ -80,6 +80,8 @@ private const val DELETE_ARMED_MS = 4_000L
 fun GameDetailsScreen(
     viewModel: GameDetailsViewModel,
     onShowReader: () -> Unit,
+    /** "Apps": the app drawer on the top screen. */
+    onOpenApps: () -> Unit = viewModel::openApps,
     /** How the game's manual shows once opened: plainly, unless the screen's host looks its words up. */
     manualView: @Composable (file: File, onClose: (File, String?) -> Unit) -> Unit = { file, close -> ManualFile(file, onClose = close) },
 ) {
@@ -91,6 +93,7 @@ fun GameDetailsScreen(
     GameDetailsContent(
         details = details,
         onShowReader = onShowReader,
+        onOpenApps = onOpenApps,
         onPlay = viewModel::play,
         onOpenManual = viewModel::openManual,
         onDelete = viewModel::deleteDownload,
@@ -149,6 +152,8 @@ fun GameDetailsScreen(
 fun GameDetailsContent(
     details: GameDetails?,
     onShowReader: () -> Unit,
+    /** The app drawer, opened on the top screen. */
+    onOpenApps: () -> Unit = {},
     onPlay: () -> Unit = {},
     onOpenManual: () -> Unit = {},
     onDelete: () -> Unit = {},
@@ -187,6 +192,7 @@ fun GameDetailsContent(
                     maxLines = 1,
                     modifier = Modifier.weight(1f),
                 )
+                Chip("Apps", onOpenApps)
                 Chip("Backlog", onShowReader)
             }
             Row(

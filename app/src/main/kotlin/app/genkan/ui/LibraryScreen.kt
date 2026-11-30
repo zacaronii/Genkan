@@ -86,12 +86,18 @@ fun LibraryScreen(viewModel: LibraryViewModel) {
     val drawerOpen by viewModel.drawerOpen.collectAsStateWithLifecycle()
     val drawerRows by viewModel.drawerRows.collectAsStateWithLifecycle()
     val drawerFocus by viewModel.drawerFocus.collectAsStateWithLifecycle()
-    val drawerPins by viewModel.drawerPinned.collectAsStateWithLifecycle()
+    val drawerChoices by viewModel.drawerChoices.collectAsStateWithLifecycle()
+    val drawerShowHidden by viewModel.drawerShowHidden.collectAsStateWithLifecycle()
+    val drawerMenu by viewModel.drawerMenu.collectAsStateWithLifecycle()
     LibraryContent(
-        drawer = DrawerState(drawerRows, drawerFocus, drawerPins.toSet(), notice).takeIf { drawerOpen },
+        drawer = DrawerState(drawerRows, drawerFocus, drawerChoices.pinned.toSet(), notice, drawerShowHidden, drawerMenu).takeIf { drawerOpen },
         drawerIcon = viewModel::drawerIcon,
         onDrawerTap = viewModel::tapDrawerApp,
+        onDrawerLongPress = viewModel::openDrawerMenu,
         onDrawerPin = viewModel::togglePin,
+        onDrawerHide = viewModel::toggleHidden,
+        onDrawerShowHidden = viewModel::toggleShowHidden,
+        onCloseDrawerMenu = viewModel::closeDrawerMenu,
         onCloseDrawer = viewModel::closeDrawer,
         onOpenApps = viewModel::openDrawer,
         favourites = favourites,
@@ -160,11 +166,15 @@ fun LibraryContent(
     onOrder: (LibraryOrder) -> Unit = {},
     /** The shelf [games] are of: a switch to another shelf keeps the last one's games for a moment. */
     gamesFor: Long? = platforms.getOrNull(focus.platformIndex)?.id,
-    /** The app drawer, while it's open (from the strip's "Apps"). */
+    /** The app drawer, while it's open (B on the strip, or the Apps chip). */
     drawer: DrawerState? = null,
     drawerIcon: (app.genkan.launch.DrawerApp) -> Any? = { null },
     onDrawerTap: (Int, Int) -> Unit = { _, _ -> },
+    onDrawerLongPress: (app.genkan.launch.DrawerApp) -> Unit = {},
     onDrawerPin: (app.genkan.launch.DrawerApp) -> Unit = {},
+    onDrawerHide: (app.genkan.launch.DrawerApp) -> Unit = {},
+    onDrawerShowHidden: () -> Unit = {},
+    onCloseDrawerMenu: () -> Unit = {},
     onCloseDrawer: () -> Unit = {},
     onOpenApps: () -> Unit = {},
 ) {
@@ -176,7 +186,12 @@ fun LibraryContent(
             order.downloadedOnly, gamesFor, turn, onOpenApps,
         )
         if (orderPanel != null) OrderPanelCard(order, orderPanel, onOrder, onToggleOrderPanel, Modifier.align(Alignment.TopEnd))
-        if (drawer != null) AppDrawerScreen(drawer, drawerIcon, onDrawerTap, onDrawerPin, onCloseDrawer)
+        if (drawer != null) {
+            AppDrawerScreen(
+                drawer, drawerIcon, onDrawerTap, onDrawerLongPress, onCloseDrawer,
+                onToggleShowHidden = onDrawerShowHidden, onPin = onDrawerPin, onHide = onDrawerHide, onCloseMenu = onCloseDrawerMenu,
+            )
+        }
         if (insert != null) InsertOverlay(insert, onSkipInsert, staticInsertProgress)
     }
 }
@@ -231,12 +246,12 @@ private fun LibraryBody(
                 sync = sync,
                 subtitle = notice ?: focusedGame?.let { gameLine(it, downloads[it.id], emulatorFor) },
                 onToggleView = onToggleView,
+                stripFocused = focus.pane == LibraryPane.PLATFORMS,
+                onOpenApps = onOpenApps,
             )
             Box(Modifier.weight(1f)) {
                 if (platforms.isEmpty()) {
                     EmptyLibrary(sync)
-                } else if (shelf?.id == LocalShelves.APPS_ID) {
-                    AppsPrompt(onOpenApps)
                 } else if (downloadedOnly && games.isEmpty() && (platforms.getOrNull(focus.platformIndex)?.id ?: 0) > 0) {
                     NothingDownloaded()
                 } else {
@@ -253,10 +268,9 @@ private fun LibraryBody(
             val gridGame = games.getOrNull(focus.gameIndex)
             HintRow(
                 // On the console strip, where the row is short; on a game its status line needs the room.
-                listOfNotNull(Hints.downloadedFilter(downloadedOnly).takeIf { focus.pane != LibraryPane.GAMES && platforms.getOrNull(focus.platformIndex)?.id != LocalShelves.APPS_ID }) + Hints.library(
+                listOfNotNull(Hints.downloadedFilter(downloadedOnly).takeIf { focus.pane != LibraryPane.GAMES }) + Hints.library(
                     gridGame, gridGame?.let { downloads[it.id] }, onGames = focus.pane == LibraryPane.GAMES, emulatorFor = emulatorFor,
                     favourite = gridGame?.id in favourites,
-                    apps = focus.pane == LibraryPane.PLATFORMS && platforms.getOrNull(focus.platformIndex)?.id == LocalShelves.APPS_ID,
                 ),
                 Modifier.padding(top = 12.dp),
             )
@@ -332,12 +346,11 @@ private fun ShelfLibrary(
             sync = sync,
             onSelect = onSelectPlatform,
             onToggleView = onToggleView,
+            onOpenApps = onOpenApps,
         )
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 platforms.isEmpty() -> EmptyLibrary(sync)
-                // The apps are in the drawer, not on a shelf.
-                platforms.getOrNull(focus.platformIndex)?.id == LocalShelves.APPS_ID -> AppsPrompt(onOpenApps)
                 // Under "downloaded only", a console with nothing shown has nothing downloaded;
                 // otherwise an empty list (before the first query returns) draws nothing.
                 games.isEmpty() -> if (downloadedOnly) platforms.getOrNull(focus.platformIndex)?.takeIf { it.id > 0 }?.let { NothingDownloaded() }
@@ -363,7 +376,6 @@ private fun ShelfLibrary(
             download = game?.let { downloads[it.id] },
             notice = notice,
             onShelf = focus.pane == LibraryPane.GAMES,
-            apps = focus.pane == LibraryPane.PLATFORMS && platforms.getOrNull(focus.platformIndex)?.id == LocalShelves.APPS_ID,
             emulatorFor = emulatorFor,
             favourite = game?.id in favourites,
             canTurn = game != null && turn.canTurn(game),
@@ -389,6 +401,7 @@ private fun ConsoleStrip(
     sync: SyncStatus,
     onSelect: (Int) -> Unit,
     onToggleView: () -> Unit,
+    onOpenApps: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -433,6 +446,7 @@ private fun ConsoleStrip(
             HintRow(Hints.libraryAnywhere(failed = sync is SyncStatus.Failed), Modifier.padding(start = 16.dp))
         }
         ViewToggle(LibraryView.GRID, onToggleView, Modifier.padding(start = 12.dp))
+        AppsChip(stripFocused, onOpenApps, Modifier.padding(start = 8.dp))
     }
 }
 
@@ -469,19 +483,32 @@ private fun NeighbourConsole(name: String, modifier: Modifier, onClick: () -> Un
 
 /** The button that switches to [target]; Select does the same from the pad. */
 @Composable
-private fun ViewToggle(target: LibraryView, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+private fun ViewToggle(target: LibraryView, onToggle: () -> Unit, modifier: Modifier = Modifier) =
+    StripChip(PadButton.SELECT, if (target == LibraryView.GRID) "Grid" else "Shelf", onToggle, modifier)
+
+/**
+ * The app drawer's way in, tucked in the corner: a tap opens it, and B on the console strip
+ * ([stripFocused]: its glyph shows only there, where B does it).
+ */
+@Composable
+private fun AppsChip(stripFocused: Boolean, onOpen: () -> Unit, modifier: Modifier = Modifier) =
+    StripChip(PadButton.B.takeIf { stripFocused }, "Apps", onOpen, modifier)
+
+/** A small tappable chip: a pad button's glyph (when it has one) and what it does. */
+@Composable
+private fun StripChip(button: PadButton?, label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     Row(
         modifier
             .clip(RoundedCornerShape(8.dp))
             .background(colors.surface)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onToggle)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        ButtonGlyph(PadButton.SELECT)
-        Text(if (target == LibraryView.GRID) "Grid" else "Shelf", style = MaterialTheme.typography.labelMedium, color = colors.onSurface)
+        button?.let { ButtonGlyph(it) }
+        Text(label, style = MaterialTheme.typography.labelMedium, color = colors.onSurface)
     }
 }
 
@@ -498,7 +525,6 @@ private fun HintBar(
     downloadedOnly: Boolean,
     canTurn: Boolean = false,
     turned: Boolean = false,
-    apps: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -520,8 +546,8 @@ private fun HintBar(
         }
         HintRow(
             // On the console strip, where the row is short; on a game its status line needs the room.
-            listOfNotNull(Hints.downloadedFilter(downloadedOnly).takeIf { !onShelf && !apps }) +
-                Hints.library(game, download, onGames = onShelf, emulatorFor = emulatorFor, favourite = favourite, canTurn = canTurn, turned = turned, apps = apps),
+            listOfNotNull(Hints.downloadedFilter(downloadedOnly).takeIf { !onShelf }) +
+                Hints.library(game, download, onGames = onShelf, emulatorFor = emulatorFor, favourite = favourite, canTurn = canTurn, turned = turned),
             Modifier.padding(start = 16.dp),
         )
     }
@@ -547,7 +573,7 @@ private fun shelfStatus(game: GameEntity, console: String, download: DownloadEnt
 }
 
 @Composable
-private fun Header(title: String, sync: SyncStatus, subtitle: String?, onToggleView: () -> Unit) {
+private fun Header(title: String, sync: SyncStatus, subtitle: String?, onToggleView: () -> Unit, stripFocused: Boolean = false, onOpenApps: () -> Unit = {}) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -569,7 +595,10 @@ private fun Header(title: String, sync: SyncStatus, subtitle: String?, onToggleV
                 }
                 if (sync !is SyncStatus.Running) HintRow(Hints.libraryAnywhere(failed = sync is SyncStatus.Failed))
             }
-            ViewToggle(LibraryView.SHELF, onToggleView)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ViewToggle(LibraryView.SHELF, onToggleView)
+                AppsChip(stripFocused, onOpenApps)
+            }
         }
     }
 }
@@ -831,27 +860,3 @@ internal fun formatSize(bytes: Long): String = when {
 
 /** The game whose full box is turned to its back ([turnedId], by R3), and which games R3 can turn ([canTurn]). */
 data class ShelfTurn(val turnedId: Long? = null, val canTurn: (GameEntity) -> Boolean = { false })
-
-/** Where a console's games would be, on the strip's "Apps": the apps are in the drawer; a tap (or A) opens it. */
-@Composable
-private fun AppsPrompt(onOpen: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(
-            Modifier
-                .clip(RoundedCornerShape(16.dp))
-                .background(colors.surface)
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onOpen)
-                .padding(horizontal = 32.dp, vertical = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text("Your apps", style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
-            Text("Favorites, the Thor's tools, emulators and more", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ButtonGlyph(PadButton.A)
-                Text("Open apps", style = MaterialTheme.typography.labelLarge, color = colors.primary)
-            }
-        }
-    }
-}

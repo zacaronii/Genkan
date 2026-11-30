@@ -221,6 +221,12 @@ class GameDetailsViewModel @Inject constructor(
         readerPinned.value = false
     }
 
+    /**
+     * Asks for the app drawer on the top screen, as B on the console strip would; the caller
+     * brings Genkan's home to the front for it (another app may be there).
+     */
+    fun openApps() = focusedGame.requestApps()
+
     /** Play, download or cancel, exactly as A on the top screen would. */
     fun play() {
         details.value?.focus?.game?.let { focusedGame.requestPlay(it.id) }

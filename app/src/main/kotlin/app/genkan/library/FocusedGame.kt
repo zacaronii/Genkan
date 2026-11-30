@@ -47,4 +47,19 @@ class FocusedGame @Inject constructor() {
     fun requestPlay(gameId: Long) {
         _playRequests.tryEmit(gameId)
     }
+
+    /**
+     * A tap on the bottom screen's "Apps" not yet answered: the library opens its app drawer on
+     * the top screen and clears it ([appsOpened]). Kept until then, so a home screen that is
+     * brought forward (or made again) for it still sees it.
+     */
+    val appsRequested = MutableStateFlow(false)
+
+    fun requestApps() {
+        appsRequested.value = true
+    }
+
+    fun appsOpened() {
+        appsRequested.value = false
+    }
 }

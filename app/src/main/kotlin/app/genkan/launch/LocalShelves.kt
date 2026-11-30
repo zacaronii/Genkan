@@ -33,15 +33,11 @@ class LocalShelves @Inject constructor(
         } else emptyList()
         val entries = launchableApps()
         val drawer = entries.map { app -> DrawerApp(app.label, app.target, categoryOf(AppsShelf.component(app.target)?.first ?: app.target)) }
-        val apps = entries.map { app ->
-            entry(id = -(app.target.hashCode().toLong() and 0x7fffffff) - 1, platformId = APPS_ID, slug = APPS_SLUG, name = app.label, cover = null, fsName = app.target)
-        }
         val platforms = listOfNotNull(
             PlatformEntity(PC_ID, PC_SLUG, null, "PC", pc.size, null).takeIf { pc.isNotEmpty() },
-            PlatformEntity(APPS_ID, APPS_SLUG, null, "Apps", apps.size, null).takeIf { apps.isNotEmpty() },
         )
-        // The apps are the drawer's, opened from the strip's "Apps": none in the games list.
-        Shelves(platforms, mapOf(PC_ID to pc, APPS_ID to emptyList()), drawer)
+        // The apps are the drawer's, tucked away from the console strip (B there, or the Apps buttons).
+        Shelves(platforms, mapOf(PC_ID to pc), drawer)
     }
 
     /** The intent that opens a local shelf entry, or null for a RomM game. */

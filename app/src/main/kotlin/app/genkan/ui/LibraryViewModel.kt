@@ -12,6 +12,7 @@ import app.genkan.input.PadKey
 import app.genkan.launch.GameLauncher
 import app.genkan.launch.GameNative
 import app.genkan.launch.AppDrawer
+import app.genkan.launch.AppChoices
 import app.genkan.launch.AppFavorites
 import app.genkan.launch.DrawerApp
 import app.genkan.launch.DrawerRow
@@ -117,41 +118,52 @@ class LibraryViewModel @Inject constructor(
     private val local = MutableStateFlow(LocalShelves.Shelves(emptyList(), emptyMap()))
 
     private val _drawerOpen = MutableStateFlow(false)
-    /** Whether the app drawer is open over the library (from the strip's "Apps"). */
+    /** Whether the app drawer is open over the library (B on the console strip, or the Apps buttons). */
     val drawerOpen: StateFlow<Boolean> = _drawerOpen.asStateFlow()
 
     private val _drawerFocus = MutableStateFlow(AppDrawer.Focus())
     /** The app the pad is on in the drawer. */
     val drawerFocus: StateFlow<AppDrawer.Focus> = _drawerFocus.asStateFlow()
 
-    private val drawerPins: StateFlow<List<String>> = appFavorites.pinned.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    private val _showHidden = MutableStateFlow(false)
+    /** Whether the drawer lists the hidden apps too (Select); off each time it opens. */
+    val drawerShowHidden: StateFlow<Boolean> = _showHidden.asStateFlow()
 
-    /** The apps pinned to Favorites, by target. */
-    val drawerPinned: StateFlow<List<String>> get() = drawerPins
+    private val _drawerMenu = MutableStateFlow<DrawerApp?>(null)
+    /** The app a long press opened the drawer's menu for (pin, hide), or null. */
+    val drawerMenu: StateFlow<DrawerApp?> = _drawerMenu.asStateFlow()
 
-    /** The drawer's rows (AppDrawer.rows): Favorites first, then the Thor's tools, emulators, media and the rest; empty ones left out. */
+    /** The owner's pins and hidden or shown apps. */
+    val drawerChoices: StateFlow<AppChoices> = appFavorites.choices.stateIn(viewModelScope, SharingStarted.Eagerly, AppChoices())
+
+    private val drawerEmulators: Set<String> = EmulatorCatalog.emulators.map { it.packageName }.toSet()
+
+    /** The drawer's rows (AppDrawer.rows): pinned first, then emulators, tools, games, those shown by choice, and the hidden when asked. */
     val drawerRows: StateFlow<List<Pair<DrawerRow, List<DrawerApp>>>> =
-        combine(local, drawerPins) { shelves, pins ->
-            AppDrawer.rows(shelves.apps, pins, EmulatorCatalog.emulators.map { it.packageName }.toSet())
+        combine(local, drawerChoices, _showHidden) { shelves, choices, hidden ->
+            AppDrawer.rows(shelves.apps, choices, drawerEmulators, hidden)
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** An app's icon for a drawer tile, the same picture each time. */
     fun drawerIcon(app: DrawerApp): Any? = localShelves.iconOf(app.target)
 
     fun openDrawer() {
-        if (drawerRows.value.isEmpty()) return
+        if (local.value.apps.isEmpty()) return
+        _showHidden.value = false
+        _drawerMenu.value = null
         _drawerFocus.value = AppDrawer.Focus()
         _drawerOpen.value = true
     }
 
     fun closeDrawer() {
+        _drawerMenu.value = null
         _drawerOpen.value = false
     }
 
     /** Opens [app] on the top screen; the drawer closes behind it. */
     fun openApp(app: DrawerApp) {
         if (localShelves.launchApp(app.target)) {
-            _drawerOpen.value = false
+            closeDrawer()
             show("Opening ${app.label}…")
         } else {
             show("Couldn't open ${app.label}")
@@ -159,28 +171,72 @@ class LibraryViewModel @Inject constructor(
     }
 
     /**
-     * Pins [app] to Favorites, or unpins it. The pad stays on it: Favorites comes or goes above the
-     * row it's in, so the rows move under the focus (AppDrawer.focusOf).
+     * Keeps the pad on [app] once [after] changes the rows (a pin, a hide, the hidden row coming
+     * or going): in the row it was in if it's still there, else wherever it now is, else on the
+     * nearest place.
      */
-    fun togglePin(app: DrawerApp) {
-        val pinned = app.target in drawerPins.value
-        val row = drawerRows.value.getOrNull(_drawerFocus.value.row)?.first
-        val after = AppDrawer.rows(local.value.apps, AppDrawer.togglePin(drawerPins.value, app.target), EmulatorCatalog.emulators.map { it.packageName }.toSet())
-        // In its own row it stays there; from Favorites (unpinned) it's found again in its own row.
-        AppDrawer.focusOf(after, app.target, row?.takeIf { it != DrawerRow.FAVORITES })?.let { _drawerFocus.value = it }
-        viewModelScope.launch { appFavorites.toggle(app.target) }
-        show(if (pinned) "${app.label}: off Favorites" else "${app.label}: on Favorites")
+    private fun refocusDrawer(app: DrawerApp?, after: List<Pair<DrawerRow, List<DrawerApp>>>) {
+        val row = drawerRows.value.getOrNull(_drawerFocus.value.row)?.first?.takeIf { it != DrawerRow.PINNED }
+        val kept = app?.let { AppDrawer.focusOf(after, it.target, row) }
+        _drawerFocus.value = kept ?: if (after.isEmpty()) AppDrawer.Focus() else {
+            val r = _drawerFocus.value.row.coerceIn(0, after.size - 1)
+            AppDrawer.Focus(r, _drawerFocus.value.column.coerceIn(0, after[r].second.size - 1))
+        }
     }
 
-    /** The drawer has the pad while open: arrows move, A opens, X pins, B closes. */
-    private fun onDrawerKey(key: PadKey): Boolean {
+    /** Pins [app] to the top row, or unpins it; the pad stays on it. */
+    fun togglePin(app: DrawerApp) {
+        val choices = drawerChoices.value
+        val pinned = app.target in choices.pinned
+        refocusDrawer(app, AppDrawer.rows(local.value.apps, AppDrawer.togglePin(choices, app.target), drawerEmulators, _showHidden.value))
+        viewModelScope.launch { appFavorites.togglePin(app.target) }
+        _drawerMenu.value = null
+        show(if (pinned) "${app.label}: unpinned" else "${app.label}: pinned")
+    }
+
+    /** Hides [app], or shows it when it was hidden; the pad stays on it while it's listed. */
+    fun toggleHidden(app: DrawerApp) {
+        val choices = drawerChoices.value
+        val hiding = AppDrawer.visible(app, choices, drawerEmulators)
+        refocusDrawer(app, AppDrawer.rows(local.value.apps, AppDrawer.toggleHidden(choices, app, drawerEmulators), drawerEmulators, _showHidden.value))
+        viewModelScope.launch { appFavorites.toggleHidden(app, drawerEmulators) }
+        _drawerMenu.value = null
+        show(if (hiding) "${app.label}: hidden" else "${app.label}: shown")
+    }
+
+    /** "Show hidden apps" on or off; the pad stays on its app. */
+    fun toggleShowHidden() {
+        val focused = drawerRows.value.getOrNull(_drawerFocus.value.row)?.second?.getOrNull(_drawerFocus.value.column)
+        val on = !_showHidden.value
+        refocusDrawer(focused, AppDrawer.rows(local.value.apps, drawerChoices.value, drawerEmulators, on))
+        _showHidden.value = on
+    }
+
+    /** A long press on a drawer tile: its menu (pin, hide), for touch. */
+    fun openDrawerMenu(app: DrawerApp) {
+        _drawerMenu.value = app
+    }
+
+    fun closeDrawerMenu() {
+        _drawerMenu.value = null
+    }
+
+    /** The drawer has the pad while open: arrows move, A opens, X pins, Y hides or shows, Select shows the hidden, B closes. */
+    private fun onDrawerKey(key: PadKey, repeatCount: Int): Boolean {
         val rows = drawerRows.value
         val focus = _drawerFocus.value
         val focused = rows.getOrNull(focus.row)?.second?.getOrNull(focus.column)
+        // The long press's menu is touch's; any key closes it.
+        if (_drawerMenu.value != null) {
+            _drawerMenu.value = null
+            return true
+        }
         when (key) {
-            PadKey.B -> closeDrawer()
-            PadKey.A -> focused?.let(::openApp)
-            PadKey.X -> focused?.let(::togglePin)
+            PadKey.B -> if (repeatCount == 0) closeDrawer()
+            PadKey.A -> if (repeatCount == 0) focused?.let(::openApp)
+            PadKey.X -> if (repeatCount == 0) focused?.let(::togglePin)
+            PadKey.Y -> if (repeatCount == 0) focused?.let(::toggleHidden)
+            PadKey.SELECT -> if (repeatCount == 0) toggleShowHidden()
             else -> AppDrawer.move(focus, key, rows.map { it.second.size })?.let { _drawerFocus.value = it }
         }
         return true
@@ -272,7 +328,7 @@ class LibraryViewModel @Inject constructor(
 
     /**
      * "Favourites" first once a game is marked, then "Continue playing" once one has been played
-     * (where the library opens), then PC games (the visual novels live there), then RomM's platforms, then apps.
+     * (where the library opens), then PC games (the visual novels live there), then RomM's platforms. Apps are in the drawer.
      */
     val platforms: StateFlow<List<PlatformEntity>> =
         combine(dao.platforms(), local, recent, favourites) { romm, shelves, played, marked ->
@@ -280,7 +336,7 @@ class LibraryViewModel @Inject constructor(
                 Favourites.platform(marked.size).takeIf { marked.isNotEmpty() },
                 ContinuePlaying.platform(played.size).takeIf { played.isNotEmpty() },
             ) +
-                shelves.platforms.filter { it.id == LocalShelves.PC_ID } + romm + shelves.platforms.filter { it.id == LocalShelves.APPS_ID }
+                shelves.platforms.filter { it.id == LocalShelves.PC_ID } + romm
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** The sort and filter for consoles' games, as last left. */
@@ -385,6 +441,15 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch {
             focusedGame.playRequests.collect { id -> games.value.firstOrNull { it.id == id }?.let(::primaryAction) }
         }
+        viewModelScope.launch {
+            // The bottom screen's "Apps" opens the drawer here, on the top screen.
+            focusedGame.appsRequested.collect { asked ->
+                if (asked) {
+                    openDrawer()
+                    focusedGame.appsOpened()
+                }
+            }
+        }
         // A turned box turns back when the focus moves (or the shelf changes).
         viewModelScope.launch {
             _focus.map { Triple(it.platformIndex, it.gameIndex, it.pane) }.distinctUntilChanged().collect { _turnedId.value = BoxTurn.onFocusMoved() }
@@ -447,19 +512,17 @@ class LibraryViewModel @Inject constructor(
 
     /**
      * Handles a gamepad key; [repeatCount] is the key event's, so a held D-pad can speed up along
-     * the shelf. Returns false for keys the library doesn't use.
+     * the shelf. [fromBack] is Android's Back (a key or gesture), which comes as B but isn't the
+     * pad's: it doesn't open the app drawer. Returns false for keys the library doesn't use.
      */
-    fun onKey(key: PadKey, repeatCount: Int = 0): Boolean {
+    fun onKey(key: PadKey, repeatCount: Int = 0, fromBack: Boolean = false): Boolean {
         // The activity decides what a key does to the insert animation; nothing else moves under it.
         if (_insert.value != null) return true
         // The "Sort & filter" panel has the pad while it is open, the app drawer likewise.
         _orderPanel.value?.let { row -> return onOrderPanelKey(row, key, repeatCount) }
-        if (_drawerOpen.value) return onDrawerKey(key)
-        // "Apps" on the strip opens the drawer: A wherever the pad is (arriving there with R1 from a
-        // console's games leaves it on the games, of which Apps has none), or from the strip the key
-        // that would go down into a console's games.
-        val onApps = platforms.value.getOrNull(_focus.value.platformIndex)?.id == LocalShelves.APPS_ID
-        if (AppDrawer.opens(onApps, onStrip = _focus.value.pane == LibraryPane.PLATFORMS, key, view.value == LibraryView.SHELF, repeatCount)) {
+        if (_drawerOpen.value) return onDrawerKey(key, repeatCount)
+        // The pad's B on the console strip, where it does nothing else, opens the app drawer.
+        if (AppDrawer.opens(onStrip = _focus.value.pane == LibraryPane.PLATFORMS, key, repeatCount, fromBack)) {
             openDrawer()
             return true
         }
