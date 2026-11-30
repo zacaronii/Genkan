@@ -339,6 +339,18 @@ private fun ShelfLibrary(
             .then(if (look.look == TopLook.CURRENT) Modifier.background(Brush.verticalGradient(listOf(Color(0xFF1A1A20), colors.background))) else Modifier)
             .padding(horizontal = 24.dp, vertical = 14.dp),
     ) {
+        if (look.look == TopLook.CALM) {
+            // The top bar: the console and the time, nothing else.
+            Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    platforms.getOrNull(focus.platformIndex)?.name.orEmpty(),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = Color.White.copy(alpha = 0.92f),
+                    modifier = Modifier.weight(1f),
+                )
+                Text(look.clock, style = MaterialTheme.typography.titleMedium, color = Color.White.copy(alpha = 0.6f))
+            }
+        } else
         Box(if (look.look == TopLook.CURRENT) Modifier else Modifier.clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.38f)).padding(horizontal = 10.dp, vertical = 4.dp)) {
         ConsoleStrip(
             platforms = platforms,
@@ -372,6 +384,9 @@ private fun ShelfLibrary(
             }
         }
         val game = games.getOrNull(focus.gameIndex)
+        if (look.look == TopLook.CALM) {
+            CalmFooter(game, artModel(game?.logoPath), downloads[game?.id], emulatorFor, game?.id in favourites)
+        } else {
         if (look.look != TopLook.CURRENT) {
             AsyncImage(
                 model = artModel(game?.logoPath),
@@ -390,12 +405,39 @@ private fun ShelfLibrary(
             emulatorFor = emulatorFor,
             favourite = game?.id in favourites,
         )
+        }
     }
     }
 }
 
+/**
+ * Mockup only: the calm footer. The logo where there is one (else the title), one muted line
+ * (developer and year), one stats line (play time and the game's state), and the essentials.
+ */
+@Composable
+private fun CalmFooter(game: GameEntity?, logo: Any?, download: DownloadEntity?, emulatorFor: (String) -> String?, favourite: Boolean) {
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.Bottom) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (game?.logoPath != null) {
+                AsyncImage(model = logo, contentDescription = null, contentScale = ContentScale.Fit, alignment = Alignment.CenterStart, modifier = Modifier.height(64.dp).fillMaxWidth(0.55f))
+            } else {
+                Text(game?.name ?: " ", style = MaterialTheme.typography.headlineSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(
+                listOfNotNull(game?.developer, game?.releaseYear?.toString()).joinToString("  ·  ").ifEmpty { " " },
+                style = MaterialTheme.typography.bodyLarge, color = Color.White.copy(alpha = 0.6f), maxLines = 1,
+            )
+            Text(
+                listOfNotNull("Played 5 h 42 min".takeIf { download?.state == DownloadState.INSTALLED }, "★ 8/10", "🏆 12/40").joinToString("     "),
+                style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.5f), maxLines = 1,
+            )
+        }
+        HintRow(Hints.library(game, download, emulatorFor, favourite = favourite), Modifier.padding(start = 16.dp, bottom = 4.dp))
+    }
+}
+
 /** Mockup only (the top screen's visual pass): which look the shelf's background takes. */
-enum class TopLook { CURRENT, BACKDROP, TINT, SPOTLIGHT }
+enum class TopLook { CURRENT, BACKDROP, TINT, SPOTLIGHT, CALM }
 
 /** A look and what it draws from: [backdrop] (the focused game's art, already shrunk so it stretches soft), [tint] (the console's colour), [glow] (the cover's main colour). */
 data class TopLookState(
@@ -403,6 +445,7 @@ data class TopLookState(
     val backdrop: androidx.compose.ui.graphics.ImageBitmap? = null,
     val tint: Color = Color(0xFF2E333D),
     val glow: Color = Color(0xFF3B5BA5),
+    val clock: String = "10:24",
 )
 
 val LocalTopLook = androidx.compose.runtime.staticCompositionLocalOf { TopLookState() }
@@ -412,6 +455,18 @@ val LocalTopLook = androidx.compose.runtime.staticCompositionLocalOf { TopLookSt
 private fun TopBackdrop(state: TopLookState) {
     when (state.look) {
         TopLook.CURRENT -> Unit
+        // D2 + D3: the console's tint and floor, and the cover's glow behind the focused box.
+        TopLook.CALM -> Box(Modifier.fillMaxSize()) {
+            TopBackdrop(state.copy(look = TopLook.TINT))
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.radialGradient(
+                        listOf(state.glow.copy(alpha = 0.38f), state.glow.copy(alpha = 0.1f), Color.Transparent),
+                        center = androidx.compose.ui.geometry.Offset(960f, 560f), radius = 720f,
+                    ),
+                ),
+            )
+        }
         TopLook.BACKDROP -> Box(Modifier.fillMaxSize().background(Color(0xFF0C0C10))) {
             state.backdrop?.let {
                 androidx.compose.foundation.Image(

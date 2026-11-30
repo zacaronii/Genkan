@@ -230,9 +230,17 @@ class ScreenshotTest {
         mockup("mockup_d3_spotlight", TopLookState(TopLook.SPOTLIGHT, glow = androidx.compose.ui.graphics.Color(one)))
     }
 
+    @Test
+    @Config(qualifiers = TOP_SCREEN)
+    fun mockupD4Calm() {
+        val cover = FakeCovers.forModel("fake:/covers/psx/3.png")
+        val one = android.graphics.Bitmap.createScaledBitmap(cover, 1, 1, true).getPixel(0, 0)
+        mockup("mockup_d4_calm", TopLookState(TopLook.CALM, tint = androidx.compose.ui.graphics.Color(0xFF34467E), glow = androidx.compose.ui.graphics.Color(one)))
+    }
+
     private fun mockup(name: String, look: TopLookState) = shoot(name, TOP_PIXELS) {
         androidx.compose.runtime.CompositionLocalProvider(LocalTopLook provides look) {
-            library(LibraryView.SHELF, platformIndex = 1, FakeData.psxGames, gameIndex = 3, staticMedia = true)
+            library(LibraryView.SHELF, platformIndex = 1, FakeData.psxGames.map { it.copy(developer = "Example Soft") }, gameIndex = 3, staticMedia = true)
         }
     }
 
