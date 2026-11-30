@@ -82,6 +82,8 @@ fun GameDetailsScreen(
     onShowReader: () -> Unit,
     /** "Apps": the app drawer on the top screen. */
     onOpenApps: () -> Unit = viewModel::openApps,
+    /** "Sort & view": the library's panel on the top screen. */
+    onOpenSortView: () -> Unit = viewModel::openSortView,
     /** How the game's manual shows once opened: plainly, unless the screen's host looks its words up. */
     manualView: @Composable (file: File, onClose: (File, String?) -> Unit) -> Unit = { file, close -> ManualFile(file, onClose = close) },
 ) {
@@ -94,6 +96,7 @@ fun GameDetailsScreen(
         details = details,
         onShowReader = onShowReader,
         onOpenApps = onOpenApps,
+        onOpenSortView = onOpenSortView,
         onPlay = viewModel::play,
         onOpenManual = viewModel::openManual,
         onDelete = viewModel::deleteDownload,
@@ -154,6 +157,8 @@ fun GameDetailsContent(
     onShowReader: () -> Unit,
     /** The app drawer, opened on the top screen. */
     onOpenApps: () -> Unit = {},
+    /** The library's "Sort & view" panel, opened on the top screen. */
+    onOpenSortView: () -> Unit = {},
     onPlay: () -> Unit = {},
     onOpenManual: () -> Unit = {},
     onDelete: () -> Unit = {},
@@ -192,6 +197,7 @@ fun GameDetailsContent(
                     maxLines = 1,
                     modifier = Modifier.weight(1f),
                 )
+                Chip("Sort & view", onOpenSortView)
                 Chip("Apps", onOpenApps)
                 Chip("Backlog", onShowReader)
             }

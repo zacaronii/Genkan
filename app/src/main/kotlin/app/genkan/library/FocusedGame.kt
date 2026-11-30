@@ -62,4 +62,15 @@ class FocusedGame @Inject constructor() {
     fun appsOpened() {
         appsRequested.value = false
     }
+
+    /** A tap on the bottom screen's "Sort & view" not yet answered: the library opens its panel and clears it. */
+    val sortViewRequested = MutableStateFlow(false)
+
+    fun requestSortView() {
+        sortViewRequested.value = true
+    }
+
+    fun sortViewOpened() {
+        sortViewRequested.value = false
+    }
 }

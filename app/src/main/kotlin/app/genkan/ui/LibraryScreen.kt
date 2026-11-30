@@ -36,10 +36,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -67,6 +70,8 @@ import app.genkan.library.OrderPanel
 import app.genkan.library.PlatformEntity
 import app.genkan.library.SyncStatus
 import coil3.compose.AsyncImage
+import coil3.request.allowHardware
+import coil3.toBitmap
 
 private val CoverMinWidth = 120.dp
 private val GridSpacing = 16.dp
@@ -93,6 +98,7 @@ fun LibraryScreen(viewModel: LibraryViewModel) {
     val drawerChoices by viewModel.drawerChoices.collectAsStateWithLifecycle()
     val drawerShowHidden by viewModel.drawerShowHidden.collectAsStateWithLifecycle()
     val drawerMenu by viewModel.drawerMenu.collectAsStateWithLifecycle()
+    val footer by viewModel.footerFacts.collectAsStateWithLifecycle()
     LibraryContent(
         drawer = DrawerState(drawerRows, drawerFocus, drawerChoices.pinned.toSet(), notice, drawerShowHidden, drawerMenu).takeIf { drawerOpen },
         drawerIcon = viewModel::drawerIcon,
@@ -103,7 +109,7 @@ fun LibraryScreen(viewModel: LibraryViewModel) {
         onDrawerShowHidden = viewModel::toggleShowHidden,
         onCloseDrawerMenu = viewModel::closeDrawerMenu,
         onCloseDrawer = viewModel::closeDrawer,
-        onOpenApps = viewModel::openDrawer,
+        footer = footer,
         favourites = favourites,
         turn = ShelfTurn(turnedId) { BoxTurn.canTurn(it, fullBox) },
         order = order,
@@ -180,14 +186,15 @@ fun LibraryContent(
     onDrawerShowHidden: () -> Unit = {},
     onCloseDrawerMenu: () -> Unit = {},
     onCloseDrawer: () -> Unit = {},
-    onOpenApps: () -> Unit = {},
+    /** The focused game's play totals and achievements, for the footer's stats line. */
+    footer: FooterFacts? = null,
 ) {
     Box(Modifier.fillMaxSize()) {
         // While the insert animation has the disc or cartridge, the shelf's own goes back in its case.
         LibraryBody(
             view, platforms, games, focus, sync, downloads, notice, coverModel, artModel, emulatorFor,
-            onSelectPlatform, onColumns, onSelectGame, onToggleOrderPanel, if (insert != null) false else staticMedia, favourites,
-            order.downloadedOnly, gamesFor, turn, onOpenApps,
+            onSelectPlatform, onColumns, onSelectGame, if (insert != null) false else staticMedia, favourites,
+            order.downloadedOnly, gamesFor, turn, footer,
         )
         if (orderPanel != null) OrderPanelCard(order, orderPanel, view, onOrder, onToggleView, onToggleOrderPanel, Modifier.align(Alignment.TopEnd))
         if (drawer != null) {
@@ -215,16 +222,15 @@ private fun LibraryBody(
     onSelectPlatform: (Int) -> Unit,
     onColumns: (Int) -> Unit,
     onSelectGame: (Int) -> Unit,
-    onSortView: () -> Unit,
     staticMedia: Boolean?,
     favourites: Set<Long>,
     downloadedOnly: Boolean,
     gamesFor: Long?,
     turn: ShelfTurn,
-    onOpenApps: () -> Unit = {},
+    footer: FooterFacts?,
 ) {
     if (view == LibraryView.SHELF) {
-        ShelfLibrary(platforms, games, focus, sync, downloads, notice, coverModel, artModel, emulatorFor, onSelectPlatform, onSelectGame, onSortView, staticMedia, favourites, downloadedOnly, gamesFor, turn, onOpenApps)
+        ShelfLibrary(platforms, games, focus, sync, downloads, notice, coverModel, artModel, emulatorFor, onSelectGame, staticMedia, favourites, downloadedOnly, gamesFor, turn, footer)
         return
     }
     val colors = MaterialTheme.colorScheme
@@ -249,8 +255,6 @@ private fun LibraryBody(
                 title = shelf?.name?.let { if (downloadedOnly && shelf.id > 0) "$it  ·  downloaded only" else it } ?: "Library",
                 sync = sync,
                 subtitle = notice ?: focusedGame?.let { gameLine(it, downloads[it.id], emulatorFor) },
-                onSortView = onSortView,
-                onOpenApps = onOpenApps,
             )
             Box(Modifier.weight(1f)) {
                 if (platforms.isEmpty()) {
@@ -305,8 +309,10 @@ private fun PlatformRail(names: List<String>, selected: Int, railFocused: Boolea
 }
 
 /**
- * The shelf view: the consoles along the top, one console's cases in the middle, and the focused
- * game's title, console and buttons underneath.
+ * The shelf view, kept calm: the console's own tint as the background with a soft glow behind
+ * the focused box from its cover, the console and the time at the top, the cases in the middle,
+ * and underneath the focused game's logo (or title), one muted line, one stats line and the few
+ * essential hints. Sorting, the view and the apps are on the bottom screen for touch.
  */
 @Composable
 private fun ShelfLibrary(
@@ -319,73 +325,132 @@ private fun ShelfLibrary(
     coverModel: (GameEntity) -> Any?,
     artModel: (String?) -> Any?,
     emulatorFor: (String) -> String?,
-    onSelectPlatform: (Int) -> Unit,
     onSelectGame: (Int) -> Unit,
-    onSortView: () -> Unit,
     staticMedia: Boolean?,
     favourites: Set<Long>,
     downloadedOnly: Boolean,
     gamesFor: Long?,
     turn: ShelfTurn,
-    onOpenApps: () -> Unit,
+    footer: FooterFacts?,
 ) {
-    val colors = MaterialTheme.colorScheme
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFF1A1A20), colors.background)))
-            .padding(horizontal = 24.dp, vertical = 14.dp),
-    ) {
-        ConsoleStrip(
-            platforms = platforms,
-            selected = focus.platformIndex,
-            shown = platforms.getOrNull(focus.platformIndex)?.let { shownCount(it, downloadedOnly, gamesFor, games.size) },
-            downloadedOnly = downloadedOnly,
-            sync = sync,
-            onSelect = onSelectPlatform,
-            onSortView = onSortView,
-            onOpenApps = onOpenApps,
+    val shelf = platforms.getOrNull(focus.platformIndex)
+    val game = games.getOrNull(focus.gameIndex)
+    Box(Modifier.fillMaxSize()) {
+        CalmBackground(
+            tint = Color(CalmTop.tint(shelf?.slug)),
+            glowFrom = game?.let(coverModel),
         )
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            when {
-                platforms.isEmpty() -> EmptyLibrary(sync)
-                // Under "downloaded only", a console with nothing shown has nothing downloaded;
-                // otherwise an empty list (before the first query returns) draws nothing.
-                games.isEmpty() -> if (downloadedOnly) platforms.getOrNull(focus.platformIndex)?.takeIf { it.id > 0 }?.let { NothingDownloaded() }
-                else -> GameShelf(
-                    games = games,
-                    focusedIndex = focus.gameIndex,
-                    active = true,
-                    downloads = downloads,
-                    coverModel = coverModel,
-                    artModel = artModel,
-                    onSelect = onSelectGame,
-                    staticMedia = staticMedia,
-                    shelfId = platforms.getOrNull(focus.platformIndex)?.id ?: 0L,
-                    boxTurned = BoxTurn.isTurned(turn.turnedId, games.getOrNull(focus.gameIndex)),
-                )
+        Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 14.dp)) {
+            TopBar(
+                platforms = platforms,
+                selected = focus.platformIndex,
+                shown = shelf?.let { shownCount(it, downloadedOnly, gamesFor, games.size) },
+                downloadedOnly = downloadedOnly,
+                sync = sync,
+            )
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    platforms.isEmpty() -> EmptyLibrary(sync)
+                    // Under "downloaded only", a console with nothing shown has nothing downloaded;
+                    // otherwise an empty list (before the first query returns) draws nothing.
+                    games.isEmpty() -> if (downloadedOnly) shelf?.takeIf { it.id > 0 }?.let { NothingDownloaded() }
+                    else -> GameShelf(
+                        games = games,
+                        focusedIndex = focus.gameIndex,
+                        active = true,
+                        downloads = downloads,
+                        coverModel = coverModel,
+                        artModel = artModel,
+                        onSelect = onSelectGame,
+                        staticMedia = staticMedia,
+                        shelfId = shelf?.id ?: 0L,
+                        boxTurned = BoxTurn.isTurned(turn.turnedId, game),
+                    )
+                }
             }
+            CalmFooter(
+                game = game,
+                console = game?.let { ContinuePlaying.consoleOf(it, platforms, shelf) } ?: shelf?.name.orEmpty(),
+                logo = artModel(game?.logoPath),
+                download = game?.let { downloads[it.id] },
+                facts = footer?.takeIf { it.gameId == game?.id },
+                notice = notice,
+                emulatorFor = emulatorFor,
+                favourite = game?.id in favourites,
+            )
         }
-        val game = games.getOrNull(focus.gameIndex)
-        HintBar(
-            game = game,
-            console = game?.let { ContinuePlaying.consoleOf(it, platforms, platforms.getOrNull(focus.platformIndex)) }
-                ?: platforms.getOrNull(focus.platformIndex)?.name.orEmpty(),
-            download = game?.let { downloads[it.id] },
-            notice = notice,
-            emulatorFor = emulatorFor,
-            favourite = game?.id in favourites,
-        )
     }
 }
 
 /**
- * The consoles: the selected one between its neighbours' names (up and down go through them; a
- * change slides the name in from the way it came), the sync state, and the "Sort & view" and
- * "Apps" chips on the right for touch.
+ * The background: the console's [tint], darkening down to a floor under the shelf, with a soft
+ * vignette, and a glow behind the focused box in its cover's colour ([glowFrom], the cover's
+ * image model; a lighter tint until it is read, and in previews).
  */
 @Composable
-private fun ConsoleStrip(
+private fun CalmBackground(tint: Color, glowFrom: Any?) {
+    val shownTint by androidx.compose.animation.animateColorAsState(tint, androidx.compose.animation.core.tween(BACKGROUND_FADE_MS), label = "tint")
+    val glow = rememberCoverGlow(glowFrom)
+    val shownGlow by androidx.compose.animation.animateColorAsState(
+        glow ?: androidx.compose.ui.graphics.lerp(tint, Color.White, 0.35f),
+        androidx.compose.animation.core.tween(BACKGROUND_FADE_MS),
+        label = "glow",
+    )
+    Box(
+        Modifier
+            .fillMaxSize()
+            .drawBehind {
+                drawRect(
+                    Brush.verticalGradient(
+                        0f to androidx.compose.ui.graphics.lerp(shownTint, Color.Black, 0.35f),
+                        0.72f to androidx.compose.ui.graphics.lerp(shownTint, Color.Black, 0.78f),
+                        0.74f to Color(0xFF0B0B0E),
+                        1f to Color(0xFF050507),
+                    ),
+                )
+                drawRect(Brush.radialGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)), radius = size.maxDimension * 0.75f))
+                drawRect(
+                    Brush.radialGradient(
+                        listOf(shownGlow.copy(alpha = 0.36f), shownGlow.copy(alpha = 0.1f), Color.Transparent),
+                        center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height * 0.52f),
+                        radius = size.minDimension * 0.68f,
+                    ),
+                )
+            },
+    )
+}
+
+/**
+ * The glow's colour from the cover [model]: a tiny copy of it read from the art cache and
+ * averaged (CalmTop.glow). Null until it is read, or in previews (where nothing is fetched).
+ * The last colour stays while the next is read, so the glow never blinks off between games.
+ */
+@Composable
+private fun rememberCoverGlow(model: Any?): Color? {
+    if (androidx.compose.ui.platform.LocalInspectionMode.current) return null
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var last by remember { mutableStateOf<Color?>(null) }
+    LaunchedEffect(model) {
+        if (model == null) return@LaunchedEffect
+        val read = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val request = coil3.request.ImageRequest.Builder(context).data(model).size(16).allowHardware(false).build()
+                val image = (coil3.SingletonImageLoader.get(context).execute(request) as? coil3.request.SuccessResult)?.image ?: return@runCatching null
+                val bitmap = image.toBitmap()
+                Color(CalmTop.glow(android.graphics.Bitmap.createScaledBitmap(bitmap, 1, 1, true).getPixel(0, 0)))
+            }.getOrNull()
+        }
+        if (read != null) last = read
+    }
+    return last
+}
+
+/**
+ * The top bar: the console (its name sliding in from the way it came; up and down go through
+ * them) with its game count, a sync's state, and the time. Nothing else.
+ */
+@Composable
+private fun TopBar(
     platforms: List<PlatformEntity>,
     selected: Int,
     /** How many of the selected console's games are on the shelf, when a filter leaves out some (else null). */
@@ -393,20 +458,9 @@ private fun ConsoleStrip(
     /** "Downloaded only" is on: the console's name says so. */
     downloadedOnly: Boolean,
     sync: SyncStatus,
-    onSelect: (Int) -> Unit,
-    onSortView: () -> Unit,
-    onOpenApps: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            Modifier.weight(1f).padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            platforms.getOrNull(selected - 1)?.let { prev ->
-                NeighbourConsole(prev.name, Modifier.weight(1f, fill = false)) { onSelect(selected - 1) }
-            }
+        Box(Modifier.weight(1f)) {
             platforms.getOrNull(selected)?.let { current ->
                 // Only the name slides; the focus has already moved, so a quick second press
                 // starts the next slide at once and none is lost.
@@ -421,35 +475,45 @@ private fun ConsoleStrip(
                     },
                     label = "console",
                 ) { (_, label) ->
-                    Text(
-                        label,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = colors.primary,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
-                    )
+                    Text(label, style = MaterialTheme.typography.titleLarge, color = TOP_TEXT, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            platforms.getOrNull(selected + 1)?.let { next ->
-                NeighbourConsole(next.name, Modifier.weight(1f, fill = false)) { onSelect(selected + 1) }
+        }
+        // A sync's state, quietly; after one failed, Y retries it.
+        syncLabel(sync).takeIf { it.isNotEmpty() }?.let {
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = TOP_MUTED, modifier = Modifier.padding(end = 20.dp))
+        }
+        TopClock()
+    }
+}
+
+/** The time, as the device shows it (12 or 24 hours), kept to the minute; fixed in previews. */
+@Composable
+private fun TopClock() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val preview = androidx.compose.ui.platform.LocalInspectionMode.current
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    if (!preview) {
+        LaunchedEffect(Unit) {
+            while (true) {
+                kotlinx.coroutines.delay(60_000L - System.currentTimeMillis() % 60_000L)
+                now = System.currentTimeMillis()
             }
         }
-        // A sync's state; after one failed, Y retries it.
-        if (sync is SyncStatus.Running || sync is SyncStatus.Failed) {
-            Text(
-                if (sync is SyncStatus.Running) "Syncing ${sync.platform}…" else "Sync failed",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-                modifier = Modifier.padding(start = 16.dp),
-            )
-        }
-        SortViewChip(onSortView, Modifier.padding(start = 12.dp))
-        AppsChip(onOpenApps, Modifier.padding(start = 8.dp))
     }
+    val text = if (preview) "10:24" else android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(now))
+    Text(text, style = MaterialTheme.typography.titleMedium, color = TOP_MUTED)
 }
 
 /** How long the console's name takes to slide in. */
 private const val STRIP_SLIDE_MS = 140
+
+/** How long the background takes to change colour. */
+private const val BACKGROUND_FADE_MS = 400
+
+/** The top screen's text over its tinted background: near-white, and a muted grey. */
+private val TOP_TEXT = Color.White.copy(alpha = 0.92f)
+private val TOP_MUTED = Color.White.copy(alpha = 0.6f)
 
 /**
  * How many of [platform]'s games the shelf shows, for its label: with "Downloaded only", the size
@@ -470,102 +534,77 @@ internal fun consoleLabel(platform: PlatformEntity, shown: Int? = null, download
     else -> "${platform.name}  ${shown ?: platform.romCount}"
 }
 
+/**
+ * Under the shelf, kept calm: the game's logo (where RomM has one, else its title), one muted
+ * line (developer and year), one stats line from what is known ([facts]: time played, rating,
+ * achievements; a field with nothing known is left out, never a placeholder), and the few
+ * essential hints. A [notice] takes the stats line's place while it shows.
+ */
 @Composable
-private fun NeighbourConsole(name: String, modifier: Modifier, onClick: () -> Unit) {
-    Text(
-        name,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
-    )
-}
-
-/** The button that switches to [target]; Select does the same from the pad. */
-@Composable
-private fun SortViewChip(onOpen: () -> Unit, modifier: Modifier = Modifier) =
-    StripChip(PadButton.SELECT, "Sort & view", onOpen, modifier)
-
-/** The app drawer's way in, tucked in the corner: a tap opens it, as B does. */
-@Composable
-private fun AppsChip(onOpen: () -> Unit, modifier: Modifier = Modifier) =
-    StripChip(PadButton.B, "Apps", onOpen, modifier)
-
-/** A small tappable chip: a pad button's glyph (when it has one) and what it does. */
-@Composable
-private fun StripChip(button: PadButton?, label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val colors = MaterialTheme.colorScheme
-    Row(
-        modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(colors.surface)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        button?.let { ButtonGlyph(it) }
-        Text(label, style = MaterialTheme.typography.labelMedium, color = colors.onSurface)
-    }
-}
-
-/** Under the shelf: the focused game's title and console, and the library's few essential hints. */
-@Composable
-private fun HintBar(
+private fun CalmFooter(
     game: GameEntity?,
     console: String,
+    logo: Any?,
     download: DownloadEntity?,
+    facts: FooterFacts?,
     notice: String?,
     emulatorFor: (String) -> String?,
     favourite: Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.Bottom) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            var logoFailed by remember(logo) { mutableStateOf(false) }
+            if (game != null && logo != null && !logoFailed) {
+                AsyncImage(
+                    model = logo,
+                    contentDescription = game.name,
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.CenterStart,
+                    onError = { logoFailed = true },
+                    modifier = Modifier.height(LOGO_HEIGHT).fillMaxWidth(0.55f),
+                )
+            } else {
+                Text(
+                    game?.name ?: " ",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = TOP_TEXT,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(
-                game?.name ?: " ",
-                style = MaterialTheme.typography.titleLarge,
-                color = colors.onBackground,
+                game?.let { CalmTop.subtitle(it, console) } ?: console,
+                style = MaterialTheme.typography.bodyLarge,
+                color = TOP_MUTED,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            val stats = game?.let {
+                CalmTop.stats(it, facts?.totals, facts?.achievements, download)
+                    ?: "No emulator for this console".takeIf { _ -> noEmulator(it, download, emulatorFor) }
+            }
             Text(
-                notice ?: game?.let { shelfStatus(it, console, download, emulatorFor) } ?: console,
+                notice ?: stats ?: " ",
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (notice != null) colors.primary else colors.onSurfaceVariant,
+                color = if (notice != null) colors.primary else Color.White.copy(alpha = 0.5f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        HintRow(
-            Hints.library(game, download, emulatorFor, favourite = favourite),
-            Modifier.padding(start = 16.dp),
-        )
+        HintRow(Hints.library(game, download, emulatorFor, favourite = favourite), Modifier.padding(start = 16.dp, bottom = 2.dp))
     }
 }
 
-/**
- * The line under the title: the console, the year, the size and whether the game is here (and
- * playable: with no emulator for its console, A has nothing to offer, so this line says why).
- */
-private fun shelfStatus(game: GameEntity, console: String, download: DownloadEntity?, emulatorFor: (String) -> String?): String {
-    if (LocalShelves.isLocal(game)) return console
-    val state = when (download?.state) {
-        null -> "not downloaded"
-        DownloadState.QUEUED -> "queued"
-        DownloadState.RUNNING -> {
-            val percent = if (download.bytesTotal > 0) download.bytesDone * 100 / download.bytesTotal else 0
-            "downloading $percent%"
-        }
-        DownloadState.INSTALLED -> if (emulatorFor(game.platformSlug) != null) "on this device" else "on this device, no emulator installed"
-        DownloadState.FAILED -> "failed: ${download.error ?: "unknown error"}"
-    }
-    return listOfNotNull(console, game.releaseYear?.toString(), formatSize(game.fsSizeBytes), state).joinToString("  ·  ")
-}
+/** A game on this device that nothing here can play: no emulator for its console. */
+private fun noEmulator(game: GameEntity, download: DownloadEntity?, emulatorFor: (String) -> String?): Boolean =
+    !LocalShelves.isLocal(game) && download?.state == DownloadState.INSTALLED && emulatorFor(game.platformSlug) == null
+
+/** The logo's height in the footer. */
+private val LOGO_HEIGHT = 64.dp
 
 @Composable
-private fun Header(title: String, sync: SyncStatus, subtitle: String?, onSortView: () -> Unit, onOpenApps: () -> Unit = {}) {
+private fun Header(title: String, sync: SyncStatus, subtitle: String?) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -585,10 +624,6 @@ private fun Header(title: String, sync: SyncStatus, subtitle: String?, onSortVie
                 syncLabel(sync).takeIf { it.isNotEmpty() }?.let {
                     Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                 }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SortViewChip(onSortView)
-                AppsChip(onOpenApps)
             }
         }
     }
