@@ -149,6 +149,12 @@ jobs:
       - name: Build, test and lint
         run: ./gradlew assembleDebug lintDebug :app:verifyRoborazziDebug
 
+      # On a failure, each failed test with the telling lines of its trace (an uncaught
+      # coroutine exception's cause is a Suppressed one), in the log and the run's summary.
+      - name: Summarise failed tests
+        if: ${{ failure() }}
+        run: python3 scripts/ci/failed-tests.py app/build/test-results/testDebugUnitTest "$GITHUB_STEP_SUMMARY"
+
       # Every unit test's report on a failure: what a test reported (an uncaught exception's
       # cause included) is only in its XML.
       - name: Upload test results
