@@ -3,6 +3,7 @@
 package app.genkan
 
 import android.Manifest
+import android.app.ActivityOptions
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
@@ -119,6 +120,7 @@ class LowerActivity : ComponentActivity() {
                     CompanionMode.DETAILS -> GameDetailsScreen(
                         details,
                         onShowReader = details::showReader,
+                        onOpenApps = ::openAppsOnTop,
                         // A tap on a word in the manual looks it up, counted for the game shown.
                         manualView = { file, close ->
                             val game by details.details.collectAsStateWithLifecycle()
@@ -150,6 +152,18 @@ class LowerActivity : ComponentActivity() {
      * then restarts it on wake. That brings this same instance back, so onCreate never runs.
      */
     /** Asks for the home role again, as the setup screen's "Enable Genkan as Home" does. */
+    /**
+     * The bottom screen's "Apps": the drawer opens on the top screen, with Genkan's home brought
+     * to the front there first, so it never opens behind an emulator or another app.
+     */
+    private fun openAppsOnTop() {
+        details.openApps()
+        val home = Intent(this, HomeActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        runCatching { startActivity(home, ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle()) }
+            .onFailure { Log.w(TAG, "Couldn't bring home to the front for the apps: $it") }
+    }
+
     private fun makeHomeAgain() {
         HomeAppComponent.setEnabled(this, true)
         val roles = getSystemService(RoleManager::class.java) ?: return

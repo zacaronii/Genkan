@@ -293,7 +293,7 @@ class HomeActivity : ComponentActivity() {
                     viewModel.checkServers()
                     appViewModel.openSettings()
                 }
-                else if (pad == null || !libraryViewModel.onKey(pad, event.repeatCount)) return super.dispatchKeyEvent(event)
+                else if (pad == null || !libraryViewModel.onKey(pad, event.repeatCount, fromBack = event.keyCode == KeyEvent.KEYCODE_BACK)) return super.dispatchKeyEvent(event)
             }
             // B steps from a group's rows back to the group list, and only then out of settings.
             Screen.SETTINGS -> {
