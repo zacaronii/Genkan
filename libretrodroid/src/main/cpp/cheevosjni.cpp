@@ -2,6 +2,9 @@
 #include <string>
 
 #include "cheevos.h"
+#include "chdhash.h"
+#include "rc_hash.h"
+#include <cstring>
 
 // Genkan: com.swordfish.libretrodroid.Cheevos, RetroAchievements through rcheevos (cheevos.cpp).
 
@@ -35,6 +38,19 @@ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_Cheevos_nativeServerResp
 
 JNIEXPORT jstring JNICALL Java_com_swordfish_libretrodroid_Cheevos_nativeAchievements(JNIEnv* env, jclass) {
     return env->NewStringUTF(libretrodroid::Cheevos::getInstance().achievementsJson().c_str());
+}
+
+JNIEXPORT jstring JNICALL Java_com_swordfish_libretrodroid_Cheevos_nativeHash(JNIEnv* env, jclass, jstring path, jint consoleId) {
+    // The hash RetroAchievements knows the game by, read as the client reads it (CHD through libchdr).
+    std::string file = text(env, path);
+    rc_hash_iterator_t iterator;
+    rc_hash_initialize_iterator(&iterator, file.c_str(), nullptr, 0);
+    // The iterator keeps the path only so far: its CD reader is ours from here.
+    libretrodroid::chdCdReader(&iterator.callbacks.cdreader);
+    char hash[33] = {};
+    int ok = rc_hash_generate(hash, static_cast<uint32_t>(consoleId), &iterator);
+    rc_hash_destroy_iterator(&iterator);
+    return env->NewStringUTF(ok ? hash : "");
 }
 
 JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_Cheevos_nativeStop(JNIEnv* env, jclass) {

@@ -15,8 +15,8 @@ find_package (oboe REQUIRED CONFIG)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(WITH_SYSTEM_ZLIB ON CACHE BOOL "" FORCE)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party/libchdr libchdr EXCLUDE_FROM_ALL)
-add_library(genkan_disc STATIC discsector.h discsector.cpp)
-target_link_libraries(genkan_disc PRIVATE chdr-static)
+add_library(genkan_disc STATIC discsector.h discsector.cpp chdhash.h chdhash.cpp)
+target_link_libraries(genkan_disc PRIVATE chdr-static rcheevos)
 
 include_directories("libretro/libretro-common/include")
 

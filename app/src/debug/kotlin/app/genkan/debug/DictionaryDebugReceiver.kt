@@ -193,6 +193,23 @@ class DictionaryDebugReceiver : BroadcastReceiver() {
                         val roms = if (rom != 0L) listOf(rom) else database.downloads().all().first().map { it.romId }
                         roms.forEach { Log.i(TAG, "Save sync of rom $it ran: ${saveSync.sync(it, dryRun = dry)}") }
                     }
+                    "app.genkan.debug.RA_HASH" -> {
+                        // The RetroAchievements hash of a downloaded game's file (read only).
+                        val rom = intent.getLongExtra("rom", 0)
+                        val download = database.downloads().get(rom)
+                        val game = database.library().game(rom)
+                        val console = game?.let { app.genkan.cheevos.RetroAchievements.consoleId(it.platformSlug) }
+                        if (download == null || console == null) {
+                            Log.w(TAG, "RA hash: rom $rom isn't downloaded or its console has no RetroAchievements id")
+                        } else {
+                            val installed = File(download.path)
+                            val file = if (installed.isDirectory) app.genkan.launch.LaunchCommandBuilder.bootFileIn(installed) else installed
+                            System.loadLibrary("libretrodroid")
+                            val started = System.currentTimeMillis()
+                            val hash = file?.let { com.swordfish.libretrodroid.Cheevos.hash(it.path, console) }.orEmpty()
+                            Log.i(TAG, "RA hash of rom $rom (console $console, .${file?.extension}): ${hash.ifEmpty { "none" }} in ${System.currentTimeMillis() - started} ms")
+                        }
+                    }
                     "app.genkan.debug.CORE" -> {
                         val platform = intent.getStringExtra("platform").orEmpty()
                         val core = intent.getStringExtra("core")
@@ -540,6 +557,7 @@ class DictionaryDebugReceiver : BroadcastReceiver() {
             "app.genkan.debug.TEST_MODE",
             "app.genkan.debug.CORE",
             "app.genkan.debug.GRAPHICS",
+            "app.genkan.debug.RA_HASH",
             "app.genkan.debug.VULKAN_FAILED",
             "app.genkan.debug.OPTION",
             "app.genkan.debug.TUNING",
