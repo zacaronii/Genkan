@@ -40,7 +40,7 @@ object TestSaves {
     fun prepare(real: Paths, scratch: Paths): Boolean = runCatching {
         // Where the last test play of the game was left (its resume state, SaveStates.RESUME) is
         // carried to this one, so Continue can be tried; it never leaves the scratch.
-        val resume = File(scratch.statesDirectory, RESUME_FILE).takeIf { it.isFile }?.readBytes()
+        val resume = RESUME_FILES.mapNotNull { name -> File(scratch.statesDirectory, name).takeIf { it.isFile }?.let { name to it.readBytes() } }
         // Fresh each start otherwise: what a test play wrote before is nothing to this one.
         for (dir in listOf(scratch.saveFile.parentFile!!, scratch.savesDirectory, scratch.statesDirectory)) {
             if (dir.exists() && !dir.deleteRecursively()) return false
@@ -51,12 +51,12 @@ object TestSaves {
             // Their times too: a state's time is when it was saved, as the player shows it.
             real.statesDirectory.listFiles()?.filter { it.isFile }?.forEach { copyKeepingTime(it, File(scratch.statesDirectory, it.name)) }
         }
-        resume?.let { File(scratch.statesDirectory, RESUME_FILE).writeBytes(it) }
+        resume.forEach { (name, bytes) -> File(scratch.statesDirectory, name).writeBytes(bytes) }
         true
     }.getOrDefault(false)
 
-    /** The resume state's file name (SaveStates.file(SaveStates.RESUME)). */
-    private const val RESUME_FILE = "resume.state.gz"
+    /** The resume states' file names, the newest and the two kept before it (SaveStates.RESUME…). */
+    private val RESUME_FILES = listOf("resume.state.gz", "resume.1.state.gz", "resume.2.state.gz")
 
     private fun copyKeepingTime(from: File, to: File) {
         from.copyTo(to, overwrite = true)

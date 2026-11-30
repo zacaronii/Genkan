@@ -29,6 +29,8 @@ class SaveStates(private val dir: File, private val core: String) {
     fun file(slot: Int): File = File(dir, when (slot) {
         BEFORE_LOAD -> "before-load.state.gz"
         RESUME -> "resume.state.gz"
+        RESUME_BEFORE -> "resume.1.state.gz"
+        RESUME_BEFORE_THAT -> "resume.2.state.gz"
         else -> "slot$slot.state.gz"
     })
 
@@ -65,6 +67,7 @@ class SaveStates(private val dir: File, private val core: String) {
             part.delete()
             throw e
         }
+        if (slot == RESUME) return keepResume(part)
         val bak = File(dir, target.name + ".bak")
         val kept = target.isFile && slot != BEFORE_LOAD
         if (kept) {
@@ -77,6 +80,35 @@ class SaveStates(private val dir: File, private val core: String) {
             if (kept) bak.renameTo(target)
             throw IOException("couldn't save it")
         }
+    }
+
+    /**
+     * The newest resume state ([part], written whole) takes its place, the last three kept: the one
+     * before goes to [RESUME_BEFORE], that one to [RESUME_BEFORE_THAT], the oldest is let go. A choice
+     * of Start by mistake can't lose a long session: it's still among them. A rename that fails puts
+     * every one back as it was.
+     */
+    private fun keepResume(part: File) {
+        val newest = file(RESUME)
+        val before = file(RESUME_BEFORE)
+        val beforeThat = file(RESUME_BEFORE_THAT)
+        // The one .bak a resume state had before three were kept is the one before it.
+        val legacy = File(dir, newest.name + ".bak")
+        if (legacy.isFile && !before.exists()) legacy.renameTo(before) else legacy.delete()
+        val dropped = File(dir, beforeThat.name + ".dropped")
+        dropped.delete()
+        if (beforeThat.isFile) beforeThat.renameTo(dropped)
+        if (before.isFile) before.renameTo(beforeThat)
+        if (newest.isFile) newest.renameTo(before)
+        if (!part.renameTo(newest)) {
+            part.delete()
+            // Back as they were.
+            if (before.isFile) before.renameTo(newest)
+            if (beforeThat.isFile) beforeThat.renameTo(before)
+            if (dropped.isFile) dropped.renameTo(beforeThat)
+            throw IOException("couldn't save it")
+        }
+        dropped.delete()
     }
 
     /**
@@ -147,6 +179,9 @@ class SaveStates(private val dir: File, private val core: String) {
         const val BEFORE_LOAD = 0
         /** Where the game was left: taken as it's left, offered when it starts again ([Resume]). */
         const val RESUME = -1
+        /** The resume states before the newest: the one before it, and the one before that. */
+        const val RESUME_BEFORE = -2
+        const val RESUME_BEFORE_THAT = -3
         private const val MAGIC = "GENKAN-STATE"
         private const val VERSION = "1"
         private const val MAX_HEADER = 128
