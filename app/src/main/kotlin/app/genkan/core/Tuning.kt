@@ -82,7 +82,9 @@ object TuningLadders {
             TuningStep("vi-skip", mapOf("dolphin_vi_skip" to "enabled"), risky = true, live = false, label = "VI skip"),
             TuningStep("vi-skip-cpu-80", mapOf("dolphin_vi_skip" to "enabled", "dolphin_cpu_clock_rate" to "0.80"), risky = true, live = false, label = "VI skip, CPU 80%"),
         ),
-        defaultId = "default",
+        // 2x by default: measured on the Thor (a GameCube scene 10 minutes at full speed, 66 C; a
+        // Wii scene at 70 C, its dips the same as at 1x). The learner steps a hot game down to 1x.
+        defaultId = "efb-2x",
         defaults = mapOf("dolphin_efb_scale" to "1", "dolphin_vi_skip" to "disabled", "dolphin_cpu_clock_rate" to "1.00"),
     )
 
@@ -97,7 +99,9 @@ object TuningLadders {
             TuningStep("320x240", mapOf("reicast_internal_resolution" to "320x240"), live = false, label = "½×"),
             TuningStep("auto-skip", mapOf("reicast_internal_resolution" to "320x240", "reicast_auto_skip_frame" to "some"), risky = true, live = false, label = "½×, frame skip"),
         ),
-        defaultId = "default",
+        // 2x by default: 1x, 2x and 3x all held full speed on the Thor (3x 10 minutes at 62 C on a
+        // light scene); 2x keeps room for heavier ones, and the learner steps a hot game down.
+        defaultId = "1280x960",
         defaults = mapOf("reicast_internal_resolution" to "640x480", "reicast_auto_skip_frame" to "disabled"),
     )
 
@@ -110,8 +114,23 @@ object TuningLadders {
             TuningStep("960x544", mapOf("ppsspp_internal_resolution" to "960x544"), live = false, label = "2×"),
             TuningStep("480x272", mapOf("ppsspp_internal_resolution" to "480x272"), live = false, label = "1×"),
         ),
-        defaultId = "default",
+        // 4x by default: 10 minutes at full speed on the Thor, the GPU at 3% and 53 C, on a light
+        // game; a heavier 3D game that runs hot is stepped down by the learner.
+        defaultId = "1920x1088",
         defaults = mapOf("ppsspp_internal_resolution" to "1440x816"),
+    )
+
+    // LRPS2's resolution. 1x by default: 2x held full speed on the Thor but reached 76 C in 10
+    // minutes, and a PS2 game's slow stretches show at 1x already. 2x is a game's own choice, and the
+    // learner steps a hot one back to 1x at its next start. Not live: the learner never tries 2x on
+    // its own, and no round has measured the resolution changing as the game runs.
+    private val lrps2 = TuningLadder(
+        steps = listOf(
+            TuningStep("2x", mapOf("pcsx2_upscale_multiplier" to "2x"), live = false, label = "2×"),
+            TuningStep("default", emptyMap(), live = false, label = "1×"),
+        ),
+        defaultId = "default",
+        defaults = mapOf("pcsx2_upscale_multiplier" to "1x (Native)"),
     )
 
     /** The ladder named [tuning] (a core's CoreDef.tuning); null for a core light enough to need none. */
@@ -119,6 +138,7 @@ object TuningLadders {
         "dolphin" -> dolphin
         "flycast" -> flycast
         "ppsspp" -> ppsspp
+        "lrps2" -> lrps2
         else -> null
     }
 

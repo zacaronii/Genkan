@@ -87,11 +87,11 @@ class RenderersTest {
     @Test
     fun `cores with one way to draw have no axis, and no ladder holds a renderer`() {
         assertNull(CoreCatalog.cores.single { it.id == "mgba" }.renderers)
-        listOf("dolphin", "flycast", "ppsspp").forEach { name ->
+        // LRPS2's ladder is its resolution only: its renderer is its axis.
+        listOf("dolphin", "flycast", "ppsspp", "lrps2").forEach { name ->
             val ladder = TuningLadders.of(name)!!
             assertFalse(name, ladder.steps.any { "pcsx2_renderer" in it.options || "citra_graphics_api" in it.options })
         }
-        assertNull(TuningLadders.of("lrps2"))
         assertNull(TuningLadders.of("azahar_libretro"))
     }
 

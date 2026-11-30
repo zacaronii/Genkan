@@ -75,8 +75,12 @@ class CoreOptionsTest {
 
     @Test
     fun `a pinned key takes the steps that set it out of the learner's ladder, never the default`() {
+        // Dolphin's default is its 2x step: it stays (the owner's pin still wins over what it sets).
         val pinned = dolphin.without(setOf("dolphin_efb_scale"))
-        assertEquals(listOf("default", "vi-skip", "vi-skip-cpu-80"), pinned.steps.map { it.id })
+        assertEquals(listOf("efb-2x", "default", "vi-skip", "vi-skip-cpu-80"), pinned.steps.map { it.id })
+        // A step that sets the pinned key and isn't the default goes.
+        val atOne = dolphin.copy(defaultId = "default").without(setOf("dolphin_efb_scale"))
+        assertEquals(listOf("default", "vi-skip", "vi-skip-cpu-80"), atOne.steps.map { it.id })
         assertEquals(dolphin, dolphin.without(emptySet()))
         // A renderer's own key (LRPS2's Software sets pcsx2_renderer) is no option a game pins.
         val renderKeys = CoreCatalog.byId("lrps2")!!.renderers!!.defaults.keys
@@ -85,7 +89,8 @@ class CoreOptionsTest {
 
     @Test
     fun `the learner never moves a game onto a step that changes a pinned option`() {
-        val learner = TuningLearner(dolphin.without(setOf("dolphin_efb_scale")), "default")
+        // A ladder whose default is 1x: the 2x step sets the pinned key and isn't the default.
+        val learner = TuningLearner(dolphin.copy(defaultId = "default").without(setOf("dolphin_efb_scale")), "default")
         val full = TuningLearner.Second(speed = 1.0, busiest = 0.2, gpuBusyPercent = 20, hottestC = 50, fastestMhz = 3000)
         val decisions = (1..(TuningLearner.SETTLE + TuningLearner.ROOM * 3)).mapNotNull { learner.second(full) }
         assertTrue(decisions.none { it.step == "efb-2x" })
