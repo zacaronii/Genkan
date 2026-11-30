@@ -134,6 +134,10 @@ class HomeActivity : ComponentActivity() {
                     LibraryEvent.NeedStorageAccess -> startActivity(
                         Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, "package:$packageName".toUri())
                     )
+                    LibraryEvent.NeedWriteSettings -> startActivity(
+                        Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, "package:$packageName".toUri())
+                    )
+                    LibraryEvent.OpenSystemQuickSettings -> openSystemQuickSettings()
                     LibraryEvent.NeedNotifications -> if (!askedForNotifications &&
                         checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                     ) {
@@ -211,6 +215,7 @@ class HomeActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        libraryViewModel.refreshQuickSettings()
         feedback.foreground = true
         getSystemService(DisplayManager::class.java).registerDisplayListener(displayWatch, null)
         dualScreen.refresh()
@@ -257,6 +262,22 @@ class HomeActivity : ComponentActivity() {
 
     private fun startCompanionIfMissing() {
         dualScreen.startCompanionIfMissing(this)
+    }
+
+    /**
+     * The system's Quick Settings panel, where AYN keeps its own (performance, fan): opened the way
+     * the status bar opens it. Android has no public call for this, so it goes through the status
+     * bar service's own method, which EXPAND_STATUS_BAR allows; where that is refused, the library
+     * says so.
+     */
+    @SuppressLint("WrongConstant")
+    private fun openSystemQuickSettings() {
+        val opened = runCatching {
+            val statusBar = getSystemService("statusbar") ?: return@runCatching false
+            statusBar.javaClass.getMethod("expandSettingsPanel").invoke(statusBar)
+            true
+        }.getOrDefault(false)
+        if (!opened) libraryViewModel.showNotice("Swipe down from the top for AYN's quick settings")
     }
 
     /** The right stick on the library: pushed left or right, it turns the focused box (StickTurn). */

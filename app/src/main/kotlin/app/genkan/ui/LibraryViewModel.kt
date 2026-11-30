@@ -58,6 +58,8 @@ import app.genkan.library.LibraryFocus
 import app.genkan.library.FocusMemory
 import app.genkan.library.QuickMenu
 import app.genkan.library.QuickMenuState
+import app.genkan.library.QuickSettings
+import app.genkan.library.QuickSettingsState
 import app.genkan.library.Sections
 import app.genkan.library.LibraryNavigator
 import app.genkan.library.LibraryOrder
@@ -92,6 +94,10 @@ sealed class LibraryEvent {
     data object NeedStorageAccess : LibraryEvent()
     /** Ask once, so the download progress notification is visible. */
     data object NeedNotifications : LibraryEvent()
+    /** The quick settings' brightness needs "Modify system settings": Android's page for it. */
+    data object NeedWriteSettings : LibraryEvent()
+    /** The quick settings' "AYN quick settings": the system's own Quick Settings panel. */
+    data object OpenSystemQuickSettings : LibraryEvent()
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -580,6 +586,12 @@ class LibraryViewModel @Inject constructor(
         _orderPanel.value?.let { row -> return onOrderPanelKey(row, key, repeatCount) }
         if (_drawerOpen.value) return onDrawerKey(key, repeatCount)
         _quickMenu.value?.let { return onQuickMenuKey(it, key, repeatCount) }
+        _quickSettings.value?.let { return onQuickSettingsKey(it, key, repeatCount) }
+        // R3 (the right stick's click) opens the quick settings.
+        if (key == PadKey.R3) {
+            if (repeatCount == 0) openQuickSettings()
+            return true
+        }
         // L3 (the left stick's click) opens the quick menu.
         if (key == PadKey.L3) {
             if (repeatCount == 0) openQuickMenu()
@@ -643,6 +655,101 @@ class LibraryViewModel @Inject constructor(
         _focus.value = next
         val id = platforms.value.getOrNull(next.platformIndex)?.id ?: return
         if (shelf.value.platformId == id) memory.note(id, shelf.value.games, next.gameIndex)
+    }
+
+    private val uiSoundsOn = viewSettings.uiSounds.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    private val hapticsOn = viewSettings.haptics.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    private val _quickSettings = MutableStateFlow<QuickSettingsState?>(null)
+    /** The quick settings (R3) while open, else null. */
+    val quickSettings: StateFlow<QuickSettingsState?> = _quickSettings.asStateFlow()
+
+    /** The system brightness, when Genkan may change it ("Modify system settings"); else null. */
+    private fun systemBrightness(): Int? = runCatching {
+        if (!android.provider.Settings.System.canWrite(context)) null
+        else android.provider.Settings.System.getInt(context.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS)
+    }.getOrNull()
+
+    fun openQuickSettings() {
+        feedback.play(Cue.OPEN)
+        _quickSettings.value = QuickSettingsState(brightness = systemBrightness(), uiSounds = uiSoundsOn.value, haptics = hapticsOn.value)
+    }
+
+    fun closeQuickSettings() {
+        _quickSettings.value = null
+    }
+
+    /** Back from Android's permission page (or anywhere): the brightness row reads again. */
+    fun refreshQuickSettings() {
+        _quickSettings.update { it?.copy(brightness = systemBrightness()) }
+    }
+
+    /** The quick settings have the pad while open: up and down pick, left and right set the brightness, A changes, B or R3 close. */
+    private fun onQuickSettingsKey(state: QuickSettingsState, key: PadKey, repeatCount: Int): Boolean {
+        val fresh = repeatCount == 0
+        val row = QuickSettings.Row.entries[state.row]
+        when (key) {
+            PadKey.UP, PadKey.DOWN -> {
+                val to = Wrap.step(state.row, QuickSettings.Row.entries.size, if (key == PadKey.UP) -1 else 1, repeatCount)
+                feedback.play(if (to == state.row) Cue.END else Cue.MOVE)
+                _quickSettings.value = state.copy(row = to)
+            }
+            PadKey.LEFT, PadKey.RIGHT -> if (row == QuickSettings.Row.BRIGHTNESS) stepBrightness(if (key == PadKey.LEFT) -1 else 1)
+            PadKey.A -> if (fresh) chooseQuickSetting(state.row)
+            PadKey.B, PadKey.R3 -> if (fresh) {
+                feedback.play(Cue.CLOSE)
+                closeQuickSettings()
+            }
+            else -> Unit
+        }
+        return true
+    }
+
+    /** The brightness a step up or down (QuickSettings.step), written to the system's. */
+    fun stepBrightness(direction: Int) {
+        val state = _quickSettings.value ?: return
+        val now = state.brightness ?: run {
+            _events.tryEmit(LibraryEvent.NeedWriteSettings)
+            return
+        }
+        val to = QuickSettings.step(now, direction)
+        feedback.play(if (to == now) Cue.END else Cue.MOVE)
+        val written = runCatching {
+            android.provider.Settings.System.putInt(context.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS, to)
+        }.getOrDefault(false)
+        if (written) _quickSettings.value = state.copy(brightness = to)
+    }
+
+    /** The quick settings' [row] chosen (A, or a tap). */
+    fun chooseQuickSetting(row: Int) {
+        val state = _quickSettings.value ?: return
+        _quickSettings.value = state.copy(row = row)
+        when (QuickSettings.Row.entries.getOrNull(row)) {
+            QuickSettings.Row.BRIGHTNESS -> if (state.brightness == null) _events.tryEmit(LibraryEvent.NeedWriteSettings)
+            QuickSettings.Row.UI_SOUNDS -> {
+                val on = !state.uiSounds
+                _quickSettings.value = state.copy(row = row, uiSounds = on)
+                viewModelScope.launch {
+                    viewSettings.setUiSounds(on)
+                    // Heard (and felt) once it's on.
+                    feedback.play(Cue.SELECT)
+                }
+            }
+            QuickSettings.Row.HAPTICS -> {
+                val on = !state.haptics
+                _quickSettings.value = state.copy(row = row, haptics = on)
+                viewModelScope.launch {
+                    viewSettings.setHaptics(on)
+                    feedback.play(Cue.SELECT)
+                }
+            }
+            QuickSettings.Row.AYN -> {
+                feedback.play(Cue.SELECT)
+                closeQuickSettings()
+                _events.tryEmit(LibraryEvent.OpenSystemQuickSettings)
+            }
+            null -> Unit
+        }
     }
 
     /** The games played longest here, for the quick menu's "Most played". */
@@ -1010,6 +1117,9 @@ class LibraryViewModel @Inject constructor(
         noticeJob?.cancel()
         _notice.value = "Select: close ${emulator.displayName} (it still has the bottom screen)"
     }
+
+    /** A short notice under the title, from the activity. */
+    fun showNotice(message: String) = show(message)
 
     private fun closeLingering() {
         val emulator = lingering ?: return

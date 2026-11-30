@@ -138,6 +138,26 @@ class ScreenshotTest {
         library(LibraryView.SHELF, platformIndex = 1, FakeData.psxGames, gameIndex = 3, staticMedia = false)
     }
 
+    /** The quick settings (R3): brightness at 45%, sounds off, haptics on, AYN's own a press away. */
+    @Test
+    @Config(qualifiers = TOP_SCREEN)
+    fun shelfQuickSettings() = shoot("shelf_quick_settings", TOP_PIXELS) {
+        library(
+            LibraryView.SHELF, platformIndex = 1, FakeData.psxGames, gameIndex = 3, staticMedia = true,
+            quickSettings = app.genkan.library.QuickSettingsState(brightness = 115),
+        )
+    }
+
+    /** The quick settings before Genkan may change the brightness: the row offers Android's page. */
+    @Test
+    @Config(qualifiers = TOP_SCREEN)
+    fun shelfQuickSettingsNoBrightness() = shoot("shelf_quick_settings_no_brightness", TOP_PIXELS) {
+        library(
+            LibraryView.SHELF, platformIndex = 1, FakeData.psxGames, gameIndex = 3, staticMedia = true,
+            quickSettings = app.genkan.library.QuickSettingsState(row = 0, brightness = null, uiSounds = true),
+        )
+    }
+
     /** The quick menu (L3): every item it can offer, the pad on "Random game". */
     @Test
     @Config(qualifiers = TOP_SCREEN)
@@ -412,6 +432,7 @@ class ScreenshotTest {
         footer: FooterFacts? = null,
         section: String? = null,
         quickMenu: app.genkan.library.QuickMenuState? = null,
+        quickSettings: app.genkan.library.QuickSettingsState? = null,
     ) {
         LibraryContent(
             view = view,
@@ -437,6 +458,7 @@ class ScreenshotTest {
             footer = footer,
             section = section,
             quickMenu = quickMenu,
+            quickSettings = quickSettings,
         )
     }
 
