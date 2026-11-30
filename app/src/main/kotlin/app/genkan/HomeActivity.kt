@@ -89,6 +89,7 @@ class HomeActivity : ComponentActivity() {
     @Inject lateinit var launcher: LauncherPresence
     @Inject lateinit var sampleInbox: SampleInbox
     @Inject lateinit var downloadQueue: DownloadQueue
+    @Inject lateinit var feedback: app.genkan.feedback.UiFeedback
 
     private val viewModel: SetupViewModel by viewModels()
     private val appViewModel: AppViewModel by viewModels()
@@ -202,12 +203,15 @@ class HomeActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        // Sounds and haptics only while the home screen is in front: never over a game.
+        feedback.foreground = false
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayWatch)
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
+        feedback.foreground = true
         getSystemService(DisplayManager::class.java).registerDisplayListener(displayWatch, null)
         dualScreen.refresh()
         viewModel.refresh()
@@ -392,6 +396,12 @@ class HomeActivity : ComponentActivity() {
             }
             SetupAction.BUILT_IN_PLAYER -> lifecycleScope.launch {
                 viewModel.playerSettings.setEnabled(!viewModel.playerSettings.isEnabled())
+            }
+            SetupAction.UI_SOUNDS -> lifecycleScope.launch {
+                viewModel.librarySettings.setUiSounds(!viewModel.librarySettings.uiSounds.first())
+            }
+            SetupAction.HAPTICS -> lifecycleScope.launch {
+                viewModel.librarySettings.setHaptics(!viewModel.librarySettings.haptics.first())
             }
             SetupAction.INSERT_ANIMATION -> lifecycleScope.launch {
                 viewModel.librarySettings.setInsertAnimation(!viewModel.librarySettings.insertAnimation.first())

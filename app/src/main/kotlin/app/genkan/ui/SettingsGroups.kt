@@ -1,5 +1,6 @@
 package app.genkan.ui
 
+import app.genkan.feedback.Cue
 import app.genkan.input.PadKey
 import app.genkan.input.Wrap
 
@@ -23,7 +24,7 @@ data class SettingsGroup(
 enum class SettingsInfo { STATUS, ROMM_ACCOUNT, SHORTCUTS, VERSION, LICENCE }
 
 /** The on/off settings a switch row can show. */
-enum class SwitchKey { HOME, BUILT_IN_PLAYER, INSERT_ANIMATION, PSP_TEXT, AZAHAR_TEXT, ARMSX2_TEXT, FULL_BOX, PREFETCH_MANUALS, FACE_A_ON_RIGHT, LEARNING }
+enum class SwitchKey { HOME, BUILT_IN_PLAYER, INSERT_ANIMATION, UI_SOUNDS, HAPTICS, PSP_TEXT, AZAHAR_TEXT, ARMSX2_TEXT, FULL_BOX, PREFETCH_MANUALS, FACE_A_ON_RIGHT, LEARNING }
 
 /** A row of a group, the only things the gamepad lands on. */
 sealed interface SettingsRow {
@@ -134,6 +135,8 @@ object SettingsGroups {
                 SettingsRow.Button("Exact play time", SetupAction.USAGE_ACCESS),
                 SettingsRow.Button("Headphones", SetupAction.HEADPHONES),
                 SettingsRow.Switch("Insert animation", SwitchKey.INSERT_ANIMATION, SetupAction.INSERT_ANIMATION),
+                SettingsRow.Switch("UI sounds", SwitchKey.UI_SOUNDS, SetupAction.UI_SOUNDS),
+                SettingsRow.Switch("Haptics", SwitchKey.HAPTICS, SetupAction.HAPTICS),
             ),
         ),
         SettingsGroup(
@@ -174,6 +177,19 @@ data class SettingsFocus(
 
 /** Pure focus moves, so navigation can be tested without a screen. */
 object SettingsNavigator {
+
+    /**
+     * The sound and haptic for a key that took the focus from [before] to [after]: into a group's
+     * rows a choice, out of them back, a row [pressed] a choice, a move a tick, and a press that
+     * moved nothing (an end held to) the bump.
+     */
+    fun cueFor(before: SettingsFocus, after: SettingsFocus, key: PadKey, pressed: Boolean): Cue = when {
+        pressed -> Cue.SELECT
+        before.help != after.help -> if (after.help) Cue.OPEN else Cue.CLOSE
+        before.pane != after.pane -> if (after.pane == SettingsPane.ROWS) Cue.SELECT else Cue.BACK
+        before == after && (key == PadKey.UP || key == PadKey.DOWN) -> Cue.END
+        else -> Cue.MOVE
+    }
 
     /**
      * Returns the new focus, or null when the key is not one the page handles here. B on the

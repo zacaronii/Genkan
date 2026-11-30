@@ -80,6 +80,9 @@ data class SetupState(
     val textSamples: Boolean,
     val dictionaries: List<DictionaryEntity>,
     val insertAnimation: Boolean = true,
+    /** The home screen's UI sounds (off to begin with) and haptics (on). */
+    val uiSounds: Boolean = false,
+    val haptics: Boolean = true,
     val fullBox: Boolean = true,
     val prefetchManuals: Boolean = true,
     val faceAOnRight: Boolean = false,
@@ -118,6 +121,8 @@ data class SetupState(
         SwitchKey.HOME -> homeOn(status)
         SwitchKey.BUILT_IN_PLAYER -> builtInPlayer
         SwitchKey.INSERT_ANIMATION -> insertAnimation
+        SwitchKey.UI_SOUNDS -> uiSounds
+        SwitchKey.HAPTICS -> haptics
         SwitchKey.FULL_BOX -> fullBox
         SwitchKey.PREFETCH_MANUALS -> prefetchManuals
         SwitchKey.FACE_A_ON_RIGHT -> faceAOnRight
@@ -554,6 +559,16 @@ private fun switchExplanation(key: SwitchKey, state: SetupState): String = when 
         "Play supported consoles inside Genkan"
     } else {
         "Every game starts in its emulator app"
+    }
+    SwitchKey.UI_SOUNDS -> if (state.uiSounds) {
+        "A soft click as you move and choose"
+    } else {
+        "The home screen is silent"
+    }
+    SwitchKey.HAPTICS -> if (state.haptics) {
+        "A light tap as you move, a bump at the end of a list"
+    } else {
+        "No vibration on the home screen"
     }
     SwitchKey.INSERT_ANIMATION -> if (state.insertAnimation) {
         "A game's disc or cartridge goes in first"

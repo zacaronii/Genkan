@@ -67,6 +67,10 @@ enum class SetupAction {
     /** The player learns each game's speed step. */
     LEARNING,
     INSERT_ANIMATION,
+    /** The home screen's UI sounds, on or off. */
+    UI_SOUNDS,
+    /** The home screen's haptics, on or off. */
+    HAPTICS,
     /** The shelf's focused game as a full box, or its case. */
     FULL_BOX,
     PREFETCH_MANUALS,
@@ -117,6 +121,8 @@ class SetupViewModel @Inject constructor(
     private val saveSync: app.genkan.saves.SaveSync,
     private val logSaver: LogSaver,
     @ApplicationContext private val context: Context,
+    /** The home screen's sounds and haptics. */
+    private val feedback: app.genkan.feedback.UiFeedback,
 ) : ViewModel() {
 
 
@@ -176,6 +182,7 @@ class SetupViewModel @Inject constructor(
         playerSettings.aOnRight, armsxText.enabled, yomikataCatalog.status, ankiMiner.status, readingLog.status,
         playerSettings.learning, looks.consoles, playerSettings.lowLatencyOff, playerSettings.faceSwapped, playerSettings.coreChoice,
         ankiReach, storage, pressAgainArmed, tuningCount, logSaved, saveSync.counts,
+        librarySettings.uiSounds, librarySettings.haptics,
     ) { v ->
         SetupState(
             status = v[0] as DualScreenStatus,
@@ -210,6 +217,8 @@ class SetupViewModel @Inject constructor(
             tuningSteps = v[26] as Int,
             logSaved = v[27] as String?,
             saveSync = v[28] as app.genkan.saves.SyncCounts,
+            uiSounds = v[29] as Boolean,
+            haptics = v[30] as Boolean,
         )
     }.stateIn(
         viewModelScope,
@@ -298,6 +307,7 @@ class SetupViewModel @Inject constructor(
         val next = SettingsNavigator.onKey(current, key, groups, repeatCount) ?: return KeyResult(consumed = false)
         _focus.value = next
         val pressed = key == PadKey.A && current.pane == SettingsPane.ROWS
+        feedback.play(SettingsNavigator.cueFor(current, next, key, pressed))
         return KeyResult(consumed = true, action = if (pressed) actionFor(groups[next.group].rows[next.row]) else null)
     }
 
