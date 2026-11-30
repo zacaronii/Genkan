@@ -56,6 +56,7 @@ import app.genkan.library.GameEntity
 import app.genkan.library.LibraryDao
 import app.genkan.library.LibraryFocus
 import app.genkan.library.FocusMemory
+import app.genkan.library.Sections
 import app.genkan.library.LibraryNavigator
 import app.genkan.library.LibraryOrder
 import app.genkan.library.OrderPanel
@@ -594,6 +595,10 @@ class LibraryViewModel @Inject constructor(
             }
             return true
         }
+        if (key == PadKey.L2 || key == PadKey.R2) {
+            jumpSection(forward = key == PadKey.R2)
+            return true
+        }
         val focusedGame = games.value.getOrNull(_focus.value.gameIndex)
         if (focusedGame != null && key == PadKey.A) {
             primaryAction(focusedGame); return true
@@ -630,6 +635,27 @@ class LibraryViewModel @Inject constructor(
         _focus.value = next
         val id = platforms.value.getOrNull(next.platformIndex)?.id ?: return
         if (shelf.value.platformId == id) memory.note(id, shelf.value.games, next.gameIndex)
+    }
+
+    private val _section = MutableStateFlow<String?>(null)
+    /** The section a jump just landed in (L2, R2), shown a moment over the shelf; null otherwise. */
+    val section: StateFlow<String?> = _section.asStateFlow()
+    private var sectionJob: Job? = null
+
+    /** L2 and R2: to the start of this section (or the one before) or of the next (Sections). */
+    private fun jumpSection(forward: Boolean) {
+        val list = games.value
+        if (list.isEmpty()) return
+        val before = _focus.value
+        val to = Sections.jump(list.map { it.sortTitle }, before.gameIndex, forward)
+        feedback.play(if (to == before.gameIndex) Cue.END else Cue.CONSOLE)
+        if (to != before.gameIndex) moveTo(before.copy(gameIndex = to))
+        _section.value = Sections.of(list[to].sortTitle)
+        sectionJob?.cancel()
+        sectionJob = viewModelScope.launch {
+            delay(SECTION_SHOWN_MS)
+            _section.value = null
+        }
     }
 
     /**
@@ -878,6 +904,8 @@ class LibraryViewModel @Inject constructor(
     }
 
     private companion object {
+        /** How long a jump's section stays on screen. */
+        const val SECTION_SHOWN_MS = 700L
         /** How long the focus rests on a game before its footer facts are looked up. */
         const val FOOTER_SETTLE_MS = 150L
         const val NOTICE_MS = 4_000L

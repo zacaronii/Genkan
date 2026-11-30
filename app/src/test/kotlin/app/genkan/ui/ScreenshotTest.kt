@@ -138,6 +138,13 @@ class ScreenshotTest {
         library(LibraryView.SHELF, platformIndex = 1, FakeData.psxGames, gameIndex = 3, staticMedia = false)
     }
 
+    /** An R2 jump just landed in a section: its letter large over the shelf for a moment. */
+    @Test
+    @Config(qualifiers = TOP_SCREEN)
+    fun shelfSectionJump() = shoot("shelf_section_jump", TOP_PIXELS) {
+        library(LibraryView.SHELF, platformIndex = 1, FakeData.psxGames, gameIndex = 3, staticMedia = true, section = "E")
+    }
+
     /**
      * The calm footer with everything known: the logo, the developer and year, and the stats line
      * (time played, the owner's rating, achievements earned). Made-up names and numbers.
@@ -378,6 +385,7 @@ class ScreenshotTest {
         platforms: List<PlatformEntity> = FakeData.platforms,
         turn: ShelfTurn = ShelfTurn(),
         footer: FooterFacts? = null,
+        section: String? = null,
     ) {
         LibraryContent(
             view = view,
@@ -401,6 +409,7 @@ class ScreenshotTest {
             orderPanel = orderPanel,
             turn = turn,
             footer = footer,
+            section = section,
         )
     }
 

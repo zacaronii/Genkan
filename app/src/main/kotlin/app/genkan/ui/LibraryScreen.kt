@@ -99,6 +99,7 @@ fun LibraryScreen(viewModel: LibraryViewModel) {
     val drawerShowHidden by viewModel.drawerShowHidden.collectAsStateWithLifecycle()
     val drawerMenu by viewModel.drawerMenu.collectAsStateWithLifecycle()
     val footer by viewModel.footerFacts.collectAsStateWithLifecycle()
+    val section by viewModel.section.collectAsStateWithLifecycle()
     LibraryContent(
         drawer = DrawerState(drawerRows, drawerFocus, drawerChoices.pinned.toSet(), notice, drawerShowHidden, drawerMenu).takeIf { drawerOpen },
         drawerIcon = viewModel::drawerIcon,
@@ -110,6 +111,7 @@ fun LibraryScreen(viewModel: LibraryViewModel) {
         onCloseDrawerMenu = viewModel::closeDrawerMenu,
         onCloseDrawer = viewModel::closeDrawer,
         footer = footer,
+        section = section,
         favourites = favourites,
         turn = ShelfTurn(turnedId) { BoxTurn.canTurn(it, fullBox) },
         order = order,
@@ -188,6 +190,8 @@ fun LibraryContent(
     onCloseDrawer: () -> Unit = {},
     /** The focused game's play totals and achievements, for the footer's stats line. */
     footer: FooterFacts? = null,
+    /** The section an L2 or R2 jump just landed in, shown a moment over the shelf. */
+    section: String? = null,
 ) {
     Box(Modifier.fillMaxSize()) {
         // While the insert animation has the disc or cartridge, the shelf's own goes back in its case.
@@ -196,6 +200,7 @@ fun LibraryContent(
             onSelectPlatform, onColumns, onSelectGame, if (insert != null) false else staticMedia, favourites,
             order.downloadedOnly, gamesFor, turn, footer,
         )
+        SectionFlash(section, Modifier.align(Alignment.Center))
         if (orderPanel != null) OrderPanelCard(order, orderPanel, view, onOrder, onToggleView, onToggleOrderPanel, Modifier.align(Alignment.TopEnd))
         if (drawer != null) {
             AppDrawerScreen(
@@ -900,3 +905,29 @@ internal fun formatSize(bytes: Long): String = when {
 
 /** The game whose full box is turned to its back ([turnedId], by R3), and which games R3 can turn ([canTurn]). */
 data class ShelfTurn(val turnedId: Long? = null, val canTurn: (GameEntity) -> Boolean = { false })
+
+/**
+ * The section an L2 or R2 jump landed in (a letter, a kana row, 漢 or #), large over the shelf
+ * for a moment, so a run of jumps shows where it is.
+ */
+@Composable
+private fun SectionFlash(section: String?, modifier: Modifier = Modifier) {
+    androidx.compose.animation.AnimatedVisibility(
+        visible = section != null,
+        enter = fadeIn(androidx.compose.animation.core.tween(90)),
+        exit = fadeOut(androidx.compose.animation.core.tween(200)),
+        modifier = modifier,
+    ) {
+        var shown by remember { mutableStateOf("") }
+        if (section != null) shown = section
+        Box(
+            Modifier
+                .size(160.dp)
+                .clip(RoundedCornerShape(28.dp))
+                .background(Color.Black.copy(alpha = 0.6f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(shown, style = MaterialTheme.typography.displayLarge, color = Color.White)
+        }
+    }
+}
