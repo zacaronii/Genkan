@@ -23,6 +23,15 @@ class QuickMenuTest {
         )
         // One game: nothing random to pick.
         assertEquals(emptyList<QuickMenu.Item>(), QuickMenu.items(games = 1, installed = 0, hasRecent = false, hasFavourites = false, hasPlayed = false, focusedInstalled = false))
+        // One game on this device, even among more: no roll among those either.
+        assertEquals(
+            listOf(QuickMenu.Item.RANDOM, QuickMenu.Item.DELETE),
+            QuickMenu.items(games = 6, installed = 1, hasRecent = false, hasFavourites = false, hasPlayed = false, focusedInstalled = true),
+        )
+        assertEquals(
+            listOf(QuickMenu.Item.DELETE),
+            QuickMenu.items(games = 1, installed = 1, hasRecent = false, hasFavourites = false, hasPlayed = false, focusedInstalled = true),
+        )
     }
 
     @Test
