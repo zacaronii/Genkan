@@ -1,5 +1,7 @@
 package app.genkan.ui
 
+import androidx.compose.ui.graphics.asImageBitmap
+
 import app.genkan.launch.applyTo
 import android.app.Application
 import android.graphics.Bitmap
@@ -201,6 +203,36 @@ class ScreenshotTest {
             }
         } finally {
             app.genkan.library.CoverShapes.learned.value = emptyMap()
+        }
+    }
+
+    /** Mockups for the top screen's visual pass (not for merging): today's look and three directions, on one shelf. */
+    @Test
+    @Config(qualifiers = TOP_SCREEN)
+    fun mockupD0Current() = mockup("mockup_d0_current", TopLookState())
+
+    @Test
+    @Config(qualifiers = TOP_SCREEN)
+    fun mockupD1Backdrop() = mockup(
+        "mockup_d1_backdrop",
+        TopLookState(TopLook.BACKDROP, backdrop = android.graphics.Bitmap.createScaledBitmap(FakeCovers.forModel("fake-fanart:${FakeData.psxGames[3].id}"), 24, 14, true).asImageBitmap()),
+    )
+
+    @Test
+    @Config(qualifiers = TOP_SCREEN)
+    fun mockupD2Tint() = mockup("mockup_d2_tint", TopLookState(TopLook.TINT, tint = androidx.compose.ui.graphics.Color(0xFF34467E)))
+
+    @Test
+    @Config(qualifiers = TOP_SCREEN)
+    fun mockupD3Spotlight() {
+        val cover = FakeCovers.forModel("fake:/covers/psx/3.png")
+        val one = android.graphics.Bitmap.createScaledBitmap(cover, 1, 1, true).getPixel(0, 0)
+        mockup("mockup_d3_spotlight", TopLookState(TopLook.SPOTLIGHT, glow = androidx.compose.ui.graphics.Color(one)))
+    }
+
+    private fun mockup(name: String, look: TopLookState) = shoot(name, TOP_PIXELS) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalTopLook provides look) {
+            library(LibraryView.SHELF, platformIndex = 1, FakeData.psxGames, gameIndex = 3, staticMedia = true)
         }
     }
 

@@ -330,12 +330,16 @@ private fun ShelfLibrary(
     onOpenApps: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val look = LocalTopLook.current
+    Box(Modifier.fillMaxSize()) {
+    TopBackdrop(look)
     Column(
         Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFF1A1A20), colors.background)))
+            .then(if (look.look == TopLook.CURRENT) Modifier.background(Brush.verticalGradient(listOf(Color(0xFF1A1A20), colors.background))) else Modifier)
             .padding(horizontal = 24.dp, vertical = 14.dp),
     ) {
+        Box(if (look.look == TopLook.CURRENT) Modifier else Modifier.clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.38f)).padding(horizontal = 10.dp, vertical = 4.dp)) {
         ConsoleStrip(
             platforms = platforms,
             selected = focus.platformIndex,
@@ -346,6 +350,7 @@ private fun ShelfLibrary(
             onSortView = onSortView,
             onOpenApps = onOpenApps,
         )
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 platforms.isEmpty() -> EmptyLibrary(sync)
@@ -367,6 +372,15 @@ private fun ShelfLibrary(
             }
         }
         val game = games.getOrNull(focus.gameIndex)
+        if (look.look != TopLook.CURRENT) {
+            AsyncImage(
+                model = artModel(game?.logoPath),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                alignment = Alignment.CenterStart,
+                modifier = Modifier.height(56.dp).fillMaxWidth(0.4f),
+            )
+        }
         HintBar(
             game = game,
             console = game?.let { ContinuePlaying.consoleOf(it, platforms, platforms.getOrNull(focus.platformIndex)) }
@@ -376,6 +390,74 @@ private fun ShelfLibrary(
             emulatorFor = emulatorFor,
             favourite = game?.id in favourites,
         )
+    }
+    }
+}
+
+/** Mockup only (the top screen's visual pass): which look the shelf's background takes. */
+enum class TopLook { CURRENT, BACKDROP, TINT, SPOTLIGHT }
+
+/** A look and what it draws from: [backdrop] (the focused game's art, already shrunk so it stretches soft), [tint] (the console's colour), [glow] (the cover's main colour). */
+data class TopLookState(
+    val look: TopLook = TopLook.CURRENT,
+    val backdrop: androidx.compose.ui.graphics.ImageBitmap? = null,
+    val tint: Color = Color(0xFF2E333D),
+    val glow: Color = Color(0xFF3B5BA5),
+)
+
+val LocalTopLook = androidx.compose.runtime.staticCompositionLocalOf { TopLookState() }
+
+/** The shelf's background for a mockup [state]. */
+@Composable
+private fun TopBackdrop(state: TopLookState) {
+    when (state.look) {
+        TopLook.CURRENT -> Unit
+        TopLook.BACKDROP -> Box(Modifier.fillMaxSize().background(Color(0xFF0C0C10))) {
+            state.backdrop?.let {
+                androidx.compose.foundation.Image(
+                    it, contentDescription = null, contentScale = ContentScale.Crop,
+                    filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
+                    alpha = 0.6f, modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.55f), 0.35f to Color.Black.copy(alpha = 0.25f),
+                        0.7f to Color.Black.copy(alpha = 0.45f), 1f to Color.Black.copy(alpha = 0.9f),
+                    ),
+                ),
+            )
+        }
+        TopLook.TINT -> Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0f to androidx.compose.ui.graphics.lerp(state.tint, Color.Black, 0.35f),
+                    0.72f to androidx.compose.ui.graphics.lerp(state.tint, Color.Black, 0.78f),
+                    0.74f to Color(0xFF0B0B0E), 1f to Color(0xFF050507),
+                ),
+            ),
+        ) {
+            Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)), radius = 1400f)))
+        }
+        TopLook.SPOTLIGHT -> Box(Modifier.fillMaxSize().background(Color(0xFF0D0D11))) {
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.radialGradient(
+                        listOf(state.glow.copy(alpha = 0.42f), state.glow.copy(alpha = 0.12f), Color.Transparent),
+                        center = androidx.compose.ui.geometry.Offset(960f, 560f), radius = 780f,
+                    ),
+                ),
+            )
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.radialGradient(
+                        listOf(Color.White.copy(alpha = 0.07f), Color.Transparent),
+                        center = androidx.compose.ui.geometry.Offset(960f, 200f), radius = 520f,
+                    ),
+                ),
+            )
+        }
     }
 }
 
