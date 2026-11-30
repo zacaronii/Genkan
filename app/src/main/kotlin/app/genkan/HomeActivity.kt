@@ -35,6 +35,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.genkan.input.HomeKeys
 import app.genkan.input.PadKey
+import app.genkan.library.CoverShapes
 import app.genkan.library.InsertKey
 import app.genkan.ui.AnkiSettingsScreen
 import app.genkan.ui.AnkiSettingsViewModel
@@ -56,6 +57,7 @@ import app.genkan.ui.LoginScreen
 import app.genkan.ui.LoginViewModel
 import app.genkan.ui.Screen
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import app.genkan.ui.GenkanTheme
 import app.genkan.ui.SetupAction
@@ -118,6 +120,12 @@ class HomeActivity : ComponentActivity() {
         libraryViewModel.hasStorageAccess = { Environment.isExternalStorageManager() }
         // The Full box setting drives the shelf's.
         lifecycleScope.launch { viewModel.librarySettings.fullBox.collect { FullBoxShelf.on.value = it } }
+        // The platforms' cover shapes the shelf spaces its cases by: loaded once, kept as they change.
+        lifecycleScope.launch {
+            val stored = viewModel.librarySettings.coverShapes.first()
+            CoverShapes.learned.update { stored + it }
+            CoverShapes.learned.collect { if (it != stored) viewModel.librarySettings.setCoverShapes(it) }
+        }
         lifecycleScope.launch {
             libraryViewModel.events.collect { event ->
                 when (event) {

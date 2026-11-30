@@ -76,6 +76,13 @@ class LibraryViewSettings @Inject constructor(@ApplicationContext private val co
         context.libraryStore.edit { store(it, order) }
     }
 
+    /** Each platform's usual cover shape, as the shelf measured it (CoverShapes). */
+    val coverShapes: Flow<Map<String, Float>> = context.libraryStore.data.map { CoverShapes.decode(it[COVER_SHAPES]) }
+
+    suspend fun setCoverShapes(shapes: Map<String, Float>) {
+        context.libraryStore.edit { it[COVER_SHAPES] = CoverShapes.encode(shapes) }
+    }
+
     internal companion object {
         /** The sort and filter as [prefs] hold them. */
         fun orderOf(prefs: Preferences) = LibraryOrder(LibrarySort.parse(prefs[SORT]), prefs[DOWNLOADED_ONLY] == true)
@@ -92,5 +99,6 @@ class LibraryViewSettings @Inject constructor(@ApplicationContext private val co
         private val INSERT_ANIMATION = booleanPreferencesKey("insert_animation")
         private val FULL_BOX = booleanPreferencesKey("full_box")
         private val PREFETCH_MANUALS = booleanPreferencesKey("prefetch_manuals")
+        private val COVER_SHAPES = stringPreferencesKey("cover_shapes")
     }
 }
