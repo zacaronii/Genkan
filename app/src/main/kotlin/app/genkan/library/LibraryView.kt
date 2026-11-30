@@ -76,6 +76,20 @@ class LibraryViewSettings @Inject constructor(@ApplicationContext private val co
         context.libraryStore.edit { store(it, order) }
     }
 
+    /** Whether the home screen plays its UI sounds (UiFeedback); off unless switched on. */
+    val uiSounds: Flow<Boolean> = context.libraryStore.data.map { it[UI_SOUNDS] == true }
+
+    suspend fun setUiSounds(on: Boolean) {
+        context.libraryStore.edit { it[UI_SOUNDS] = on }
+    }
+
+    /** Whether the home screen's moves and choices come with a haptic (UiFeedback); on unless switched off. */
+    val haptics: Flow<Boolean> = context.libraryStore.data.map { it[HAPTICS] != false }
+
+    suspend fun setHaptics(on: Boolean) {
+        context.libraryStore.edit { it[HAPTICS] = on }
+    }
+
     /** Each platform's usual cover shape, as the shelf measured it (CoverShapes). */
     val coverShapes: Flow<Map<String, Float>> = context.libraryStore.data.map { CoverShapes.decode(it[COVER_SHAPES]) }
 
@@ -100,5 +114,7 @@ class LibraryViewSettings @Inject constructor(@ApplicationContext private val co
         private val FULL_BOX = booleanPreferencesKey("full_box")
         private val PREFETCH_MANUALS = booleanPreferencesKey("prefetch_manuals")
         private val COVER_SHAPES = stringPreferencesKey("cover_shapes")
+        private val UI_SOUNDS = booleanPreferencesKey("ui_sounds")
+        private val HAPTICS = booleanPreferencesKey("haptics")
     }
 }

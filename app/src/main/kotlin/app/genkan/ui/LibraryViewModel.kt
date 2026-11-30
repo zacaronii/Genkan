@@ -8,6 +8,8 @@ import app.genkan.art.ShelfPrefetch
 import app.genkan.download.DownloadEntity
 import app.genkan.download.DownloadQueue
 import app.genkan.download.DownloadState
+import app.genkan.feedback.Cue
+import app.genkan.feedback.UiFeedback
 import app.genkan.input.PadKey
 import app.genkan.input.Wrap
 import app.genkan.launch.GameLauncher
@@ -115,6 +117,8 @@ class LibraryViewModel @Inject constructor(
     private val artLoaders: ArtLoaders,
     private val shelfPrefetch: ShelfPrefetch,
     private val appFavorites: AppFavorites,
+    /** The home screen's sounds and haptics. */
+    private val feedback: UiFeedback,
 ) : ViewModel() {
 
     private val local = MutableStateFlow(LocalShelves.Shelves(emptyList(), emptyMap()))
@@ -151,6 +155,7 @@ class LibraryViewModel @Inject constructor(
 
     fun openDrawer() {
         if (local.value.apps.isEmpty()) return
+        feedback.play(Cue.OPEN)
         _showHidden.value = false
         _drawerMenu.value = null
         _drawerFocus.value = AppDrawer.Focus()
@@ -165,9 +170,11 @@ class LibraryViewModel @Inject constructor(
     /** Opens [app] on the top screen; the drawer closes behind it. */
     fun openApp(app: DrawerApp) {
         if (localShelves.launchApp(app.target)) {
+            feedback.play(Cue.SELECT)
             closeDrawer()
             show("Opening ${app.label}…")
         } else {
+            feedback.play(Cue.ERROR)
             show("Couldn't open ${app.label}")
         }
     }
@@ -234,12 +241,21 @@ class LibraryViewModel @Inject constructor(
             return true
         }
         when (key) {
-            PadKey.B -> if (repeatCount == 0) closeDrawer()
+            PadKey.B -> if (repeatCount == 0) {
+                feedback.play(Cue.CLOSE)
+                closeDrawer()
+            }
             PadKey.A -> if (repeatCount == 0) focused?.let(::openApp)
-            PadKey.X -> if (repeatCount == 0) focused?.let(::togglePin)
-            PadKey.Y -> if (repeatCount == 0) focused?.let(::toggleHidden)
-            PadKey.SELECT -> if (repeatCount == 0) toggleShowHidden()
-            else -> AppDrawer.move(focus, key, rows.map { it.second.size }, repeatCount)?.let { _drawerFocus.value = it }
+            PadKey.X -> if (repeatCount == 0) focused?.let { feedback.play(Cue.SELECT); togglePin(it) }
+            PadKey.Y -> if (repeatCount == 0) focused?.let { feedback.play(Cue.SELECT); toggleHidden(it) }
+            PadKey.SELECT -> if (repeatCount == 0) {
+                feedback.play(Cue.SELECT)
+                toggleShowHidden()
+            }
+            else -> AppDrawer.move(focus, key, rows.map { it.second.size }, repeatCount)?.let {
+                feedback.play(if (it == focus) Cue.END else Cue.MOVE)
+                _drawerFocus.value = it
+            }
         }
         return true
     }
@@ -442,6 +458,15 @@ class LibraryViewModel @Inject constructor(
             }
         }
         refreshLocal()
+        // A download that finishes says so (its sound and haptic, while the home screen is in front).
+        viewModelScope.launch {
+            var before = emptyMap<Long, DownloadState>()
+            downloadQueue.downloads.collect { rows ->
+                val now = rows.mapValues { it.value.state }
+                if (now.any { (id, state) -> state == DownloadState.INSTALLED && before[id] == DownloadState.RUNNING }) feedback.play(Cue.DOWNLOAD_DONE)
+                before = now
+            }
+        }
         // The bottom screen shows the focused game while the launcher is in front. A step after a
         // rest shows at once; steps that follow it closely (a held D-pad) wait for the focus to
         // pause: both screens draw on this one main thread, and redrawing the details (their
@@ -561,7 +586,12 @@ class LibraryViewModel @Inject constructor(
         }
         if (key == PadKey.SELECT) {
             // Select closes a lingering emulator when one is offered; otherwise it opens "Sort & view".
-            if (lingering != null) closeLingering() else if (repeatCount == 0) _orderPanel.value = 0
+            if (lingering != null) {
+                closeLingering()
+            } else if (repeatCount == 0) {
+                feedback.play(Cue.OPEN)
+                _orderPanel.value = 0
+            }
             return true
         }
         val focusedGame = games.value.getOrNull(_focus.value.gameIndex)
@@ -574,8 +604,16 @@ class LibraryViewModel @Inject constructor(
             if (repeatCount == 0) toggleFavourite(game)
             return true
         }
-        val next = LibraryNavigator.onKey(_focus.value, key, platforms.value.size, games.value.size, columns, view.value, repeatCount)
+        val before = _focus.value
+        val next = LibraryNavigator.onKey(before, key, platforms.value.size, games.value.size, columns, view.value, repeatCount)
             ?: return false
+        feedback.play(
+            when {
+                next == before -> Cue.END
+                next.platformIndex != before.platformIndex -> Cue.CONSOLE
+                else -> Cue.MOVE
+            },
+        )
         moveTo(next, repeat = repeatCount > 0)
         return true
     }
@@ -623,6 +661,7 @@ class LibraryViewModel @Inject constructor(
             // PC games read their text through the hook kit on D:; refresh it while the game loads.
             if (game.platformSlug == LocalShelves.PC_SLUG && hasStorageAccess()) viewModelScope.launch { hookKit.install() }
             if (localShelves.launch(game)) {
+                feedback.play(Cue.SELECT)
                 // A PC game's play is timed like an emulator's, under its local id, for "Continue playing".
                 // A device round's (TestMode) is recorded nowhere.
                 val test = testMode.active()
@@ -630,22 +669,29 @@ class LibraryViewModel @Inject constructor(
                 nowPlaying.started(game.id, game.name, game.platformSlug, test)
                 show("Opening ${game.name}…")
             } else {
+                feedback.play(Cue.ERROR)
                 show("Couldn't open ${game.name}")
             }
             return
         }
         when (downloads.value[game.id]?.state) {
             DownloadState.QUEUED, DownloadState.RUNNING -> {
+                feedback.play(Cue.BACK)
                 downloadQueue.cancel(game.id); show("Download cancelled")
             }
-            DownloadState.INSTALLED -> launch(game)
+            DownloadState.INSTALLED -> {
+                feedback.play(Cue.SELECT)
+                launch(game)
+            }
             null, DownloadState.FAILED -> {
                 if (!hasStorageAccess()) {
+                    feedback.play(Cue.ERROR)
                     _events.tryEmit(LibraryEvent.NeedStorageAccess)
                     show("Allow \"All files access\" for Genkan, then press A again")
                     return
                 }
                 _events.tryEmit(LibraryEvent.NeedNotifications)
+                feedback.play(Cue.DOWNLOAD_START)
                 downloadQueue.enqueue(game)
             }
         }
@@ -757,11 +803,14 @@ class LibraryViewModel @Inject constructor(
     private fun onOrderPanelKey(row: Int, key: PadKey, repeatCount: Int): Boolean {
         val fresh = repeatCount == 0
         when (key) {
-            PadKey.UP -> _orderPanel.value = Wrap.step(row, OrderPanel.ROWS, -1, repeatCount)
-            PadKey.DOWN -> _orderPanel.value = Wrap.step(row, OrderPanel.ROWS, 1, repeatCount)
-            PadKey.LEFT -> if (fresh) changeOrderRow(row, -1)
-            PadKey.RIGHT, PadKey.A -> if (fresh) changeOrderRow(row, 1)
-            PadKey.B, PadKey.SELECT -> if (fresh) closeOrderPanel()
+            PadKey.UP, PadKey.DOWN -> {
+                val to = Wrap.step(row, OrderPanel.ROWS, if (key == PadKey.UP) -1 else 1, repeatCount)
+                feedback.play(if (to == row) Cue.END else Cue.MOVE)
+                _orderPanel.value = to
+            }
+            PadKey.LEFT -> if (fresh) { feedback.play(Cue.SELECT); changeOrderRow(row, -1) }
+            PadKey.RIGHT, PadKey.A -> if (fresh) { feedback.play(Cue.SELECT); changeOrderRow(row, 1) }
+            PadKey.B, PadKey.SELECT -> if (fresh) { feedback.play(Cue.CLOSE); closeOrderPanel() }
             else -> Unit
         }
         return true
@@ -790,6 +839,7 @@ class LibraryViewModel @Inject constructor(
     private fun toggleFavourite(game: GameEntity) {
         viewModelScope.launch {
             val marked = favouriteDao.toggle(game.id, System.currentTimeMillis())
+            feedback.play(if (marked) Cue.FAVOURITE_ON else Cue.FAVOURITE_OFF)
             show(if (marked) "Added ${game.name} to favourites" else "Removed ${game.name} from favourites")
         }
     }

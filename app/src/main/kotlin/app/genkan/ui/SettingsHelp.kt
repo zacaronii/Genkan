@@ -49,6 +49,12 @@ object SettingsHelp {
             "Home settings to pick another launcher.",
         SwitchKey.INSERT_ANIMATION to
             "Starting a game slides its disc or cartridge into the machine on the bottom screen first. Any button skips it.",
+        SwitchKey.UI_SOUNDS to
+            "Short sounds as you browse the home screen: a tick per step, a chime for a choice, a bump at the end of a " +
+            "list. Genkan makes them itself; they follow the system sounds volume and never play over a game.",
+        SwitchKey.HAPTICS to
+            "A light vibration as you browse the home screen, a firmer one at the end of a list or for a favourite. " +
+            "Never over a game.",
     )
 
     private val buttons = mapOf(
