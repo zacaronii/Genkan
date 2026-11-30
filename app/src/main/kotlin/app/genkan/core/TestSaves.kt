@@ -55,8 +55,11 @@ object TestSaves {
         true
     }.getOrDefault(false)
 
-    /** The resume states' file names, the newest and the two kept before it (SaveStates.RESUME…). */
-    private val RESUME_FILES = listOf("resume.state.gz", "resume.1.state.gz", "resume.2.state.gz")
+    /** The resume states' file names, the newest and the two kept before it (SaveStates.RESUME…), and their pictures. */
+    private val RESUME_FILES = listOf(
+        "resume.state.gz", "resume.1.state.gz", "resume.2.state.gz",
+        "resume.png", "resume.1.png", "resume.2.png",
+    )
 
     private fun copyKeepingTime(from: File, to: File) {
         from.copyTo(to, overwrite = true)
