@@ -271,14 +271,14 @@ class LibraryViewModel @Inject constructor(
     private var moved = false
 
     /**
-     * "Continue playing" first once a game has been played, then "Favourites" once one is marked,
-     * then PC games (the visual novels live there), then RomM's platforms, then apps.
+     * "Favourites" first once a game is marked, then "Continue playing" once one has been played
+     * (where the library opens), then PC games (the visual novels live there), then RomM's platforms, then apps.
      */
     val platforms: StateFlow<List<PlatformEntity>> =
         combine(dao.platforms(), local, recent, favourites) { romm, shelves, played, marked ->
             listOfNotNull(
-                ContinuePlaying.platform(played.size).takeIf { played.isNotEmpty() },
                 Favourites.platform(marked.size).takeIf { marked.isNotEmpty() },
+                ContinuePlaying.platform(played.size).takeIf { played.isNotEmpty() },
             ) +
                 shelves.platforms.filter { it.id == LocalShelves.PC_ID } + romm + shelves.platforms.filter { it.id == LocalShelves.APPS_ID }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())

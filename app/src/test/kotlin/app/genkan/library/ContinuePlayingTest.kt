@@ -105,11 +105,30 @@ class ContinuePlayingTest {
         // The PC shelf arrives first and the focus sits on it; then "Favourites" lands in front.
         val onPc = ContinuePlaying.refocus(LibraryFocus(), emptyList(), listOf(pc, psx), moved = false)
         assertEquals(LibraryFocus(), ContinuePlaying.refocus(onPc, listOf(pc, psx), listOf(favourites, pc, psx), moved = false))
-        // "Continue playing" arriving last still takes the focus to its first game.
+        // "Continue playing" arriving last still takes the focus to its first game, right of "Favourites".
         assertEquals(
-            LibraryFocus(pane = LibraryPane.GAMES, platformIndex = 0, gameIndex = 0),
-            ContinuePlaying.refocus(LibraryFocus(), listOf(favourites, pc, psx), listOf(shelfPlatform, favourites, pc, psx), moved = false),
+            LibraryFocus(pane = LibraryPane.GAMES, platformIndex = 1, gameIndex = 0),
+            ContinuePlaying.refocus(LibraryFocus(), listOf(favourites, pc, psx), listOf(favourites, shelfPlatform, pc, psx), moved = false),
         )
+    }
+
+    @Test
+    fun with_favourites_left_of_it_the_library_still_opens_on_the_shelf_whatever_arrives_first() {
+        val pc = platform(-1)
+        val favourites = Favourites.platform(3)
+        val onShelf = LibraryFocus(pane = LibraryPane.GAMES, platformIndex = 0, gameIndex = 0)
+        // "Continue playing" first, then "Favourites" lands in front of it: the focus follows the shelf.
+        val first = ContinuePlaying.refocus(LibraryFocus(), emptyList(), listOf(shelfPlatform, psx), moved = false)
+        assertEquals(onShelf, first)
+        assertEquals(
+            onShelf.copy(platformIndex = 1),
+            ContinuePlaying.refocus(first, listOf(shelfPlatform, psx), listOf(favourites, shelfPlatform, pc, psx), moved = false),
+        )
+        // "Favourites" alone (nothing played yet): the strip's start, the favourites.
+        assertEquals(LibraryFocus(), ContinuePlaying.refocus(LibraryFocus(), emptyList(), listOf(favourites, pc, psx), moved = false))
+        // Once moved onto "Favourites", it stays there as the strip changes.
+        val onFavourites = LibraryFocus(pane = LibraryPane.GAMES, platformIndex = 0, gameIndex = 2)
+        assertEquals(onFavourites, ContinuePlaying.refocus(onFavourites, listOf(favourites, shelfPlatform, psx), listOf(favourites, shelfPlatform, pc, psx), moved = true))
     }
 
     @Test
