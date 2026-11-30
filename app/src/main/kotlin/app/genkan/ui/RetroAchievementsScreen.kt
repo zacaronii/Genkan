@@ -55,6 +55,16 @@ class RetroAchievementsViewModel @Inject constructor(
         readProxy()
     }
 
+    private val _hardcore = MutableStateFlow(server.hardcore())
+    /** Whether games start in hardcore (off unless turned on). */
+    val hardcore: StateFlow<Boolean> = _hardcore.asStateFlow()
+
+    fun toggleHardcore() {
+        val on = !_hardcore.value
+        server.setHardcore(on)
+        _hardcore.value = on
+    }
+
     fun toggleServer() {
         val on = !_viaProxy.value
         server.setViaProxy(on)
@@ -127,6 +137,9 @@ fun RetroAchievementsScreen(viewModel: RetroAchievementsViewModel) {
         val proxy by viewModel.proxy.collectAsStateWithLifecycle()
         val links = androidx.compose.ui.platform.LocalUriHandler.current
         Column(Modifier.widthIn(max = 820.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val hardcore by viewModel.hardcore.collectAsStateWithLifecycle()
+            ActionRow(RetroAchievementsText.hardcoreRow(hardcore), focused = null, onClick = viewModel::toggleHardcore)
+            Text(RetroAchievementsText.HARDCORE_NOTE, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
             ActionRow(RetroAchievementsText.serverRow(viaProxy), focused = null, onClick = viewModel::toggleServer)
             Text(RetroAchievementsText.proxyLine(proxy), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
             if (proxy == ProxyLine.NotInstalled) {
@@ -154,6 +167,15 @@ sealed interface ProxyLine {
 }
 
 object RetroAchievementsText {
+    fun hardcoreRow(on: Boolean): String = if (on) "Hardcore: on" else "Hardcore: off"
+
+    /** Said plainly, under the switch. */
+    const val HARDCORE_NOTE =
+        "Hardcore: games start from the beginning (no Continue), with no state loads and no fast-forward. " +
+            "Turning it on during a game restarts the game. RetroAchievements may record hardcore unlocks from " +
+            "Genkan as softcore until it recognises Genkan. Hardcore goes to RetroAchievements directly: " +
+            "RAOfflineProxy is softcore only."
+
     fun serverRow(viaProxy: Boolean): String =
         if (viaProxy) "Server: via RAOfflineProxy (offline unlocks wait in it; softcore only)" else "Server: RetroAchievements directly"
 

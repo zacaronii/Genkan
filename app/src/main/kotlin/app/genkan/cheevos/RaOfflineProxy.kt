@@ -53,7 +53,8 @@ object RaOfflineProxy {
 
 /**
  * Genkan's RetroAchievements choices (files/retroachievements-settings.json): where it's reached,
- * directly or through RAOfflineProxy. Written whole; a key it doesn't know is kept.
+ * directly or through RAOfflineProxy, and hardcore (off unless turned on). Written whole; a key it
+ * doesn't know is kept.
  */
 class RaSettings(private val file: File) {
     constructor(context: Context) : this(File(context.filesDir, FILE))
@@ -61,6 +62,10 @@ class RaSettings(private val file: File) {
     fun viaProxy(): Boolean = read().optBoolean(VIA_PROXY)
 
     fun setViaProxy(on: Boolean) = write(read().put(VIA_PROXY, on))
+
+    fun hardcore(): Boolean = read().optBoolean(HARDCORE)
+
+    fun setHardcore(on: Boolean) = write(read().put(HARDCORE, on))
 
     @Synchronized private fun read(): JSONObject = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
 
@@ -74,5 +79,6 @@ class RaSettings(private val file: File) {
     companion object {
         const val FILE = "retroachievements-settings.json"
         private const val VIA_PROXY = "viaProxy"
+        private const val HARDCORE = "hardcore"
     }
 }

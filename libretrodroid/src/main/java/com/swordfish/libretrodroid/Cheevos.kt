@@ -3,7 +3,8 @@ package com.swordfish.libretrodroid
 /**
  * Genkan: RetroAchievements in the built-in player, through rcheevos' rc_client (cheevos.cpp).
  * The frontend answers its server calls ([Bridge.serverCall], then [serverResponse]) and hears
- * of the login, the game's load and each event. Softcore only.
+ * of the login, the game's load and each event. Softcore, or hardcore when asked: its rules (no
+ * state loads, no fast-forward) are the frontend's to keep.
  */
 object Cheevos {
     /** What the native client asks of the frontend. Calls may come on any thread. */
@@ -19,6 +20,8 @@ object Cheevos {
 
     /** rc_client's events Genkan acts on. */
     const val EVENT_ACHIEVEMENT_TRIGGERED = 1
+    /** Hardcore was turned on with a game loaded: the game must be reset, then [reset] called. */
+    const val EVENT_RESET = 14
     const val EVENT_GAME_COMPLETED = 15
     const val EVENT_SERVER_ERROR = 16
     const val EVENT_DISCONNECTED = 17
@@ -29,7 +32,11 @@ object Cheevos {
     const val RESPONSE_RETRYABLE_CLIENT_ERROR = -2
 
     /** Starts the client; [host] null for RetroAchievements itself, else e.g. a local proxy's "http://127.0.0.1:8080". */
-    fun start(bridge: Bridge, host: String?): Boolean = nativeStart(bridge, host)
+    fun start(bridge: Bridge, host: String?, hardcore: Boolean = false): Boolean = nativeStart(bridge, host, hardcore)
+    /** Hardcore on or off; on, with a game loaded, the client waits for the game's reset ([reset]). */
+    fun setHardcore(on: Boolean) = nativeSetHardcore(on)
+    /** After the game was reset. */
+    fun reset() = nativeReset()
     fun login(user: String, token: String) = nativeLogin(user, token)
     fun loadGame(path: String, consoleId: Int) = nativeLoadGame(path, consoleId)
     fun serverResponse(handle: Long, body: String, status: Int) = nativeServerResponse(handle, body, status)
@@ -39,7 +46,9 @@ object Cheevos {
     /** The hash RetroAchievements knows the game at [path] by, for [consoleId]; empty when it can't be made. */
     fun hash(path: String, consoleId: Int): String = nativeHash(path, consoleId)
 
-    @JvmStatic private external fun nativeStart(bridge: Bridge, host: String?): Boolean
+    @JvmStatic private external fun nativeStart(bridge: Bridge, host: String?, hardcore: Boolean): Boolean
+    @JvmStatic private external fun nativeSetHardcore(on: Boolean)
+    @JvmStatic private external fun nativeReset()
     @JvmStatic private external fun nativeLogin(user: String, token: String)
     @JvmStatic private external fun nativeLoadGame(path: String, consoleId: Int)
     @JvmStatic private external fun nativeServerResponse(handle: Long, body: String, status: Int)

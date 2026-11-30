@@ -15,7 +15,8 @@ namespace libretrodroid {
 /**
  * Genkan: RetroAchievements in the built-in player, through rcheevos' rc_client. The server calls,
  * the login, the game's load and each event go to a Java bridge (com.swordfish.libretrodroid.Cheevos);
- * memory is read through rc_libretro's regions, made from the core's memory map. Softcore only here.
+ * memory is read through rc_libretro's regions, made from the core's memory map. Softcore, or
+ * hardcore when the player asks (its rules — no state loads, no fast-forward — are the frontend's).
  */
 class Cheevos {
 public:
@@ -24,8 +25,15 @@ public:
         return instance;
     }
 
-    /** Starts a client for [bridge] (a global ref is kept); [host] null or empty is RetroAchievements itself. */
-    bool start(JNIEnv* env, jobject bridge, const std::string& host);
+    /**
+     * Starts a client for [bridge] (a global ref is kept); [host] null or empty is RetroAchievements
+     * itself; [hardcore] as the player starts the game.
+     */
+    bool start(JNIEnv* env, jobject bridge, const std::string& host, bool hardcore);
+    /** Hardcore on or off. Turning it on with a game loaded holds the client until [reset]. */
+    void setHardcore(bool on);
+    /** After the frontend reset the game: the client starts its checks again. */
+    void reset();
     void loginWithToken(const std::string& user, const std::string& token);
     /** Identifies and loads the game at [path] (console [consoleId], rc_consoles.h), its memory from the core's map. */
     void loadGame(const std::string& path, uint32_t consoleId);

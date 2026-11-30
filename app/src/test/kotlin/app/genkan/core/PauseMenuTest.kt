@@ -29,6 +29,26 @@ class PauseMenuTest {
     }
 
     @Test
+    fun `hardcore's row shows only with a session, and its rules turn off loads and fast-forward`() {
+        val none = PauseMenu.rows(PauseMenu.Page.MAIN, PauseMenu.Info(), clock)
+        assertFalse(none.any { it.label == "Hardcore" })
+        val off = PauseMenu.rows(PauseMenu.Page.MAIN, PauseMenu.Info(hardcore = false), clock)
+        assertEquals("Off · turning it on restarts the game", off.single { it.label == "Hardcore" }.detail)
+        assertTrue(off.single { it.label == "Load a state" }.enabled)
+        val on = PauseMenu.rows(PauseMenu.Page.MAIN, PauseMenu.Info(fastForward = true, hardcore = true, hardcoreRules = true), clock)
+        assertEquals(PauseMenu.Action.Hardcore, on.single { it.label == "Hardcore" }.action)
+        for (label in listOf("Load a state", "Fast-forward")) {
+            val row = on.single { it.label == label }
+            assertFalse(label, row.enabled)
+            assertEquals(PauseMenu.OFF_IN_HARDCORE, row.detail)
+        }
+        // A save is still allowed in hardcore; Continue and Quit stay.
+        assertTrue(on.single { it.label == "Save a state" }.enabled)
+        // Moving down from Save skips the load row.
+        assertEquals(on.indexOfFirst { it.label == "Hardcore" }, PauseMenu.move(on, on.indexOfFirst { it.label == "Save a state" }, 1))
+    }
+
+    @Test
     fun `saving offers the four slots, each with when it was saved, and never the resume or before-load states`() {
         val rows = PauseMenu.rows(PauseMenu.Page.SAVE, PauseMenu.Info(savedAt = mapOf(2 to 5L, SaveStates.RESUME to 9L, SaveStates.BEFORE_LOAD to 7L)), clock)
         assertEquals((1..SaveStates.SLOTS).map { PauseMenu.Action.Save(it) } + PauseMenu.Action.Back, rows.map { it.action })
