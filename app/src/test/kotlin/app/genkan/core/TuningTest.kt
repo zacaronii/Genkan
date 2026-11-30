@@ -94,4 +94,38 @@ class TuningTest {
 
 
 
+
+    @Test
+    fun `the new defaults - Dolphin 2x, PPSSPP 4x, Flycast 2x - each a step of its ladder`() {
+        assertEquals("efb-2x", TuningLadders.of("dolphin")!!.defaultId)
+        assertEquals(mapOf("dolphin_efb_scale" to "2", "dolphin_vi_skip" to "disabled", "dolphin_cpu_clock_rate" to "1.00"), TuningLadders.of("dolphin")!!.assignment("efb-2x"))
+        assertEquals("1920x1088", TuningLadders.of("ppsspp")!!.defaultId)
+        assertEquals("1280x960", TuningLadders.of("flycast")!!.defaultId)
+    }
+
+    @Test
+    fun `LRPS2's ladder is 2x or 1x, 1x by default, and neither applies as the game runs`() {
+        val lrps2 = TuningLadders.of(CoreCatalog.byId("lrps2")!!.tuning)!!
+        assertEquals(listOf("2x", "default"), lrps2.steps.map { it.id })
+        assertEquals("default", lrps2.defaultId)
+        assertEquals(mapOf("pcsx2_upscale_multiplier" to "1x (Native)"), lrps2.assignment("default"))
+        assertEquals(mapOf("pcsx2_upscale_multiplier" to "2x"), lrps2.assignment("2x"))
+        assertTrue(lrps2.steps.none { it.live })
+        // Its values are the core option's own (Game settings' Resolution row).
+        val option = CoreOptions.option("lrps2", "pcsx2_upscale_multiplier")!!
+        assertTrue(lrps2.steps.flatMap { it.options.values }.all { value -> option.labelOf(value) != value })
+    }
+
+    @Test
+    fun `a PS2 game with room stays at 1x, and a hot one at 2x goes back to 1x at its next start`() {
+        val lrps2 = TuningLadders.of("lrps2")!!
+        val room = TuningLearner(lrps2, "default")
+        val cool = TuningLearner.Second(speed = 1.0, busiest = 0.2, gpuBusyPercent = 10, hottestC = 50, fastestMhz = 3000)
+        repeat(TuningLearner.SETTLE + TuningLearner.ROOM * 3) { room.second(cool) }
+        assertEquals("default", room.step)
+        val hot = TuningLearner(lrps2, "2x")
+        val burning = TuningLearner.Second(speed = 1.0, busiest = 0.4, gpuBusyPercent = 40, hottestC = 95, fastestMhz = 3000)
+        val decisions = (1..(TuningLearner.SETTLE + 600)).mapNotNull { hot.second(burning) }
+        assertTrue(decisions.toString(), decisions.any { it.step == "default" && it.nextStart })
+    }
 }

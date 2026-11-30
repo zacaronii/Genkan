@@ -120,11 +120,25 @@ object TuningLadders {
         defaults = mapOf("ppsspp_internal_resolution" to "1440x816"),
     )
 
+    // LRPS2's resolution. 1x by default: 2x held full speed on the Thor but reached 76 C in 10
+    // minutes, and a PS2 game's slow stretches show at 1x already. 2x is a game's own choice, and the
+    // learner steps a hot one back to 1x at its next start. Not live: the learner never tries 2x on
+    // its own, and no round has measured the resolution changing as the game runs.
+    private val lrps2 = TuningLadder(
+        steps = listOf(
+            TuningStep("2x", mapOf("pcsx2_upscale_multiplier" to "2x"), live = false, label = "2×"),
+            TuningStep("default", emptyMap(), live = false, label = "1×"),
+        ),
+        defaultId = "default",
+        defaults = mapOf("pcsx2_upscale_multiplier" to "1x (Native)"),
+    )
+
     /** The ladder named [tuning] (a core's CoreDef.tuning); null for a core light enough to need none. */
     fun of(tuning: String): TuningLadder? = when (tuning) {
         "dolphin" -> dolphin
         "flycast" -> flycast
         "ppsspp" -> ppsspp
+        "lrps2" -> lrps2
         else -> null
     }
 
