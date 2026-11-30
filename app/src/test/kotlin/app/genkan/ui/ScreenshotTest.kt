@@ -347,6 +347,16 @@ class ScreenshotTest {
     }
 
     /** A game without a cover: a blank case in the console's colour with the title logo. */
+    /**
+     * A game with neither cover nor logo (its title stands in) next to ones with logos: the title
+     * keeps the logo's height, so the shelf sits exactly where it does in [shelfNoCover].
+     */
+    @Test
+    @Config(qualifiers = TOP_SCREEN)
+    fun shelfNoLogo() = shoot("shelf_no_logo", TOP_PIXELS) {
+        library(LibraryView.SHELF, platformIndex = 1, FakeData.psxGames, gameIndex = 6, staticMedia = true)
+    }
+
     @Test
     @Config(qualifiers = TOP_SCREEN)
     fun shelfNoCover() = shoot("shelf_no_cover", TOP_PIXELS) {
@@ -1345,7 +1355,7 @@ internal object FakeData {
  * the title on a pale plate for "fake-logo:", a wide landscape for "fake-fanart:" and a scene
  * with a text box for "fake-screenshot:". Anything else (as "fake-cover:") gets a portrait cover.
  */
-private object FakeCovers {
+internal object FakeCovers {
     private val palette = listOf(
         0xFF3B5BA5 to 0xFF1B2A4E, 0xFFB5523B to 0xFF4E1F15, 0xFF3F8F6B to 0xFF173A2B,
         0xFF8A4FB0 to 0xFF35184A, 0xFFC9A13B to 0xFF5A4410, 0xFF2F8FA8 to 0xFF0F3945,

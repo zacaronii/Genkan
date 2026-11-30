@@ -536,6 +536,7 @@ private fun explanation(row: SettingsRow, state: SetupState): String = when (row
         SetupAction.TUNING_STEPS -> if (state.tuningSteps == 0) "No game has a step of its own" else "${state.tuningSteps} games with a step of their own"
         SetupAction.SAVE_LOG -> state.logSaved ?: "To Download on this device; never sent"
         SetupAction.HEADPHONES -> "Reconnect paired headphones"
+        SetupAction.ANDROID_SETTINGS -> "Wi-Fi, developer options and the rest of Android's own"
 
         SetupAction.DICTIONARIES -> with(state.dictionaries) {
             if (isEmpty()) "None imported" else "${count { it.enabled }} of $size on (${filter { it.enabled }.joinToString { it.title }})"

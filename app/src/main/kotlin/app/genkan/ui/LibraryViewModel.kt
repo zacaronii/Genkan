@@ -98,6 +98,7 @@ sealed class LibraryEvent {
     data object NeedWriteSettings : LibraryEvent()
     /** The quick settings' "AYN quick settings": the system's own Quick Settings panel. */
     data object OpenSystemQuickSettings : LibraryEvent()
+    data object OpenAndroidSettings : LibraryEvent()
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -747,6 +748,11 @@ class LibraryViewModel @Inject constructor(
                 feedback.play(Cue.SELECT)
                 closeQuickSettings()
                 _events.tryEmit(LibraryEvent.OpenSystemQuickSettings)
+            }
+            QuickSettings.Row.ANDROID -> {
+                feedback.play(Cue.SELECT)
+                closeQuickSettings()
+                _events.tryEmit(LibraryEvent.OpenAndroidSettings)
             }
             null -> Unit
         }

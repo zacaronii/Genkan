@@ -77,6 +77,8 @@ enum class SetupAction {
     FACE_A_ON_RIGHT,
     /** The bonded Bluetooth headphones, a press to connect one. */
     HEADPHONES,
+    /** Android's own settings page (Device): Wi-Fi, developer options and the rest. */
+    ANDROID_SETTINGS,
     WORDS,
     /** Memory samples (Reading). */
     YOMIKATA,

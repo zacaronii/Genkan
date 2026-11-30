@@ -581,26 +581,30 @@ private fun CalmFooter(
     favourite: Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.Bottom) {
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp).testTag(CALM_FOOTER_TAG), verticalAlignment = Alignment.Bottom) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             var logoFailed by remember(logo) { mutableStateOf(false) }
-            if (game != null && logo != null && !logoFailed) {
-                AsyncImage(
-                    model = logo,
-                    contentDescription = game.name,
-                    contentScale = ContentScale.Fit,
-                    alignment = Alignment.CenterStart,
-                    onError = { logoFailed = true },
-                    modifier = Modifier.height(LOGO_HEIGHT).fillMaxWidth(0.55f),
-                )
-            } else {
-                Text(
-                    game?.name ?: " ",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = TOP_TEXT,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            // The logo's height whether or not there is one, so the shelf above never moves between
+            // a game with a logo and one with only its title.
+            Box(Modifier.height(LOGO_HEIGHT).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                if (game != null && logo != null && !logoFailed) {
+                    AsyncImage(
+                        model = logo,
+                        contentDescription = game.name,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.CenterStart,
+                        onError = { logoFailed = true },
+                        modifier = Modifier.fillMaxHeight().fillMaxWidth(0.55f),
+                    )
+                } else {
+                    Text(
+                        game?.name ?: " ",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = TOP_TEXT,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Text(
                 game?.let { CalmTop.subtitle(it, console) } ?: console,
@@ -629,8 +633,11 @@ private fun CalmFooter(
 private fun noEmulator(game: GameEntity, download: DownloadEntity?, emulatorFor: (String) -> String?): Boolean =
     !LocalShelves.isLocal(game) && download?.state == DownloadState.INSTALLED && emulatorFor(game.platformSlug) == null
 
-/** The logo's height in the footer. */
+/** The logo's height in the footer, kept for a title too. */
 private val LOGO_HEIGHT = 64.dp
+
+/** The shelf's footer, for tests that check it keeps its place. */
+internal const val CALM_FOOTER_TAG = "calm-footer"
 
 @Composable
 private fun Header(title: String, sync: SyncStatus, subtitle: String?) {
@@ -1074,6 +1081,7 @@ internal fun QuickSettingsCard(
                     val detail = when (row) {
                         QuickSettings.Row.BRIGHTNESS -> if (state.brightness == null) "A: allow Genkan to change it" else null
                         QuickSettings.Row.AYN -> "Performance, fan and more, in the system's panel"
+                        QuickSettings.Row.ANDROID -> "Wi-Fi, developer options and the rest"
                         else -> null
                     }
                     detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
@@ -1086,7 +1094,8 @@ internal fun QuickSettingsCard(
                     }
                     QuickSettings.Row.UI_SOUNDS -> Text(if (state.uiSounds) "On" else "Off", style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
                     QuickSettings.Row.HAPTICS -> Text(if (state.haptics) "On" else "Off", style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
-                    QuickSettings.Row.AYN -> Text("›", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+                    QuickSettings.Row.AYN, QuickSettings.Row.ANDROID ->
+                        Text("›", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
                 }
             }
         }

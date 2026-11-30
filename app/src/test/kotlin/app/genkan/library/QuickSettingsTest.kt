@@ -22,9 +22,9 @@ class QuickSettingsTest {
     }
 
     @Test
-    fun `the rows are brightness, sounds, haptics and AYN's own`() {
+    fun `the rows are brightness, sounds, haptics, AYN's own and Android's`() {
         assertEquals(
-            listOf("Brightness", "UI sounds", "Haptics", "AYN quick settings"),
+            listOf("Brightness", "UI sounds", "Haptics", "AYN quick settings", "Android settings"),
             QuickSettings.Row.entries.map { it.label },
         )
     }

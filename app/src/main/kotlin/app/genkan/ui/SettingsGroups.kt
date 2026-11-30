@@ -137,6 +137,7 @@ object SettingsGroups {
                 SettingsRow.Switch("Insert animation", SwitchKey.INSERT_ANIMATION, SetupAction.INSERT_ANIMATION),
                 SettingsRow.Switch("UI sounds", SwitchKey.UI_SOUNDS, SetupAction.UI_SOUNDS),
                 SettingsRow.Switch("Haptics", SwitchKey.HAPTICS, SetupAction.HAPTICS),
+                SettingsRow.Button("Android settings", SetupAction.ANDROID_SETTINGS),
             ),
         ),
         SettingsGroup(
