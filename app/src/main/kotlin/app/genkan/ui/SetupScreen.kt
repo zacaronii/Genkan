@@ -110,6 +110,8 @@ data class SetupState(
     val tuningSteps: Int = 0,
     /** What the last Save a log did, if it ran. */
     val logSaved: String? = null,
+    /** Games waiting to sync their saves again, and conflicts waiting for a choice. */
+    val saveSync: app.genkan.saves.SyncCounts = app.genkan.saves.SyncCounts(0, 0),
 ) {
     /** Whether the switch for [key] shows on. */
     fun isOn(key: SwitchKey): Boolean = when (key) {
@@ -417,6 +419,7 @@ fun statusLines(state: SetupState): List<StatusLine> = listOf(
         SyncStatus.Idle -> StatusLine("Library", "Not synced yet")
     },
     StatusLine("Built-in player", if (state.builtInPlayer) "On" else "Off"),
+    saveSyncLine(state.saveSync),
     when (val c = state.catalog) {
         is CatalogStatus.Ready -> StatusLine("Yomikata", "${c.entries} games, updated ${age(state.nowMs - c.updatedAt)}")
         is CatalogStatus.Failed -> StatusLine("Yomikata", "Unreachable: ${c.reason}", attention = true)
@@ -624,4 +627,16 @@ private fun status(row: SettingsRow, state: SetupState): Status? = when {
     row is SettingsRow.Button && row.action == SetupAction.SYNC_LIBRARY && state.sync is SyncStatus.Failed ->
         Status("Failed", attention = true)
     else -> null
+}
+
+/** Where the saves stand with RomM: in step, games waiting to sync again, conflicts to settle. */
+fun saveSyncLine(counts: app.genkan.saves.SyncCounts): StatusLine = when {
+    counts.conflicts > 0 -> StatusLine(
+        "Saves",
+        "${counts.conflicts} conflict${if (counts.conflicts == 1) "" else "s"} to settle in the game's details" +
+            if (counts.waiting > 0) ", ${counts.waiting} waiting to sync" else "",
+        attention = true,
+    )
+    counts.waiting > 0 -> StatusLine("Saves", "${counts.waiting} game${if (counts.waiting == 1) "" else "s"} waiting to sync with RomM (tried again when online)", attention = true)
+    else -> StatusLine("Saves", "In step with RomM")
 }

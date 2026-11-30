@@ -43,7 +43,7 @@ class StatusCardTest {
     @Test
     fun `every connection and state has a line, in order`() {
         assertEquals(
-            listOf("RomM", "Library", "Built-in player", "Yomikata", "AnkiConnect", "kechimochi", "Second screen", "Companion"),
+            listOf("RomM", "Library", "Built-in player", "Saves", "Yomikata", "AnkiConnect", "kechimochi", "Second screen", "Companion"),
             statusLines(state()).map { it.label },
         )
     }

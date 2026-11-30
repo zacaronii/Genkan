@@ -163,7 +163,7 @@ object GameDetailsFormat {
     /** Where the save stands with RomM; [time] formats the moment it was last in step. */
     fun saveLine(save: SaveStatus?, time: (Long) -> String = ::shortTime): String? = when (save) {
         is SaveStatus.Synced -> "Save: in step with RomM (${save.what}, ${time(save.at)})"
-        is SaveStatus.Conflict -> "Save: changed here and in RomM; this copy kept and archived in RomM"
+        is SaveStatus.Conflict -> "Save: changed here and in RomM. Both are kept; choose which to play on"
         is SaveStatus.Failed -> "Save sync failed: ${save.reason}"
         null -> null
     }

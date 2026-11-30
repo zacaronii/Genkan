@@ -70,3 +70,14 @@ data class RomMDownloadedPayload(
     @Json(name = "device_id") val deviceId: String,
     @Json(name = "content_hash") val contentHash: String? = null,
 )
+
+/** A save state in RomM: per rom and emulator folder (RomM 5.4: no slots, no device sync for states). */
+@JsonClass(generateAdapter = true)
+data class RomMSaveState(
+    @Json(name = "id") val id: Long,
+    @Json(name = "rom_id") val romId: Long,
+    @Json(name = "file_name") val fileName: String,
+    @Json(name = "file_size_bytes") val fileSizeBytes: Long,
+    @Json(name = "updated_at") val updatedAt: String,
+    @Json(name = "emulator") val emulator: String? = null,
+)

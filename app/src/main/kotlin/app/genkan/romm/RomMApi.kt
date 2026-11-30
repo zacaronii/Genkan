@@ -116,6 +116,8 @@ interface RomMApi {
         @Query("content_hash") contentHash: String?,
         @Query("session_id") sessionId: Long?,
         @Part saveFile: okhttp3.MultipartBody.Part,
+        /** True replaces the slot's newest save even if this device didn't see it (a conflict settled for the device's copy). */
+        @Query("overwrite") overwrite: Boolean? = null,
     ): Response<RomMSave>
 
     @Streaming
@@ -128,4 +130,25 @@ interface RomMApi {
 
     @POST("api/saves/{id}/downloaded")
     suspend fun confirmSaveDownloaded(@Path("id") saveId: Long, @Body body: RomMDownloadedPayload): Response<ResponseBody>
+
+    /** A rom's save states (RomM keeps them per rom and emulator folder, with no slots). */
+    @GET("api/states")
+    suspend fun getStates(@Query("rom_id") romId: Long): Response<List<RomMSaveState>>
+
+    @Multipart
+    @POST("api/states")
+    suspend fun uploadState(
+        @Query("rom_id") romId: Long,
+        @Query("emulator") emulator: String,
+        @Part stateFile: okhttp3.MultipartBody.Part,
+    ): Response<RomMSaveState>
+
+    /** Replaces a state's file. */
+    @Multipart
+    @retrofit2.http.PUT("api/states/{id}")
+    suspend fun updateState(@Path("id") stateId: Long, @Part stateFile: okhttp3.MultipartBody.Part): Response<RomMSaveState>
+
+    @Streaming
+    @GET("api/states/{id}/content")
+    suspend fun downloadState(@Path("id") stateId: Long): Response<ResponseBody>
 }
