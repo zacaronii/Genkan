@@ -37,7 +37,7 @@ class SettingsGroupsTest {
         assertEquals(listOf(SettingsInfo.STATUS), groups.first().info)
         val connections = groups.single { it.id == "connections" }.rows.flatMap { it.actions }
         assertEquals(
-            setOf(SetupAction.SYNC_LIBRARY, SetupAction.YOMIKATA_SERVERS, SetupAction.ANKI_SERVER, SetupAction.READING_LOG, SetupAction.SIGN_OUT),
+            setOf(SetupAction.SYNC_LIBRARY, SetupAction.YOMIKATA_SERVERS, SetupAction.ANKI_SERVER, SetupAction.READING_LOG, SetupAction.RETROACHIEVEMENTS, SetupAction.SIGN_OUT),
             connections.toSet(),
         )
     }

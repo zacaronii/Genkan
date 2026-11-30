@@ -88,6 +88,10 @@ public:
     static constexpr uint64_t CARTRIDGE_IMAGE_AT = 0x01000000;
     void clear();
     std::vector<Region> regions();
+    // Genkan: the core's memory map as it gave it (each descriptor's address space left out), for
+    // RetroAchievements' memory regions; and its own memory calls (retro_get_memory_data/size).
+    std::vector<struct retro_memory_descriptor> memoryDescriptors();
+    void* coreMemory(unsigned id, size_t* size);
     /**
      * [size] bytes at [address] (what snapshots and the text search read): by the core's map, or, when
      * reads are whole (setReadsWhole) and the map leaves the address out, from the block it lies in.
@@ -150,6 +154,7 @@ private:
     std::mutex memoryLock;
     std::vector<Region> memory;
     void *(*systemRamData)(unsigned) = nullptr;
+    std::vector<struct retro_memory_descriptor> rawDescriptors;
     size_t (*systemRamSize)(unsigned) = nullptr;
     std::vector<Stretch> stretches;
     // The words the core keeps its memory in, map and system RAM alike (setSystemRamStretches).

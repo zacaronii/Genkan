@@ -6,12 +6,15 @@ package app.genkan.core
  * them and CoreActivity does what they say. Opened with Select + L2 ([PadChords]).
  */
 object PauseMenu {
-    enum class Page { MAIN, SAVE, LOAD }
+    enum class Page { MAIN, SAVE, LOAD, ACHIEVEMENTS }
 
     sealed interface Action {
         data object Continue : Action
         data object OpenSave : Action
         data object OpenLoad : Action
+        data object OpenAchievements : Action
+        /** A row that only says something (an achievement). */
+        data object Nothing : Action
         data object Back : Action
         data class Save(val slot: Int) : Action
         data class Load(val slot: Int) : Action
@@ -34,6 +37,8 @@ object PauseMenu {
         val fastForward: Boolean = false,
         val graphics: String? = null,
         val playsWith: String? = null,
+        /** The game's RetroAchievements, when its session runs; null otherwise. */
+        val achievements: List<app.genkan.cheevos.RaAchievement>? = null,
     )
 
     fun rows(page: Page, info: Info, clock: (Long) -> String): List<Row> = when (page) {
@@ -41,6 +46,9 @@ object PauseMenu {
             add(Row("Continue", action = Action.Continue))
             add(Row("Save a state", action = Action.OpenSave))
             add(Row("Load a state", action = Action.OpenLoad))
+            info.achievements?.takeIf { it.isNotEmpty() }?.let { list ->
+                add(Row("Achievements", "${list.count { it.unlocked }} of ${list.size} earned", Action.OpenAchievements))
+            }
             add(Row("Fast-forward", if (info.fastForward) "On" else "Off", Action.FastForward))
             info.graphics?.let { add(Row("Graphics", "$it · from the next start", Action.Graphics)) }
             info.playsWith?.let { add(Row("Plays with", "$it · from the next start", Action.PlaysWith)) }
@@ -58,6 +66,14 @@ object PauseMenu {
             info.savedAt[SaveStates.BEFORE_LOAD]?.let { add(Row("Before the last load", "Saved ${clock(it)}", Action.Load(SaveStates.BEFORE_LOAD), SaveStates.BEFORE_LOAD)) }
             add(Row("Back", action = Action.Back))
         }
+        Page.ACHIEVEMENTS -> info.achievements.orEmpty().map {
+            Row(
+                (if (it.unlocked) "★ " else "") + it.title,
+                listOf(it.description, "${it.points} point${if (it.points == 1) "" else "s"}", it.progress.takeIf { p -> p.isNotEmpty() && !it.unlocked })
+                    .filterNotNull().filter { d -> d.isNotEmpty() }.joinToString(" · "),
+                Action.Nothing,
+            )
+        } + Row("Back", action = Action.Back)
     }
 
     /** The row after a move of [step] from [index], skipping rows that can't be picked, staying at either end. */
@@ -75,6 +91,7 @@ object PauseMenu {
     fun pageAfter(page: Page, action: Action): Page? = when (action) {
         Action.OpenSave -> Page.SAVE
         Action.OpenLoad -> Page.LOAD
+        Action.OpenAchievements -> Page.ACHIEVEMENTS
         Action.Back -> if (page == Page.MAIN) null else Page.MAIN
         else -> null
     }

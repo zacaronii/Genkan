@@ -99,6 +99,8 @@ class CoreActivity : ComponentActivity() {
     /** Fast-forward turned on in the menu (not held on R2): it stays on until turned off there. */
     private var fastForwardOn = false
     private val menuView: PauseMenuView? get() = menuScreen?.view ?: menuOverlay
+    /** RetroAchievements for the game, when an account is signed in and RetroAchievements knows the console. */
+    private var achievements: app.genkan.cheevos.AchievementsSession? = null
     /** The Continue/Start question is up ([Resume]): the pad answers it, and leaving keeps nothing. */
     @Volatile private var resumeAsking = false
     private var resumeChoice = Resume.Choice.CONTINUE
@@ -353,6 +355,8 @@ class CoreActivity : ComponentActivity() {
         lifecycleScope.launch {
             retroView.getGLRetroEvents().first { it == GLRetroEvents.FrameRendered }
             offerResume()
+            // Its memory map is in by its first frame: RetroAchievements can look at it now.
+            startAchievements(game.absolutePath)
         }
         logOutputs()
         watchSound()
@@ -959,6 +963,26 @@ class CoreActivity : ComponentActivity() {
         if (!taken.await(PAUSE_RESUME_WAIT_MS, TimeUnit.MILLISECONDS)) Log.i(TAG, "Resume state still being written as the game pauses")
     }
 
+    /**
+     * Starts RetroAchievements for the game at [path]: with an account signed in (Settings), for a
+     * console RetroAchievements knows, and never for a test play (its unlocks would count on the
+     * owner's account).
+     */
+    private fun startAchievements(path: String) {
+        if (testSaves || achievements != null) return
+        val account = app.genkan.cheevos.RaAccounts(File(filesDir, app.genkan.cheevos.RaAccounts.FILE)).read() ?: return
+        val consoleId = app.genkan.cheevos.RetroAchievements.consoleId(intent.getStringExtra(EXTRA_PLATFORM).orEmpty()) ?: return
+        val session = app.genkan.cheevos.AchievementsSession(
+            account, consoleId,
+            app.genkan.cheevos.RetroAchievements.userAgent(app.genkan.BuildConfig.VERSION_NAME, android.os.Build.VERSION.RELEASE),
+            say = { text -> runOnUiThread { say(text, NOTE_MS) } },
+        )
+        achievements = session
+        lifecycleScope.launch(Dispatchers.IO) {
+            if (!session.start(path)) Log.w(TAG, "RetroAchievements didn't start")
+        }
+    }
+
     /** The game has drawn: when it was left before with a state kept, it asks Continue or Start. */
     private suspend fun offerResume() {
         if (quitting || failed) return
@@ -1294,6 +1318,7 @@ class CoreActivity : ComponentActivity() {
             fastForward = fastForwardOn,
             graphics = graphics,
             playsWith = playsWith,
+            achievements = achievements?.takeIf { it.active }?.achievements(),
         )
     }
 
@@ -1307,6 +1332,7 @@ class CoreActivity : ComponentActivity() {
             PauseMenu.Page.MAIN -> "Paused"
             PauseMenu.Page.SAVE -> "Save a state"
             PauseMenu.Page.LOAD -> "Load a state"
+            PauseMenu.Page.ACHIEVEMENTS -> "Achievements"
         }
         view.show(title, rows, menuIndex, ::menuPicture) { index ->
             menuIndex = index
@@ -1392,7 +1418,7 @@ class CoreActivity : ComponentActivity() {
                 closeMenu(release = false)
                 quit()
             }
-            PauseMenu.Action.OpenSave, PauseMenu.Action.OpenLoad -> Unit
+            PauseMenu.Action.OpenSave, PauseMenu.Action.OpenLoad, PauseMenu.Action.OpenAchievements, PauseMenu.Action.Nothing -> Unit
         }
     }
 
@@ -1507,6 +1533,8 @@ class CoreActivity : ComponentActivity() {
         lowerScreen?.dismiss()
         lowerScreen = null
         unregisterActivityLifecycleCallbacks(pauseWatch)
+        achievements?.stop()
+        achievements = null
         menuScreen?.dismiss()
         menuScreen = null
         super.onDestroy()

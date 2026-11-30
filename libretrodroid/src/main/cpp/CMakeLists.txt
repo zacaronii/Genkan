@@ -20,6 +20,16 @@ target_link_libraries(genkan_disc PRIVATE chdr-static)
 
 include_directories("libretro/libretro-common/include")
 
+# Genkan: rcheevos (RetroAchievements), static: its client, runtime, API, hashing and libretro
+# memory helpers; the Windows-only RAIntegration and the external-client glue are left out.
+set(RCHEEVOS ${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party/rcheevos)
+file(GLOB RCHEEVOS_SOURCES ${RCHEEVOS}/src/rapi/*.c ${RCHEEVOS}/src/rcheevos/*.c ${RCHEEVOS}/src/rhash/*.c)
+add_library(rcheevos STATIC ${RCHEEVOS_SOURCES}
+        ${RCHEEVOS}/src/rc_client.c ${RCHEEVOS}/src/rc_compat.c ${RCHEEVOS}/src/rc_util.c
+        ${RCHEEVOS}/src/rc_version.c ${RCHEEVOS}/src/rc_libretro.c)
+target_include_directories(rcheevos PUBLIC ${RCHEEVOS}/include ${RCHEEVOS}/src)
+target_compile_definitions(rcheevos PUBLIC RC_CLIENT_SUPPORTS_HASH)
+
 # Genkan: the Yomikata reader runtime (third_party/yomikata, a submodule), linked in whole: only its yk_
 # functions are used, from scripthost.cpp, and Lua stays hidden inside this library.
 set(YOMIKATA_READER_SHARED OFF CACHE BOOL "" FORCE)
@@ -91,6 +101,9 @@ add_library(libretrodroid SHARED
         genkantap.h
         genkantap.cpp
         genkantapjni.cpp
+        cheevos.h
+        cheevos.cpp
+        cheevosjni.cpp
         framestats.h
         framestats.cpp
 
@@ -125,5 +138,6 @@ target_link_libraries(libretrodroid
                       oboe::oboe
                       GLESv3
                       yomikata_reader
+                      rcheevos
                       genkan_disc
 )

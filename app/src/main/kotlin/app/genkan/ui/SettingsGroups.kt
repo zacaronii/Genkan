@@ -120,6 +120,7 @@ object SettingsGroups {
                 SettingsRow.Button("Yomikata servers", SetupAction.YOMIKATA_SERVERS),
                 SettingsRow.Button("AnkiConnect", SetupAction.ANKI_SERVER),
                 SettingsRow.Button("kechimochi", SetupAction.READING_LOG),
+                SettingsRow.Button("RetroAchievements", SetupAction.RETROACHIEVEMENTS),
                 SettingsRow.Button("Sign out of RomM", SetupAction.SIGN_OUT),
             ),
         ),

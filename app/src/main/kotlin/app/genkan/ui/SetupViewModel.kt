@@ -55,6 +55,7 @@ enum class SetupAction {
     DICTIONARIES,
     ANKI,
     READING_LOG,
+    RETROACHIEVEMENTS,
     USAGE_ACCESS,
     SHIZUKU,
     PSP_DEBUGGER,

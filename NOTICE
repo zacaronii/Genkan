@@ -119,6 +119,16 @@ Pinned commit: 5f82799f2c8cad1e9cd26d39a0f8d36369a5534b
   disc_sector_test. The same commit Flycast's build uses.
 
 --------------------------------------------------------------------------
+rcheevos (MIT)
+https://github.com/RetroAchievements/rcheevos
+Release v12.5.0, commit 1433173220a7eaede6a9ed7a18e94117be1821e0
+
+  Used unmodified as a git submodule at third_party/rcheevos, built static into
+  libretrodroid (its rc_client, runtime, API, hashing and libretro memory
+  helpers; the Windows-only RAIntegration files left out) for RetroAchievements
+  in the built-in player (libretrodroid/src/main/cpp/cheevos.cpp).
+
+--------------------------------------------------------------------------
 Beetle Saturn, the Saturn core, built from source (submodule
 third_party/beetle-saturn):
 
