@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -71,6 +72,7 @@ import app.genkan.download.DownloadState
 import app.genkan.launch.LocalShelves
 import app.genkan.library.CaseSpec
 import app.genkan.library.CaseStyle
+import app.genkan.library.CoverShapes
 import app.genkan.library.GameCase
 import app.genkan.library.GameEntity
 import app.genkan.library.MediaKind
@@ -81,6 +83,7 @@ import coil3.request.ImageRequest
 import kotlin.math.abs
 import kotlin.math.sign
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 /**
  * The shelf's tunable numbers, the reviewer's defaults kept in one place. Distances are in
@@ -134,14 +137,48 @@ internal object ShelfGeometry {
 
     /**
      * The proportions the shelf's slots are sized for: those of the focused case's console (a
-     * plain tile's, 1, for an app or PC game). On a shelf of one console that is every case's, so
-     * the gaps stay as they were; on one of several the gap around the focus fits the case in it,
-     * whichever case comes first.
+     * plain tile's, 1, for an app or PC game), as its covers really are. On a shelf of one console
+     * that is every case's, so the gaps stay as they were; on one of several the gap around the
+     * focus fits the case in it, whichever case comes first.
+     *
+     * The console's shape is the median of its covers [measured] on this shelf (by game id, each
+     * as its case draws it) once [CoverShapes.MIN_COVERS] have loaded; before that the shape
+     * [learned] on an earlier visit (by slug), else the median of the few measured, else the box
+     * [GameCase] lists. Tall covers of a console listed with a wide box are spaced as tall.
      */
-    fun slotAspect(games: List<GameEntity>, focused: Int): Float {
+    fun slotAspect(
+        games: List<GameEntity>,
+        focused: Int,
+        measured: Map<Long, Float> = emptyMap(),
+        learned: Map<String, Float> = emptyMap(),
+    ): Float {
         val game = games.getOrNull(focused) ?: games.firstOrNull() ?: return 1f
-        return if (LocalShelves.isLocal(game)) 1f else GameCase.specFor(game.platformSlug).aspect
+        if (LocalShelves.isLocal(game)) return 1f
+        val slug = game.platformSlug.lowercase()
+        val here = consoleMedian(games, slug, measured)
+        return here?.takeIf { it.second >= CoverShapes.MIN_COVERS }?.first
+            ?: learned[slug]?.let { GameCase.aspectFor(GameCase.specFor(slug), it) }
+            ?: here?.first
+            ?: GameCase.specFor(slug).aspect
     }
+
+    /**
+     * The median shape of [slug]'s covers [measured] on [games] (each as its case draws it,
+     * GameCase.aspectFor), and how many there were; null when none has loaded.
+     */
+    fun consoleMedian(games: List<GameEntity>, slug: String, measured: Map<Long, Float>): Pair<Float, Int>? {
+        val spec = GameCase.specFor(slug)
+        val shapes = games.filter { it.platformSlug.lowercase() == slug && !LocalShelves.isLocal(it) }
+            .mapNotNull { measured[it.id] }
+            .map { GameCase.aspectFor(spec, it) }
+        return CoverShapes.median(shapes)?.let { it to shapes.size }
+    }
+
+    /** Each console's median on the shelf with at least [CoverShapes.MIN_COVERS] covers measured, by slug: what the shelf learns. */
+    fun learnable(games: List<GameEntity>, measured: Map<Long, Float>): Map<String, Float> =
+        games.filterNot(LocalShelves::isLocal).map { it.platformSlug.lowercase() }.distinct().mapNotNull { slug ->
+            consoleMedian(games, slug, measured)?.takeIf { it.second >= CoverShapes.MIN_COVERS }?.let { slug to it.first }
+        }.toMap()
 
     /** Horizontal offset of the case's centre from the shelf's middle, in case widths. */
     fun offset(d: Float): Float {
@@ -242,10 +279,16 @@ internal fun GameShelf(
     // The slots are sized for the focused case's console, so on a shelf of several ("Continue
     // playing") the gap fits the case in view; it moves with the focus. One console's shelf keeps
     // one size, and nothing animates. Read only in placement, so a change costs a layout pass.
-    val slotAspect = ShelfGeometry.slotAspect(games, focused)
-    val slot = remember(shelfId) { Animatable(slotAspect) }
-    LaunchedEffect(shelfId, slotAspect) {
-        slot.animateTo(slotAspect, spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow))
+    // The size follows the covers as they measure (ShelfGeometry.slotAspect): looked at again each
+    // time the shelf settles, in the effect rather than in composition, so a cover loading doesn't
+    // recompose the shelf. What it measured is kept for the next visit's first frame.
+    val learned by CoverShapes.learned.collectAsState()
+    val slot = remember(shelfId) { Animatable(ShelfGeometry.slotAspect(games, focused, coverAspects, learned)) }
+    LaunchedEffect(shelfId, games, focused, learned) {
+        snapshotFlow { settled.intValue }.collectLatest {
+            ShelfGeometry.learnable(games, coverAspects).forEach { (slug, aspect) -> CoverShapes.report(slug, aspect) }
+            slot.animateTo(ShelfGeometry.slotAspect(games, focused, coverAspects, learned), spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow))
+        }
     }
     val slotNow = remember(slot) { { slot.value } }
     val onCoverAspect = remember(coverAspects, position) {

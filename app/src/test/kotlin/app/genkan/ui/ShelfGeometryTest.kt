@@ -90,4 +90,55 @@ class ShelfGeometryTest {
         val apps = listOf(game(1, LocalShelves.APPS_SLUG, LocalShelves.APPS_ID))
         assertEquals(1f, ShelfGeometry.slotAspect(apps, 0), 0f)
     }
+
+    private val sfcBox = GameCase.specFor("snes").aspect
+    private val tall = 0.72f
+
+    @Test
+    fun `tall covers of a console listed with a wide box are spaced as tall once a few have loaded`() {
+        val shelf = (1L..12L).map { game(it, "snes") }
+        // Nothing loaded yet and nothing learned: the box as listed.
+        assertEquals(sfcBox, ShelfGeometry.slotAspect(shelf, 0), 0f)
+        // Three covers measured, all tall: the slots are a tall cover's, the median.
+        val measured = mapOf(1L to 0.70f, 2L to tall, 3L to 0.74f)
+        assertEquals(tall, ShelfGeometry.slotAspect(shelf, 0, measured), 0.0001f)
+        // The same size whichever case is in focus.
+        assertEquals(setOf(tall), shelf.indices.map { ShelfGeometry.slotAspect(shelf, it, measured) }.toSet())
+    }
+
+    @Test
+    fun `before enough covers load, the shape learned on an earlier visit is used`() {
+        val shelf = (1L..12L).map { game(it, "snes") }
+        val learned = mapOf("snes" to tall)
+        assertEquals(tall, ShelfGeometry.slotAspect(shelf, 0, learned = learned), 0.0001f)
+        // One cover measured: still the learned shape, not one cover's.
+        assertEquals(tall, ShelfGeometry.slotAspect(shelf, 0, mapOf(1L to 0.6f), learned), 0.0001f)
+        // Enough measured: the covers now, even when they moved from what was learned.
+        assertEquals(0.6f, ShelfGeometry.slotAspect(shelf, 0, mapOf(1L to 0.6f, 2L to 0.6f, 3L to 0.6f), learned), 0.0001f)
+        // Nothing learned and one cover measured: that cover rather than the listed box.
+        assertEquals(0.6f, ShelfGeometry.slotAspect(shelf, 0, mapOf(1L to 0.6f)), 0.0001f)
+    }
+
+    @Test
+    fun `on a mixed shelf each console's own covers size the focus's slot`() {
+        val shelf = listOf(game(1, "snes"), game(2, "ps2"), game(3, "snes"))
+        val measured = mapOf(1L to tall, 2L to 0.71f, 3L to tall)
+        assertEquals(tall, ShelfGeometry.slotAspect(shelf, 0, measured), 0.0001f)
+        assertEquals(0.71f, ShelfGeometry.slotAspect(shelf, 1, measured), 0.0001f)
+    }
+
+    @Test
+    fun `a plastic case's odd cover is reined in before it counts`() {
+        val shelf = (1L..3L).map { game(it, "ps2") }
+        // Scans with spine and back, three times wider than a case: held within the tolerance.
+        val measured = (1L..3L).associateWith { 2.2f }
+        assertEquals(GameCase.specFor("ps2").aspect * GameCase.ASPECT_TOLERANCE, ShelfGeometry.slotAspect(shelf, 0, measured), 0.0001f)
+    }
+
+    @Test
+    fun `what the shelf learns is each console's median with enough covers`() {
+        val shelf = listOf(game(1, "snes"), game(2, "snes"), game(3, "snes"), game(4, "ps2"), game(5, LocalShelves.APPS_SLUG, LocalShelves.APPS_ID))
+        val measured = mapOf(1L to 0.70f, 2L to tall, 3L to 0.74f, 4L to 0.71f, 5L to 1f)
+        assertEquals(mapOf("snes" to tall), ShelfGeometry.learnable(shelf, measured).mapValues { (_, v) -> Math.round(v * 100) / 100f })
+    }
 }

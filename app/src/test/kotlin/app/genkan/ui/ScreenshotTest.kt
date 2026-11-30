@@ -173,6 +173,34 @@ class ScreenshotTest {
         )
     }
 
+    /**
+     * Twelve Super Famicom games whose covers are tall, though the console is listed with a wide
+     * box: the slots are sized from the covers' shape (learned on an earlier visit), so the cases
+     * stand as close as any console's.
+     */
+    @Test
+    @Config(qualifiers = TOP_SCREEN)
+    fun shelfTallSuperFamicomCovers() {
+        app.genkan.library.CoverShapes.learned.value = mapOf("snes" to 0.75f)
+        try {
+            shoot("shelf_tall_sfc_covers", TOP_PIXELS) {
+                val games = (0 until 12).map { i ->
+                    FakeData.dsGames[i % FakeData.dsGames.size].copy(id = 900L + i, platformId = 9, platformSlug = "snes", coverPath = "/covers/snes/$i.png", name = "Cartridge ${i + 1}")
+                }
+                library(
+                    LibraryView.SHELF,
+                    platformIndex = 0,
+                    games,
+                    gameIndex = 5,
+                    staticMedia = true,
+                    platforms = listOf(PlatformEntity(9, "snes", "snes", "Super Famicom", 12, null)) + FakeData.platforms,
+                )
+            }
+        } finally {
+            app.genkan.library.CoverShapes.learned.value = emptyMap()
+        }
+    }
+
     /** The full-box prototype at four turns: 0, a three-quarter view, side-on, and past 90 to the back. */
     @Test
     @Config(qualifiers = TOP_SCREEN)
