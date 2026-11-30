@@ -949,6 +949,8 @@ class CoreActivity : ComponentActivity() {
             } else {
                 states.write(SaveStates.RESUME, state, rotate = keep == Resume.Keep.ROTATE)
                 keptThisPlay = true
+                // The screen as it was left, for the Load page and the Continue question.
+                keepSlotPicture(SaveStates.RESUME)
                 Log.i(TAG, "Resume state kept (${state.size} bytes, $keep)")
             }
         } catch (e: Exception) {
@@ -1030,6 +1032,9 @@ class CoreActivity : ComponentActivity() {
             return
         }
         val savedAt = kotlinx.coroutines.withContext(Dispatchers.IO) { Resume.offer(states.peek(SaveStates.RESUME)) } ?: return
+        val picture = kotlinx.coroutines.withContext(Dispatchers.IO) {
+            states.picture(SaveStates.RESUME).takeIf { it.isFile }?.let { android.graphics.BitmapFactory.decodeFile(it.path) }
+        }
         resumeAsking = true
         resumeChoice = Resume.Choice.CONTINUE
         val question = android.widget.LinearLayout(this).apply {
@@ -1037,6 +1042,19 @@ class CoreActivity : ComponentActivity() {
             gravity = android.view.Gravity.CENTER
             setBackgroundColor(0xCC000000.toInt())
             setPadding(48, 36, 48, 36)
+            // The screen as it was left, when it was kept.
+            picture?.let { bitmap ->
+                addView(
+                    android.widget.ImageView(context).apply {
+                        setImageBitmap(bitmap)
+                        adjustViewBounds = true
+                        scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                        contentDescription = "Where you left off"
+                    },
+                    android.widget.LinearLayout.LayoutParams((RESUME_PICTURE_DP * resources.displayMetrics.density).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+                        .apply { bottomMargin = (16 * resources.displayMetrics.density).toInt() },
+                )
+            }
             addView(TextView(context).apply {
                 text = "You left this game at ${clock(savedAt)}"
                 setTextColor(android.graphics.Color.WHITE)
@@ -1066,7 +1084,9 @@ class CoreActivity : ComponentActivity() {
     }
 
     private fun showResumeChoice() {
-        val row = (resumeQuestion?.getChildAt(1) as? ViewGroup) ?: return
+        // The choices' row is the question's last child (after its picture, when it has one, and its words).
+        val question = resumeQuestion ?: return
+        val row = (question.getChildAt(question.childCount - 1) as? ViewGroup) ?: return
         for (i in 0 until row.childCount) {
             val view = row.getChildAt(i) as TextView
             val picked = view.tag == resumeChoice
@@ -1776,6 +1796,8 @@ class CoreActivity : ComponentActivity() {
         private const val FAIL_SHOW_MS = 5_000L
         /** How long a note (which file of a zip is played) stays up. */
         private const val NOTE_MS = 4_000L
+        /** The Continue question's picture width, in dp. */
+        private const val RESUME_PICTURE_DP = 360f
         /** How long a quit waits for the resume state to be taken and written before it closes anyway. */
         private const val QUIT_RESUME_WAIT_MS = 15_000L
         /** How long a pause waits for the resume state to be taken (the game is paused after). */

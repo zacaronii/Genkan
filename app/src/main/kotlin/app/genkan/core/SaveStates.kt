@@ -75,6 +75,8 @@ class SaveStates(private val dir: File, private val core: String) {
                 part.delete()
                 throw IOException("couldn't save it")
             }
+            // Its picture was the state's it replaced.
+            picture(RESUME).delete()
             return
         }
         val bak = File(dir, target.name + ".bak")
@@ -118,6 +120,11 @@ class SaveStates(private val dir: File, private val core: String) {
             throw IOException("couldn't save it")
         }
         dropped.delete()
+        // Each picture goes along with its state; the newest has none until it's written.
+        picture(RESUME_BEFORE_THAT).delete()
+        picture(RESUME_BEFORE).renameTo(picture(RESUME_BEFORE_THAT))
+        picture(RESUME).renameTo(picture(RESUME_BEFORE))
+        picture(RESUME).delete()
     }
 
     /**

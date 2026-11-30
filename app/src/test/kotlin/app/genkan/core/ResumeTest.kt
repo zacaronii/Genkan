@@ -223,4 +223,44 @@ class ResumeTest {
         assertArrayEquals(byteArrayOf(2), bytesOf(test.read(SaveStates.RESUME_BEFORE)))
         assertArrayEquals(byteArrayOf(1), bytesOf(test.read(SaveStates.RESUME_BEFORE_THAT)))
     }
+
+    @Test
+    fun `a test play carries the resume states' pictures too`() {
+        val realStates = File(folder.root, "real/states").apply { mkdirs() }
+        val real = TestSaves.Paths(File(folder.root, "real/battery/game.srm"), File(folder.root, "real/saves"), realStates)
+        val scratch = TestSaves.redirect(File(folder.root, "test-saves"), "core", "42", real)
+        assertTrue(TestSaves.prepare(real, scratch))
+        val test = SaveStates(scratch.statesDirectory, "core")
+        test.write(SaveStates.RESUME, byteArrayOf(1))
+        test.writePicture(SaveStates.RESUME, byteArrayOf(11))
+        assertTrue(TestSaves.prepare(real, scratch))
+        assertArrayEquals(byteArrayOf(11), test.picture(SaveStates.RESUME).readBytes())
+        assertFalse(File(realStates, "resume.png").exists())
+    }
+
+    @Test
+    fun `each resume state's picture goes along with it, and a state written in place drops its old one`() {
+        val states = states()
+        fun keep(n: Int) {
+            states.write(SaveStates.RESUME, byteArrayOf(n.toByte()))
+            states.writePicture(SaveStates.RESUME, byteArrayOf((10 + n).toByte()))
+        }
+        keep(1)
+        keep(2)
+        // One kept without a picture: it has none, and the one before keeps its own.
+        states.write(SaveStates.RESUME, byteArrayOf(3))
+        assertFalse(states.picture(SaveStates.RESUME).exists())
+        assertArrayEquals(byteArrayOf(12), states.picture(SaveStates.RESUME_BEFORE).readBytes())
+        assertArrayEquals(byteArrayOf(11), states.picture(SaveStates.RESUME_BEFORE_THAT).readBytes())
+        keep(4)
+        assertArrayEquals(byteArrayOf(14), states.picture(SaveStates.RESUME).readBytes())
+        assertFalse(states.picture(SaveStates.RESUME_BEFORE).exists())
+        assertArrayEquals(byteArrayOf(12), states.picture(SaveStates.RESUME_BEFORE_THAT).readBytes())
+        // In place: the newest's old picture goes, the others stay.
+        states.write(SaveStates.RESUME, byteArrayOf(5), rotate = false)
+        assertFalse(states.picture(SaveStates.RESUME).exists())
+        assertArrayEquals(byteArrayOf(12), states.picture(SaveStates.RESUME_BEFORE_THAT).readBytes())
+        val names = File(folder.root, "states").list()!!.toSet()
+        assertEquals(setOf("resume.state.gz", "resume.1.state.gz", "resume.2.state.gz", "resume.2.png"), names)
+    }
 }
