@@ -45,6 +45,47 @@ class RaOfflineProxyTest {
     }
 
     @Test
+    fun `hardcore is off until turned on, and keeps the server choice`() {
+        val file = File(folder.root, RaSettings.FILE)
+        assertFalse(RaSettings(file).hardcore())
+        RaSettings(file).setViaProxy(true)
+        RaSettings(file).setHardcore(true)
+        assertTrue(RaSettings(file).hardcore())
+        assertTrue(RaSettings(file).viaProxy())
+        RaSettings(file).setHardcore(false)
+        assertFalse(RaSettings(file).hardcore())
+        assertTrue(RaSettings(file).viaProxy())
+    }
+
+    @Test
+    fun `hardcore's rules hold from the start, and lift only when no achievements will run`() {
+        fun session(hardcore: Boolean) = AchievementsSession(RaAccount("u", "t"), 7, "ua", say = {}, hardcore = hardcore)
+        assertFalse(session(false).rulesApply)
+        val known = session(true)
+        assertTrue(known.rulesApply)
+        known.gameLoaded(0, "", "", 1234, 10, 2)
+        assertTrue(known.rulesApply)
+        val unknown = session(true)
+        unknown.gameLoaded(0, "", "", 0, 0, 0)
+        assertFalse(unknown.rulesApply)
+        val failed = session(true)
+        failed.gameLoaded(-1, "offline", "", 0, 0, 0)
+        assertFalse(failed.rulesApply)
+        val refused = session(true)
+        refused.loggedIn(-1, "bad token")
+        assertFalse(refused.rulesApply)
+    }
+
+    @Test
+    fun `the settings say plainly what hardcore does, and that it may count as softcore`() {
+        assertEquals("Hardcore: off", RetroAchievementsText.hardcoreRow(false))
+        val note = RetroAchievementsText.HARDCORE_NOTE
+        for (part in listOf("no Continue", "no state loads", "no fast-forward", "restarts the game", "as softcore until it recognises Genkan", "softcore only")) {
+            assertTrue(part, note.contains(part))
+        }
+    }
+
+    @Test
     fun `the settings say where unlocks go and what the proxy holds`() {
         assertEquals("Server: RetroAchievements directly", RetroAchievementsText.serverRow(false))
         assertTrue(RetroAchievementsText.serverRow(true).contains("softcore only"))

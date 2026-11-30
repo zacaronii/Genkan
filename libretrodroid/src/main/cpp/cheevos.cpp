@@ -49,7 +49,7 @@ std::string achievementJson(const rc_client_achievement_t* a) {
 
 } // namespace
 
-bool Cheevos::start(JNIEnv* jniEnv, jobject javaBridge, const std::string& host) {
+bool Cheevos::start(JNIEnv* jniEnv, jobject javaBridge, const std::string& host, bool hardcore) {
     std::lock_guard<std::mutex> guard(lock);
     if (client) return true;
     jniEnv->GetJavaVM(&vm);
@@ -58,8 +58,7 @@ bool Cheevos::start(JNIEnv* jniEnv, jobject javaBridge, const std::string& host)
     if (!client) return false;
     rc_client_enable_logging(client, RC_CLIENT_LOG_LEVEL_INFO, &Cheevos::log);
     rc_client_set_event_handler(client, &Cheevos::onEvent);
-    // Softcore only: hardcore waits for its own rules here (no state loads, no fast-forward).
-    rc_client_set_hardcore_enabled(client, 0);
+    rc_client_set_hardcore_enabled(client, hardcore ? 1 : 0);
     if (!host.empty()) rc_client_set_host(client, host.c_str());
     // CHD discs read through libchdr; every other image by rcheevos' own readers.
     rc_hash_callbacks_t hashing;
@@ -138,6 +137,16 @@ void Cheevos::stop(JNIEnv* jniEnv) {
         jniEnv->DeleteGlobalRef(bridge);
         bridge = nullptr;
     }
+}
+
+void Cheevos::setHardcore(bool on) {
+    std::lock_guard<std::mutex> guard(lock);
+    if (client) rc_client_set_hardcore_enabled(client, on ? 1 : 0);
+}
+
+void Cheevos::reset() {
+    std::lock_guard<std::mutex> guard(lock);
+    if (client) rc_client_reset(client);
 }
 
 void Cheevos::doFrame() {

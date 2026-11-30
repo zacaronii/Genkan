@@ -20,8 +20,16 @@ std::string text(JNIEnv* env, jstring value) {
 
 extern "C" {
 
-JNIEXPORT jboolean JNICALL Java_com_swordfish_libretrodroid_Cheevos_nativeStart(JNIEnv* env, jclass, jobject bridge, jstring host) {
-    return libretrodroid::Cheevos::getInstance().start(env, bridge, text(env, host)) ? JNI_TRUE : JNI_FALSE;
+JNIEXPORT jboolean JNICALL Java_com_swordfish_libretrodroid_Cheevos_nativeStart(JNIEnv* env, jclass, jobject bridge, jstring host, jboolean hardcore) {
+    return libretrodroid::Cheevos::getInstance().start(env, bridge, text(env, host), hardcore == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_Cheevos_nativeSetHardcore(JNIEnv*, jclass, jboolean on) {
+    libretrodroid::Cheevos::getInstance().setHardcore(on == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_Cheevos_nativeReset(JNIEnv*, jclass) {
+    libretrodroid::Cheevos::getInstance().reset();
 }
 
 JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_Cheevos_nativeLogin(JNIEnv* env, jclass, jstring user, jstring token) {

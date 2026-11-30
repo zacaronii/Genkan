@@ -972,16 +972,20 @@ class CoreActivity : ComponentActivity() {
         if (testSaves || achievements != null) return
         val account = app.genkan.cheevos.RaAccounts(File(filesDir, app.genkan.cheevos.RaAccounts.FILE)).read() ?: return
         val consoleId = app.genkan.cheevos.RetroAchievements.consoleId(intent.getStringExtra(EXTRA_PLATFORM).orEmpty()) ?: return
-        // Through RAOfflineProxy when chosen and it runs; else RetroAchievements itself, said so.
-        val viaProxy = app.genkan.cheevos.RaSettings(this).viaProxy()
-        val host = if (viaProxy) app.genkan.cheevos.RaOfflineProxy.serverFor(app.genkan.cheevos.RaOfflineProxy.status(this)) else null
-        if (viaProxy && host == null) say("RAOfflineProxy isn't running: achievements go to RetroAchievements directly", NOTE_MS)
+        val settings = app.genkan.cheevos.RaSettings(this)
+        val hardcore = settings.hardcore()
+        // Through RAOfflineProxy when chosen and it runs (softcore only: hardcore goes directly); else RetroAchievements itself, said so.
+        val viaProxy = settings.viaProxy()
+        val host = if (viaProxy && !hardcore) app.genkan.cheevos.RaOfflineProxy.serverFor(app.genkan.cheevos.RaOfflineProxy.status(this)) else null
+        if (viaProxy && hardcore) say("Hardcore: achievements go to RetroAchievements directly (RAOfflineProxy is softcore only)", NOTE_MS)
+        else if (viaProxy && host == null) say("RAOfflineProxy isn't running: achievements go to RetroAchievements directly", NOTE_MS)
         val session = app.genkan.cheevos.AchievementsSession(
             account, consoleId,
             app.genkan.cheevos.RetroAchievements.userAgent(app.genkan.BuildConfig.VERSION_NAME, android.os.Build.VERSION.RELEASE),
             say = { text -> runOnUiThread { say(text, NOTE_MS) } },
             host = host,
             cache = app.genkan.cheevos.RetroAchievements.cacheFile(filesDir, romId),
+            hardcore = hardcore,
         )
         achievements = session
         lifecycleScope.launch(Dispatchers.IO) {
@@ -989,9 +993,28 @@ class CoreActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Whether this game starts in hardcore: RetroAchievements will run for it (an account, a console
+     * it knows, not a test play) with hardcore on. Asked before its session starts.
+     */
+    private fun hardcoreAtStart(): Boolean =
+        !testSaves &&
+            app.genkan.cheevos.RetroAchievements.consoleId(intent.getStringExtra(EXTRA_PLATFORM).orEmpty()) != null &&
+            app.genkan.cheevos.RaAccounts(File(filesDir, app.genkan.cheevos.RaAccounts.FILE)).read() != null &&
+            app.genkan.cheevos.RaSettings(this).hardcore()
+
+    /** Whether hardcore's rules hold now: no Continue, no state loads, no fast-forward. */
+    private fun hardcoreRules(): Boolean = achievements?.rulesApply ?: false
+
     /** The game has drawn: when it was left before with a state kept, it asks Continue or Start. */
     private suspend fun offerResume() {
         if (quitting || failed) return
+        // Hardcore starts every game from its start: no Continue (where it was left stays kept).
+        val hardcoreSkip = kotlinx.coroutines.withContext(Dispatchers.IO) { if (hardcoreAtStart()) states.savedAt(SaveStates.RESUME) != null else null }
+        if (hardcoreSkip != null) {
+            if (hardcoreSkip) say("Hardcore: the game starts from the beginning (no Continue)", NOTE_MS)
+            return
+        }
         val savedAt = kotlinx.coroutines.withContext(Dispatchers.IO) { Resume.offer(states.peek(SaveStates.RESUME)) } ?: return
         resumeAsking = true
         resumeChoice = Resume.Choice.CONTINUE
@@ -1200,10 +1223,12 @@ class CoreActivity : ComponentActivity() {
                 val into = slot
                 if (saveState()) keepSlotPicture(into)
             }
-            PadChords.Shortcut.LOAD_STATE -> if (stateWork?.isActive != true) stateWork = lifecycleScope.launch(Dispatchers.IO) { loadState() }
+            PadChords.Shortcut.LOAD_STATE -> if (hardcoreRules()) say("Loading a state is off in hardcore", NOTE_MS)
+            else if (stateWork?.isActive != true) stateWork = lifecycleScope.launch(Dispatchers.IO) { loadState() }
             PadChords.Shortcut.NEXT_SLOT -> pickSlot(slot + 1)
             PadChords.Shortcut.PREVIOUS_SLOT -> pickSlot(slot - 1)
-            PadChords.Shortcut.FAST_FORWARD -> if (gameLoaded()) {
+            PadChords.Shortcut.FAST_FORWARD -> if (hardcoreRules()) say("Fast-forward is off in hardcore", NOTE_MS)
+            else if (gameLoaded()) {
                 // Muted while it runs: the cheapest way, as the sound would play at the game's speed.
                 retroView.audioEnabled = false
                 retroView.frameSpeed = fastForward
@@ -1327,6 +1352,8 @@ class CoreActivity : ComponentActivity() {
             graphics = graphics,
             playsWith = playsWith,
             achievements = achievements?.takeIf { it.active }?.achievements(),
+            hardcore = achievements?.hardcore,
+            hardcoreRules = hardcoreRules(),
         )
     }
 
@@ -1403,7 +1430,28 @@ class CoreActivity : ComponentActivity() {
                     retroView.setHeld(false)
                 }
             }
-            PauseMenu.Action.FastForward -> {
+            PauseMenu.Action.Hardcore -> achievements?.let { session ->
+                val on = !session.hardcore
+                lifecycleScope.launch(Dispatchers.IO) { app.genkan.cheevos.RaSettings(this@CoreActivity).setHardcore(on) }
+                if (!on) {
+                    session.setHardcore(false)
+                    menuInfo = menuInfo.copy(hardcore = false, hardcoreRules = false)
+                    drawMenu()
+                    return@let
+                }
+                // Hardcore from here: the game starts again, as it must, with fast-forward off.
+                closeMenu(release = false)
+                fastForwardOn = false
+                applyFastForward()
+                if (stateWork?.isActive != true) stateWork = lifecycleScope.launch(Dispatchers.IO) {
+                    session.setHardcore(true)
+                    retroView.reset()
+                    session.gameReset()
+                    retroView.setHeld(false)
+                    runOnUiThread { say("Hardcore on: the game started again", NOTE_MS) }
+                }
+            }
+            PauseMenu.Action.FastForward -> if (!hardcoreRules()) {
                 fastForwardOn = !fastForwardOn
                 applyFastForward()
                 menuInfo = menuInfo.copy(fastForward = fastForwardOn)
@@ -1479,6 +1527,8 @@ class CoreActivity : ComponentActivity() {
      */
     private fun loadState() {
         if (!gameLoaded()) return
+        // The last guard: every way to a load comes here.
+        if (hardcoreRules()) return runOnUiThread { say("Loading a state is off in hardcore", NOTE_MS) }
         val name = slotName(slot)
         // Its header first: only a state this core can load goes on to be read.
         val note = when (val peeked = states.peek(slot)) {

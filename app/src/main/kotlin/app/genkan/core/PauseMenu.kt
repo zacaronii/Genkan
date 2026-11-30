@@ -19,6 +19,7 @@ object PauseMenu {
         data class Save(val slot: Int) : Action
         data class Load(val slot: Int) : Action
         data object FastForward : Action
+        data object Hardcore : Action
         data object Graphics : Action
         data object PlaysWith : Action
         data object Quit : Action
@@ -39,17 +40,31 @@ object PauseMenu {
         val playsWith: String? = null,
         /** The game's RetroAchievements, when its session runs; null otherwise. */
         val achievements: List<app.genkan.cheevos.RaAchievement>? = null,
+        /** RetroAchievements' hardcore, on or off, while its session runs; null for no session. */
+        val hardcore: Boolean? = null,
+        /** Whether hardcore's rules hold now: no state loads, no fast-forward. */
+        val hardcoreRules: Boolean = false,
     )
 
     fun rows(page: Page, info: Info, clock: (Long) -> String): List<Row> = when (page) {
         Page.MAIN -> buildList {
             add(Row("Continue", action = Action.Continue))
             add(Row("Save a state", action = Action.OpenSave))
-            add(Row("Load a state", action = Action.OpenLoad))
+            add(Row("Load a state", if (info.hardcoreRules) OFF_IN_HARDCORE else null, Action.OpenLoad, enabled = !info.hardcoreRules))
             info.achievements?.takeIf { it.isNotEmpty() }?.let { list ->
                 add(Row("Achievements", "${list.count { it.unlocked }} of ${list.size} earned", Action.OpenAchievements))
             }
-            add(Row("Fast-forward", if (info.fastForward) "On" else "Off", Action.FastForward))
+            add(
+                Row(
+                    "Fast-forward",
+                    if (info.hardcoreRules) OFF_IN_HARDCORE else if (info.fastForward) "On" else "Off",
+                    Action.FastForward,
+                    enabled = !info.hardcoreRules,
+                ),
+            )
+            info.hardcore?.let { on ->
+                add(Row("Hardcore", if (on) "On · no state loads or fast-forward" else "Off · turning it on restarts the game", Action.Hardcore))
+            }
             info.graphics?.let { add(Row("Graphics", "$it · from the next start", Action.Graphics)) }
             info.playsWith?.let { add(Row("Plays with", "$it · from the next start", Action.PlaysWith)) }
             add(Row("Quit", "Keeps where you are for Continue", Action.Quit))
@@ -78,6 +93,8 @@ object PauseMenu {
             )
         } + Row("Back", action = Action.Back)
     }
+
+    const val OFF_IN_HARDCORE = "Off in hardcore"
 
     /** The row after a move of [step] from [index], skipping rows that can't be picked, staying at either end. */
     fun move(rows: List<Row>, index: Int, step: Int): Int {
