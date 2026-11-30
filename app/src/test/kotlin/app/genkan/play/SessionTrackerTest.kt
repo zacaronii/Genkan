@@ -149,6 +149,7 @@ private class FakePlaySessionDao : PlaySessionDao {
     override fun recentlyPlayed(minMs: Long, limit: Int): Flow<List<GameEntity>> = flowOf(emptyList())
     override fun lastPlayedByGame(): Flow<List<GameLastPlayed>> = flowOf(emptyList())
     override fun recentPlays(minMs: Long): Flow<List<GameLastPlayed>> = flowOf(emptyList())
+    override fun mostPlayed(limit: Int): Flow<List<PlayedGame>> = flowOf(emptyList())
     override suspend fun delete(id: Long) {
         rows.removeAll { it.id == id }
     }

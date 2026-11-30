@@ -65,6 +65,8 @@ import app.genkan.library.ContinuePlaying
 import app.genkan.library.GameEntity
 import app.genkan.library.LibraryFocus
 import app.genkan.library.LibraryOrder
+import app.genkan.library.QuickMenu
+import app.genkan.library.QuickMenuState
 import app.genkan.library.LibraryView
 import app.genkan.library.OrderPanel
 import app.genkan.library.PlatformEntity
@@ -100,6 +102,7 @@ fun LibraryScreen(viewModel: LibraryViewModel) {
     val drawerMenu by viewModel.drawerMenu.collectAsStateWithLifecycle()
     val footer by viewModel.footerFacts.collectAsStateWithLifecycle()
     val section by viewModel.section.collectAsStateWithLifecycle()
+    val quickMenu by viewModel.quickMenu.collectAsStateWithLifecycle()
     LibraryContent(
         drawer = DrawerState(drawerRows, drawerFocus, drawerChoices.pinned.toSet(), notice, drawerShowHidden, drawerMenu).takeIf { drawerOpen },
         drawerIcon = viewModel::drawerIcon,
@@ -112,6 +115,9 @@ fun LibraryScreen(viewModel: LibraryViewModel) {
         onCloseDrawer = viewModel::closeDrawer,
         footer = footer,
         section = section,
+        quickMenu = quickMenu,
+        onQuickMenuTap = viewModel::chooseQuickMenu,
+        onCloseQuickMenu = viewModel::closeQuickMenu,
         favourites = favourites,
         turn = ShelfTurn(turnedId) { BoxTurn.canTurn(it, fullBox) },
         order = order,
@@ -192,6 +198,10 @@ fun LibraryContent(
     footer: FooterFacts? = null,
     /** The section an L2 or R2 jump just landed in, shown a moment over the shelf. */
     section: String? = null,
+    /** The quick menu (L3) while it's open. */
+    quickMenu: QuickMenuState? = null,
+    onQuickMenuTap: (Int) -> Unit = {},
+    onCloseQuickMenu: () -> Unit = {},
 ) {
     Box(Modifier.fillMaxSize()) {
         // While the insert animation has the disc or cartridge, the shelf's own goes back in its case.
@@ -201,6 +211,7 @@ fun LibraryContent(
             order.downloadedOnly, gamesFor, turn, footer,
         )
         SectionFlash(section, Modifier.align(Alignment.Center))
+        if (quickMenu != null) QuickMenuCard(quickMenu, platforms, onQuickMenuTap, onCloseQuickMenu, Modifier.align(Alignment.CenterStart))
         if (orderPanel != null) OrderPanelCard(order, orderPanel, view, onOrder, onToggleView, onToggleOrderPanel, Modifier.align(Alignment.TopEnd))
         if (drawer != null) {
             AppDrawerScreen(
@@ -928,6 +939,82 @@ private fun SectionFlash(section: String?, modifier: Modifier = Modifier) {
             contentAlignment = Alignment.Center,
         ) {
             Text(shown, style = MaterialTheme.typography.displayLarge, color = Color.White)
+        }
+    }
+}
+
+/**
+ * The quick menu (L3) over the library: a short list of ways to a game, or the most played games
+ * with their time; the row the pad is on outlined, a tap choosing it. A help line says what the
+ * hint row leaves out: L2 and R2 jump by section, the right stick turns the box.
+ */
+@Composable
+internal fun QuickMenuCard(
+    menu: QuickMenuState,
+    platforms: List<PlatformEntity>,
+    onTap: (Int) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier
+            .padding(start = 32.dp)
+            .width(460.dp)
+            .clip(shape)
+            .background(colors.surface.copy(alpha = 0.97f))
+            .border(1.dp, colors.onSurface.copy(alpha = 0.12f), shape)
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val mostPlayed = menu.page == QuickMenu.Page.MOST_PLAYED
+        Text(if (mostPlayed) "Most played" else "Quick menu", style = MaterialTheme.typography.titleLarge, color = colors.primary)
+        val rows: List<Pair<String, String?>> = if (mostPlayed) {
+            menu.mostPlayed.map { (game, ms) ->
+                game.name to listOfNotNull(
+                    "Played ${GameDetailsFormat.duration(ms)}",
+                    platforms.firstOrNull { it.id == game.platformId }?.name,
+                ).joinToString("  ·  ")
+            }
+        } else {
+            menu.items.map { item ->
+                if (item == QuickMenu.Item.DELETE && menu.deleteArmed) "Press A again to delete" to "The game's files leave this device" else item.label to null
+            }
+        }
+        rows.forEachIndexed { index, (title, detail) ->
+            val focused = index == menu.row
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(if (focused) colors.primary.copy(alpha = 0.18f) else Color.Transparent, RoundedCornerShape(10.dp))
+                    .border(2.dp, if (focused) colors.primary else Color.Transparent, RoundedCornerShape(10.dp))
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onTap(index) }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1) }
+            }
+        }
+        if (!mostPlayed) {
+            Text(
+                "L2 / R2 jump by letter  ·  right stick turns the box",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            HintRow(
+                listOf(ButtonHint(PadButton.A, "Choose"), ButtonHint(PadButton.B, if (mostPlayed) "Back" else "Close")),
+                Modifier.weight(1f),
+            )
+            Text(
+                "Close",
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.primary,
+                modifier = Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose),
+            )
         }
     }
 }

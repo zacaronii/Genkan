@@ -108,6 +108,11 @@ class FocusMemory {
         games.getOrNull(index)?.let { last[platformId] = it.id }
     }
 
+    /** The focus is to go to [gameId] in console [platformId] (a jump from the quick menu), once its games are in. */
+    fun remember(platformId: Long, gameId: Long) {
+        last[platformId] = gameId
+    }
+
     /**
      * Where the focus goes in console [platformId]'s [games] as they now are: on the game
      * remembered there, or, when it has gone (or none is), [index] held within the list.

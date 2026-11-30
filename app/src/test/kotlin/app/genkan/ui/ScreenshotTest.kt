@@ -138,6 +138,31 @@ class ScreenshotTest {
         library(LibraryView.SHELF, platformIndex = 1, FakeData.psxGames, gameIndex = 3, staticMedia = false)
     }
 
+    /** The quick menu (L3): every item it can offer, the pad on "Random game". */
+    @Test
+    @Config(qualifiers = TOP_SCREEN)
+    fun shelfQuickMenu() = shoot("shelf_quick_menu", TOP_PIXELS) {
+        library(
+            LibraryView.SHELF, platformIndex = 1, FakeData.psxGames, gameIndex = 3, staticMedia = true,
+            quickMenu = app.genkan.library.QuickMenuState(app.genkan.library.QuickMenu.Item.entries),
+        )
+    }
+
+    /** The quick menu's "Most played": the games played longest, with their time and console. */
+    @Test
+    @Config(qualifiers = TOP_SCREEN)
+    fun shelfQuickMenuMostPlayed() = shoot("shelf_quick_menu_most_played", TOP_PIXELS) {
+        library(
+            LibraryView.SHELF, platformIndex = 1, FakeData.psxGames, gameIndex = 3, staticMedia = true,
+            quickMenu = app.genkan.library.QuickMenuState(
+                app.genkan.library.QuickMenu.Item.entries,
+                row = 1,
+                page = app.genkan.library.QuickMenu.Page.MOST_PLAYED,
+                mostPlayed = FakeData.psxGames.take(4).mapIndexed { i, g -> g to (300 - i * 70) * 60_000L },
+            ),
+        )
+    }
+
     /** An R2 jump just landed in a section: its letter large over the shelf for a moment. */
     @Test
     @Config(qualifiers = TOP_SCREEN)
@@ -386,6 +411,7 @@ class ScreenshotTest {
         turn: ShelfTurn = ShelfTurn(),
         footer: FooterFacts? = null,
         section: String? = null,
+        quickMenu: app.genkan.library.QuickMenuState? = null,
     ) {
         LibraryContent(
             view = view,
@@ -410,6 +436,7 @@ class ScreenshotTest {
             turn = turn,
             footer = footer,
             section = section,
+            quickMenu = quickMenu,
         )
     }
 

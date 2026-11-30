@@ -56,6 +56,8 @@ import app.genkan.library.GameEntity
 import app.genkan.library.LibraryDao
 import app.genkan.library.LibraryFocus
 import app.genkan.library.FocusMemory
+import app.genkan.library.QuickMenu
+import app.genkan.library.QuickMenuState
 import app.genkan.library.Sections
 import app.genkan.library.LibraryNavigator
 import app.genkan.library.LibraryOrder
@@ -577,6 +579,12 @@ class LibraryViewModel @Inject constructor(
         // The "Sort & filter" panel has the pad while it is open, the app drawer likewise.
         _orderPanel.value?.let { row -> return onOrderPanelKey(row, key, repeatCount) }
         if (_drawerOpen.value) return onDrawerKey(key, repeatCount)
+        _quickMenu.value?.let { return onQuickMenuKey(it, key, repeatCount) }
+        // L3 (the left stick's click) opens the quick menu.
+        if (key == PadKey.L3) {
+            if (repeatCount == 0) openQuickMenu()
+            return true
+        }
         // The pad's B, which has nothing to go back to here, opens the app drawer.
         if (AppDrawer.opens(key, repeatCount, fromBack)) {
             openDrawer()
@@ -635,6 +643,124 @@ class LibraryViewModel @Inject constructor(
         _focus.value = next
         val id = platforms.value.getOrNull(next.platformIndex)?.id ?: return
         if (shelf.value.platformId == id) memory.note(id, shelf.value.games, next.gameIndex)
+    }
+
+    /** The games played longest here, for the quick menu's "Most played". */
+    private val mostPlayed: StateFlow<List<app.genkan.play.PlayedGame>> =
+        playSessions.mostPlayed(QuickMenu.MOST_PLAYED_COUNT).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _quickMenu = MutableStateFlow<QuickMenuState?>(null)
+    /** The quick menu (L3) while it's open, else null. */
+    val quickMenu: StateFlow<QuickMenuState?> = _quickMenu.asStateFlow()
+
+    private fun installedIds(): Set<Long> = downloads.value.filterValues { it.state == DownloadState.INSTALLED }.keys
+
+    /** Opens the quick menu with what it can offer now (QuickMenu.items). */
+    fun openQuickMenu() {
+        val list = games.value
+        val here = installedIds()
+        val focused = list.getOrNull(_focus.value.gameIndex)
+        val ids = platforms.value.map { it.id }
+        val items = QuickMenu.items(
+            games = list.size,
+            installed = list.count { it.id in here },
+            hasRecent = ContinuePlaying.ID in ids,
+            hasFavourites = Favourites.ID in ids,
+            hasPlayed = mostPlayed.value.isNotEmpty(),
+            focusedInstalled = focused?.id in here,
+        )
+        if (items.isEmpty()) return
+        feedback.play(Cue.OPEN)
+        _quickMenu.value = QuickMenuState(items)
+    }
+
+    fun closeQuickMenu() {
+        _quickMenu.value = null
+    }
+
+    /** The quick menu has the pad while open: up and down pick (wrapping), A chooses, B steps back or closes, L3 closes. */
+    private fun onQuickMenuKey(menu: QuickMenuState, key: PadKey, repeatCount: Int): Boolean {
+        val fresh = repeatCount == 0
+        val size = if (menu.page == QuickMenu.Page.MAIN) menu.items.size else menu.mostPlayed.size
+        when (key) {
+            PadKey.UP, PadKey.DOWN -> {
+                val to = Wrap.step(menu.row, size, if (key == PadKey.UP) -1 else 1, repeatCount)
+                feedback.play(if (to == menu.row) Cue.END else Cue.MOVE)
+                _quickMenu.value = menu.copy(row = to, deleteArmed = false)
+            }
+            PadKey.A -> if (fresh) chooseQuickMenu(menu.row)
+            PadKey.B -> if (fresh) {
+                feedback.play(if (menu.page == QuickMenu.Page.MAIN) Cue.CLOSE else Cue.BACK)
+                _quickMenu.value = if (menu.page == QuickMenu.Page.MAIN) null else menu.copy(page = QuickMenu.Page.MAIN, row = menu.items.indexOf(QuickMenu.Item.MOST_PLAYED).coerceAtLeast(0))
+            }
+            PadKey.L3 -> if (fresh) {
+                feedback.play(Cue.CLOSE)
+                closeQuickMenu()
+            }
+            else -> Unit
+        }
+        return true
+    }
+
+    /** The quick menu's [row] chosen (A, or a tap). */
+    fun chooseQuickMenu(row: Int) {
+        val menu = _quickMenu.value ?: return
+        if (menu.page == QuickMenu.Page.MOST_PLAYED) {
+            menu.mostPlayed.getOrNull(row)?.first?.let { game ->
+                feedback.play(Cue.SELECT)
+                closeQuickMenu()
+                goToGame(game)
+            }
+            return
+        }
+        val focus = _focus.value
+        when (menu.items.getOrNull(row)) {
+            QuickMenu.Item.RANDOM, QuickMenu.Item.RANDOM_HERE -> {
+                val onlyHere = menu.items[row] == QuickMenu.Item.RANDOM_HERE
+                val to = QuickMenu.roll(games.value, focus.gameIndex, if (onlyHere) installedIds() else null)
+                feedback.play(if (to == null) Cue.ERROR else Cue.SELECT)
+                closeQuickMenu()
+                to?.let { moveTo(focus.copy(gameIndex = it)) }
+            }
+            QuickMenu.Item.RECENT, QuickMenu.Item.FAVOURITES -> {
+                val id = if (menu.items[row] == QuickMenu.Item.RECENT) ContinuePlaying.ID else Favourites.ID
+                feedback.play(Cue.CONSOLE)
+                closeQuickMenu()
+                platforms.value.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.let { moveTo(LibraryFocus(platformIndex = it)) }
+            }
+            QuickMenu.Item.MOST_PLAYED -> {
+                feedback.play(Cue.OPEN)
+                _quickMenu.value = menu.copy(
+                    page = QuickMenu.Page.MOST_PLAYED,
+                    row = 0,
+                    mostPlayed = mostPlayed.value.map { it.game to it.playedMs },
+                )
+            }
+            QuickMenu.Item.DELETE -> {
+                val game = games.value.getOrNull(focus.gameIndex) ?: return
+                if (menu.deleteArmed) {
+                    feedback.play(Cue.SELECT)
+                    closeQuickMenu()
+                    downloadQueue.delete(game.id)
+                    show("Deleted ${game.name}")
+                } else {
+                    feedback.play(Cue.ERROR)
+                    _quickMenu.value = menu.copy(deleteArmed = true)
+                }
+            }
+            null -> Unit
+        }
+    }
+
+    /** To [game] on its own console (the quick menu's "Most played"): the console, then the game once its list is in. */
+    private fun goToGame(game: GameEntity) {
+        val index = platforms.value.indexOfFirst { it.id == game.platformId }.takeIf { it >= 0 } ?: return
+        memory.remember(game.platformId, game.id)
+        if (index == _focus.value.platformIndex) {
+            games.value.indexOfFirst { it.id == game.id }.takeIf { it >= 0 }?.let { moveTo(_focus.value.copy(gameIndex = it)) }
+        } else {
+            moveTo(LibraryFocus(platformIndex = index))
+        }
     }
 
     private val _section = MutableStateFlow<String?>(null)
