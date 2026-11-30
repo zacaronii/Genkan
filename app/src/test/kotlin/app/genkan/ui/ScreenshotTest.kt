@@ -805,6 +805,23 @@ class ScreenshotTest {
         }
     }
 
+    /** The SNES console page's buttons: the stick as its D-pad (its default), A and B swapped. */
+    @Test
+    @Config(qualifiers = TOP_SCREEN)
+    fun consoleButtons() = shoot("console_buttons_snes", TOP_PIXELS) {
+        val map = app.genkan.core.ButtonMap.next(app.genkan.core.ButtonMap.effective(emptyMap(), aOnRight = true), android.view.KeyEvent.KEYCODE_BUTTON_A)
+        ConsoleContent(
+            platform = "snes",
+            look = app.genkan.core.ScreenLook.SHARP,
+            buttons = ConsoleButtons(
+                stickAsDpad = true,
+                stickDefault = true,
+                rows = app.genkan.core.ButtonMap.buttonsOf("snes").map { it to map.getValue(it) },
+                moved = true,
+            ),
+        )
+    }
+
     /** The PlayStation 2's console page: played in ARMSX2, its text read from memory. */
     @Test
     @Config(qualifiers = TOP_SCREEN)
