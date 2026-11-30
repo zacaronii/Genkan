@@ -21,6 +21,13 @@ namespace libretrodroid {
 void GenkanTap::setMemoryMaps(const struct retro_memory_map *map) {
     std::lock_guard<std::mutex> lock(memoryLock);
     memory.clear();
+    rawDescriptors.clear();
+    for (unsigned i = 0; i < map->num_descriptors; i++) {
+        struct retro_memory_descriptor d = map->descriptors[i];
+        // Its address space names a core string that may not outlive this call.
+        d.addrspace = nullptr;
+        rawDescriptors.push_back(d);
+    }
     for (unsigned i = 0; i < map->num_descriptors; i++) {
         const auto &d = map->descriptors[i];
         if (d.ptr == nullptr || d.len == 0) continue;
@@ -32,6 +39,17 @@ void GenkanTap::setMemoryMaps(const struct retro_memory_map *map) {
         // (mupen64plus_next's RDRAM, RSP memory and cartridge): read back in the console's order.
         memory.push_back(Region { d.start, d.len, host, mirror, d.select, d.disconnect, wordSize });
     }
+}
+
+std::vector<struct retro_memory_descriptor> GenkanTap::memoryDescriptors() {
+    std::lock_guard<std::mutex> lock(memoryLock);
+    return rawDescriptors;
+}
+
+void* GenkanTap::coreMemory(unsigned id, size_t* size) {
+    std::lock_guard<std::mutex> lock(memoryLock);
+    *size = systemRamSize ? systemRamSize(id) : 0;
+    return systemRamData && *size > 0 ? systemRamData(id) : nullptr;
 }
 
 void GenkanTap::setSystemRam(void *(*data)(unsigned), size_t (*size)(unsigned)) {

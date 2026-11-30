@@ -40,3 +40,6 @@
 	url = https://github.com/azahar-emu/azahar
 	shallow = true
 	update = none
+[submodule "third_party/rcheevos"]
+	path = third_party/rcheevos
+	url = https://github.com/RetroAchievements/rcheevos.git

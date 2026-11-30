@@ -72,6 +72,7 @@ object SettingsHelp {
             "Cards go to AnkiConnect: desktop Anki with the AnkiConnect add-on, listening on 0.0.0.0. Cards made " +
             "offline wait here and are sent when it answers. Word audio, if set, is a Yomitan audio source URL with " +
             "{term} and {reading}.",
+        SetupAction.RETROACHIEVEMENTS to RetroAchievementsText.ABOUT,
         SetupAction.READING_LOG to
             "Genkan counts reading time and characters per game. With a mochibridge address, each session is logged in " +
             "kechimochi; until then sessions are kept on this device.",

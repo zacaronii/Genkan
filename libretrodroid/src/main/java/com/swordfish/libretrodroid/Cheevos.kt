@@ -1,0 +1,46 @@
+package com.swordfish.libretrodroid
+
+/**
+ * Genkan: RetroAchievements in the built-in player, through rcheevos' rc_client (cheevos.cpp).
+ * The frontend answers its server calls ([Bridge.serverCall], then [serverResponse]) and hears
+ * of the login, the game's load and each event. Softcore only.
+ */
+object Cheevos {
+    /** What the native client asks of the frontend. Calls may come on any thread. */
+    interface Bridge {
+        /** An HTTP request to make: POST [postData] (of [contentType]) when set, else GET; answer with [serverResponse]. */
+        fun serverCall(handle: Long, url: String, postData: String?, contentType: String?)
+        fun loggedIn(result: Int, error: String)
+        /** The game's load: [gameId] 0 when RetroAchievements doesn't know it. */
+        fun gameLoaded(result: Int, error: String, title: String, gameId: Int, achievements: Int, unlocked: Int)
+        /** An rc_client event ([type], RC_CLIENT_EVENT_*), with its achievement as JSON when it has one. */
+        fun event(type: Int, achievementJson: String)
+    }
+
+    /** rc_client's events Genkan acts on. */
+    const val EVENT_ACHIEVEMENT_TRIGGERED = 1
+    const val EVENT_GAME_COMPLETED = 15
+    const val EVENT_SERVER_ERROR = 16
+    const val EVENT_DISCONNECTED = 17
+    const val EVENT_RECONNECTED = 18
+
+    /** A server call that failed without an HTTP answer; retryable or not. */
+    const val RESPONSE_CLIENT_ERROR = -1
+    const val RESPONSE_RETRYABLE_CLIENT_ERROR = -2
+
+    /** Starts the client; [host] null for RetroAchievements itself, else e.g. a local proxy's "http://127.0.0.1:8080". */
+    fun start(bridge: Bridge, host: String?): Boolean = nativeStart(bridge, host)
+    fun login(user: String, token: String) = nativeLogin(user, token)
+    fun loadGame(path: String, consoleId: Int) = nativeLoadGame(path, consoleId)
+    fun serverResponse(handle: Long, body: String, status: Int) = nativeServerResponse(handle, body, status)
+    /** The game's achievements as a JSON array, for the pause menu. */
+    fun achievements(): String = nativeAchievements()
+    fun stop() = nativeStop()
+
+    @JvmStatic private external fun nativeStart(bridge: Bridge, host: String?): Boolean
+    @JvmStatic private external fun nativeLogin(user: String, token: String)
+    @JvmStatic private external fun nativeLoadGame(path: String, consoleId: Int)
+    @JvmStatic private external fun nativeServerResponse(handle: Long, body: String, status: Int)
+    @JvmStatic private external fun nativeAchievements(): String
+    @JvmStatic private external fun nativeStop()
+}

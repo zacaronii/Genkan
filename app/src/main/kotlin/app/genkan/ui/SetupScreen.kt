@@ -538,6 +538,7 @@ private fun explanation(row: SettingsRow, state: SetupState): String = when (row
         SetupAction.WORDS -> "Known and ignored words, counts, Hachidori"
         SetupAction.ANKI -> "Deck, note type and word marks"
         SetupAction.READING_LOG -> "Reading time and characters per game, logged there"
+        SetupAction.RETROACHIEVEMENTS -> "Achievements in the built-in player"
         // Switch actions never sit on a button row; SettingsGroupsTest checks the groups.
         else -> ""
     }
