@@ -75,7 +75,7 @@ private const val TAG = "HomeActivity"
 private const val REFOCUS_DELAY_MS = 600L
 
 /** Screens that are forms, driven by Compose focus rather than a ViewModel. */
-private val FORMS = setOf(Screen.LOGIN, Screen.ANKI, Screen.READING_LOG, Screen.YOMIKATA, Screen.YOMIKATA_SERVERS, Screen.ANKI_SERVER, Screen.WORDS, Screen.CONSOLE, Screen.HEADPHONES, Screen.NOTICE, Screen.TUNING_STEPS)
+private val FORMS = setOf(Screen.LOGIN, Screen.ANKI, Screen.READING_LOG, Screen.RETROACHIEVEMENTS, Screen.YOMIKATA, Screen.YOMIKATA_SERVERS, Screen.ANKI_SERVER, Screen.WORDS, Screen.CONSOLE, Screen.HEADPHONES, Screen.NOTICE, Screen.TUNING_STEPS)
 
 /** Top screen (display 0): the launcher. In Phase 0 it only hosts the setup screen. */
 @AndroidEntryPoint
@@ -94,6 +94,7 @@ class HomeActivity : ComponentActivity() {
     private val dictionariesViewModel: DictionariesViewModel by viewModels()
     private val ankiSettingsViewModel: AnkiSettingsViewModel by viewModels()
     private val readingLogViewModel: ReadingLogViewModel by viewModels()
+    private val retroAchievementsViewModel: app.genkan.ui.RetroAchievementsViewModel by viewModels()
     private val yomikataSettingsViewModel: YomikataSettingsViewModel by viewModels()
     private val wordsSettingsViewModel: WordsSettingsViewModel by viewModels()
     private val consoleViewModel: ConsoleViewModel by viewModels()
@@ -143,6 +144,7 @@ class HomeActivity : ComponentActivity() {
                     Screen.DICTIONARIES -> DictionariesScreen(dictionariesViewModel)
                     Screen.ANKI -> AnkiSettingsScreen(ankiSettingsViewModel)
                     Screen.READING_LOG -> ReadingLogScreen(readingLogViewModel)
+                    Screen.RETROACHIEVEMENTS -> app.genkan.ui.RetroAchievementsScreen(retroAchievementsViewModel)
                     Screen.YOMIKATA -> YomikataSettingsScreen(yomikataSettingsViewModel)
                     Screen.YOMIKATA_SERVERS -> YomikataServersScreen(yomikataSettingsViewModel)
                     Screen.ANKI_SERVER -> AnkiServerScreen(ankiSettingsViewModel)
@@ -296,7 +298,7 @@ class HomeActivity : ComponentActivity() {
                 }
             }
             // A form: the D-pad moves Compose focus between its fields.
-            Screen.ANKI, Screen.READING_LOG, Screen.YOMIKATA, Screen.YOMIKATA_SERVERS, Screen.ANKI_SERVER, Screen.WORDS, Screen.CONSOLE, Screen.HEADPHONES, Screen.NOTICE, Screen.TUNING_STEPS -> when (pad) {
+            Screen.ANKI, Screen.READING_LOG, Screen.RETROACHIEVEMENTS, Screen.YOMIKATA, Screen.YOMIKATA_SERVERS, Screen.ANKI_SERVER, Screen.WORDS, Screen.CONSOLE, Screen.HEADPHONES, Screen.NOTICE, Screen.TUNING_STEPS -> when (pad) {
                 // B closes the keyboard first, or a console's list of looks, and only then the page.
                 PadKey.B -> if (!hideKeyboard() && !(screen == Screen.CONSOLE && consoleViewModel.closePicker())) appViewModel.closePage()
                 PadKey.START -> appViewModel.closeSettings()
@@ -334,6 +336,7 @@ class HomeActivity : ComponentActivity() {
             SetupAction.DICTIONARIES -> appViewModel.openPage(Screen.DICTIONARIES)
             SetupAction.ANKI -> appViewModel.openPage(Screen.ANKI)
             SetupAction.READING_LOG -> appViewModel.openPage(Screen.READING_LOG)
+            SetupAction.RETROACHIEVEMENTS -> appViewModel.openPage(Screen.RETROACHIEVEMENTS)
             SetupAction.YOMIKATA -> appViewModel.openPage(Screen.YOMIKATA)
             SetupAction.YOMIKATA_SERVERS -> appViewModel.openPage(Screen.YOMIKATA_SERVERS)
             SetupAction.ANKI_SERVER -> appViewModel.openPage(Screen.ANKI_SERVER)

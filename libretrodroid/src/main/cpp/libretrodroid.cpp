@@ -28,6 +28,7 @@
 
 #include "vulkanbridge.h"
 #include "libretrodroid.h"
+#include "cheevos.h"
 #include "genkantap.h"
 #include "framestats.h"
 #include "utils/libretrodroidexception.h"
@@ -487,6 +488,7 @@ void LibretroDroid::step() {
 
     // Genkan: held, the core waits; the last picture is drawn again so the screen keeps it.
     if (held) {
+        Cheevos::getInstance().idle();
         if (video) video->renderFrame();
         if (fpsSync) fpsSync->wait();
         return;
@@ -516,6 +518,8 @@ void LibretroDroid::step() {
     for (size_t i = 0; i < frames * frameSpeed; i++) {
         auto started = std::chrono::steady_clock::now();
         core->retro_run();
+        // Genkan: RetroAchievements looks at each emulated frame's memory.
+        Cheevos::getInstance().doFrame();
         FrameStats::getInstance().recordRun(
             std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count()
         );
