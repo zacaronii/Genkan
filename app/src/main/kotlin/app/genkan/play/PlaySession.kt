@@ -76,6 +76,20 @@ interface PlaySessionDao {
     )
     fun recentPlays(minMs: Long): Flow<List<GameLastPlayed>>
 
+    /**
+     * The games played longest here, most first: RomM games still in the library, with their
+     * total time, at most [limit]; for the quick menu's "Most played".
+     */
+    @Query(
+        """SELECT games.*, played.totalMs AS playedMs FROM games
+           JOIN (SELECT romId, SUM(durationMs) AS totalMs FROM play_sessions
+                 WHERE endedAt IS NOT NULL GROUP BY romId) AS played
+           ON played.romId = games.id
+           WHERE played.totalMs > 0
+           ORDER BY played.totalMs DESC LIMIT :limit""",
+    )
+    fun mostPlayed(limit: Int): Flow<List<PlayedGame>>
+
     /** Each game's latest finished play, for sorting by last played. */
     @Query("SELECT romId, MAX(startedAt) AS lastPlayed FROM play_sessions WHERE endedAt IS NOT NULL GROUP BY romId")
     fun lastPlayedByGame(): Flow<List<GameLastPlayed>>
@@ -83,3 +97,6 @@ interface PlaySessionDao {
     @Query("DELETE FROM play_sessions WHERE id = :id")
     suspend fun delete(id: Long)
 }
+
+/** A game and its total time played here ([PlaySessionDao.mostPlayed]). */
+data class PlayedGame(@androidx.room.Embedded val game: GameEntity, val playedMs: Long)
