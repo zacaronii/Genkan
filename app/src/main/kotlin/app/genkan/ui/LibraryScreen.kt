@@ -67,6 +67,8 @@ import app.genkan.library.LibraryFocus
 import app.genkan.library.LibraryOrder
 import app.genkan.library.QuickMenu
 import app.genkan.library.QuickMenuState
+import app.genkan.library.QuickSettings
+import app.genkan.library.QuickSettingsState
 import app.genkan.library.LibraryView
 import app.genkan.library.OrderPanel
 import app.genkan.library.PlatformEntity
@@ -103,6 +105,7 @@ fun LibraryScreen(viewModel: LibraryViewModel) {
     val footer by viewModel.footerFacts.collectAsStateWithLifecycle()
     val section by viewModel.section.collectAsStateWithLifecycle()
     val quickMenu by viewModel.quickMenu.collectAsStateWithLifecycle()
+    val quickSettings by viewModel.quickSettings.collectAsStateWithLifecycle()
     LibraryContent(
         drawer = DrawerState(drawerRows, drawerFocus, drawerChoices.pinned.toSet(), notice, drawerShowHidden, drawerMenu).takeIf { drawerOpen },
         drawerIcon = viewModel::drawerIcon,
@@ -118,6 +121,10 @@ fun LibraryScreen(viewModel: LibraryViewModel) {
         quickMenu = quickMenu,
         onQuickMenuTap = viewModel::chooseQuickMenu,
         onCloseQuickMenu = viewModel::closeQuickMenu,
+        quickSettings = quickSettings,
+        onQuickSettingTap = viewModel::chooseQuickSetting,
+        onBrightnessStep = viewModel::stepBrightness,
+        onCloseQuickSettings = viewModel::closeQuickSettings,
         favourites = favourites,
         turn = ShelfTurn(turnedId) { BoxTurn.canTurn(it, fullBox) },
         order = order,
@@ -202,6 +209,11 @@ fun LibraryContent(
     quickMenu: QuickMenuState? = null,
     onQuickMenuTap: (Int) -> Unit = {},
     onCloseQuickMenu: () -> Unit = {},
+    /** The quick settings (R3) while open. */
+    quickSettings: QuickSettingsState? = null,
+    onQuickSettingTap: (Int) -> Unit = {},
+    onBrightnessStep: (Int) -> Unit = {},
+    onCloseQuickSettings: () -> Unit = {},
 ) {
     Box(Modifier.fillMaxSize()) {
         // While the insert animation has the disc or cartridge, the shelf's own goes back in its case.
@@ -211,6 +223,7 @@ fun LibraryContent(
             order.downloadedOnly, gamesFor, turn, footer,
         )
         SectionFlash(section, Modifier.align(Alignment.Center))
+        if (quickSettings != null) QuickSettingsCard(quickSettings, onQuickSettingTap, onBrightnessStep, onCloseQuickSettings, Modifier.align(Alignment.CenterEnd))
         if (quickMenu != null) QuickMenuCard(quickMenu, platforms, onQuickMenuTap, onCloseQuickMenu, Modifier.align(Alignment.CenterStart))
         if (orderPanel != null) OrderPanelCard(order, orderPanel, view, onOrder, onToggleView, onToggleOrderPanel, Modifier.align(Alignment.TopEnd))
         if (drawer != null) {
@@ -1009,6 +1022,76 @@ internal fun QuickMenuCard(
                 listOf(ButtonHint(PadButton.A, "Choose"), ButtonHint(PadButton.B, if (mostPlayed) "Back" else "Close")),
                 Modifier.weight(1f),
             )
+            Text(
+                "Close",
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.primary,
+                modifier = Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose),
+            )
+        }
+    }
+}
+
+/**
+ * The quick settings (R3) over the library: the screen's brightness (left and right step it; until
+ * Genkan may change it, A opens Android's page to allow it), the home screen's sounds and haptics,
+ * and AYN's own quick settings in the system's panel.
+ */
+@Composable
+internal fun QuickSettingsCard(
+    state: QuickSettingsState,
+    onTap: (Int) -> Unit,
+    onBrightnessStep: (Int) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier
+            .padding(end = 32.dp)
+            .width(460.dp)
+            .clip(shape)
+            .background(colors.surface.copy(alpha = 0.97f))
+            .border(1.dp, colors.onSurface.copy(alpha = 0.12f), shape)
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("Quick settings", style = MaterialTheme.typography.titleLarge, color = colors.primary)
+        QuickSettings.Row.entries.forEachIndexed { index, row ->
+            val focused = index == state.row
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(if (focused) colors.primary.copy(alpha = 0.18f) else Color.Transparent, RoundedCornerShape(10.dp))
+                    .border(2.dp, if (focused) colors.primary else Color.Transparent, RoundedCornerShape(10.dp))
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onTap(index) }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(row.label, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
+                    val detail = when (row) {
+                        QuickSettings.Row.BRIGHTNESS -> if (state.brightness == null) "A: allow Genkan to change it" else null
+                        QuickSettings.Row.AYN -> "Performance, fan and more, in the system's panel"
+                        else -> null
+                    }
+                    detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
+                }
+                when (row) {
+                    QuickSettings.Row.BRIGHTNESS -> state.brightness?.let { level ->
+                        SortArrow("‹", Modifier.padding(horizontal = 8.dp)) { onBrightnessStep(-1) }
+                        Text("${QuickSettings.percent(level)}%", style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
+                        SortArrow("›", Modifier.padding(start = 8.dp)) { onBrightnessStep(1) }
+                    }
+                    QuickSettings.Row.UI_SOUNDS -> Text(if (state.uiSounds) "On" else "Off", style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
+                    QuickSettings.Row.HAPTICS -> Text(if (state.haptics) "On" else "Off", style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
+                    QuickSettings.Row.AYN -> Text("›", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            HintRow(listOf(ButtonHint(PadButton.A, "Change"), ButtonHint(listOf(PadButton.B, PadButton.R3), "Close")), Modifier.weight(1f))
             Text(
                 "Close",
                 style = MaterialTheme.typography.labelLarge,

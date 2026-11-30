@@ -3,6 +3,13 @@
 
     <!-- The home screen's haptics (UiFeedback); a normal permission, granted at install. -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- The quick settings' brightness: granted by the owner on Android's "Modify system settings" page. -->
+    <uses-permission
+        android:name="android.permission.WRITE_SETTINGS"
+        xmlns:tools="http://schemas.android.com/tools"
+        tools:ignore="ProtectedPermissions" />
+    <!-- The quick settings' "AYN quick settings": opening the system's Quick Settings panel. -->
+    <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
