@@ -24,15 +24,15 @@ object QuickMenu {
     const val MOST_PLAYED_COUNT = 10
 
     /**
-     * What the menu offers now: a random game when the console has any ([games]), one on this
-     * device when some are ([installed]), the two shelves when they're there ([hasRecent],
+     * What the menu offers now: a random game when the console has more than one ([games]), one on
+     * this device when more than one is ([installed]): a roll of one could only land where it is; the two shelves when they're there ([hasRecent],
      * [hasFavourites]), "Most played" when anything has been played ([hasPlayed]), and deleting
      * the focused game's download when it's on this device ([focusedInstalled]).
      */
     fun items(games: Int, installed: Int, hasRecent: Boolean, hasFavourites: Boolean, hasPlayed: Boolean, focusedInstalled: Boolean): List<Item> =
         buildList {
             if (games > 1) add(Item.RANDOM)
-            if (installed > 0) add(Item.RANDOM_HERE)
+            if (installed > 1) add(Item.RANDOM_HERE)
             if (hasRecent) add(Item.RECENT)
             if (hasFavourites) add(Item.FAVOURITES)
             if (hasPlayed) add(Item.MOST_PLAYED)
