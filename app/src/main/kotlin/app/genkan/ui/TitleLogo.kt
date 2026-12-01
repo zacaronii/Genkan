@@ -113,7 +113,11 @@ fun TitleLogo(
                     val request = ImageRequest.Builder(context).data(model).size(TONE_SIZE).allowHardware(false).build()
                     val image = (SingletonImageLoader.get(context).execute(request) as? SuccessResult)?.image ?: return@runCatching null
                     measureTone(image.toBitmap())
-                }.onFailure { android.util.Log.w("TitleLogo", "Couldn't measure a logo's tone", it) }.getOrNull()
+                }.onFailure {
+                    // Leaving the game before it's read isn't a failure: the measuring just stops.
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    android.util.Log.w("TitleLogo", "Couldn't measure a logo's tone", it)
+                }.getOrNull()
             }
             // Kept only once read, so a logo that couldn't be is tried again next time.
             if (read != null) {
