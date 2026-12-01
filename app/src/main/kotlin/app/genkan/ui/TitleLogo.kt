@@ -18,11 +18,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImagePainter
 import coil3.compose.rememberAsyncImagePainter
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.request.SuccessResult
 import coil3.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -62,12 +67,11 @@ object LogoTone {
 /** Each logo's tone, measured once (by its model) and kept while Genkan runs. */
 private val logoTones = LruCache<String, Boolean>(256)
 
-/** [bitmap]'s tone from a small software copy of it (a hardware bitmap can't be read directly). */
+/** [bitmap]'s tone from a 48-pixel-wide copy of it. It must be a software bitmap: a hardware one can't be read. */
 private fun measureTone(bitmap: Bitmap): Boolean {
-    val soft = if (bitmap.config == Bitmap.Config.HARDWARE) bitmap.copy(Bitmap.Config.ARGB_8888, false) else bitmap
     val width = 48
-    val height = (soft.height * width / soft.width.coerceAtLeast(1)).coerceIn(1, 48)
-    val small = Bitmap.createScaledBitmap(soft, width, height, true)
+    val height = (bitmap.height * width / bitmap.width.coerceAtLeast(1)).coerceIn(1, 48)
+    val small = Bitmap.createScaledBitmap(bitmap, width, height, true)
     val pixels = IntArray(width * height)
     small.getPixels(pixels, 0, width, 0, 0, width, height)
     return LogoTone.isDark(pixels)
@@ -100,9 +104,27 @@ fun TitleLogo(
         null
     }
     if (!preview && loaded != null && dark == null) {
+        val context = LocalContext.current
         LaunchedEffect(key) {
-            dark = withContext(Dispatchers.Default) { runCatching { measureTone(loaded.toBitmap()) }.getOrDefault(false) }
-                .also { logoTones.put(key, it) }
+            // On the device the shown logo is a hardware bitmap, which can't be read pixel by pixel:
+            // measure a small software copy asked of the same loader, as the cover glow does.
+            val read = withContext(Dispatchers.IO) {
+                runCatching {
+                    val request = ImageRequest.Builder(context).data(model).size(TONE_SIZE).allowHardware(false).build()
+                    val image = (SingletonImageLoader.get(context).execute(request) as? SuccessResult)?.image ?: return@runCatching null
+                    measureTone(image.toBitmap())
+                }.onFailure {
+                    // Leaving the game before it's read isn't a failure: the measuring just stops.
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    android.util.Log.w("TitleLogo", "Couldn't measure a logo's tone", it)
+                }.getOrNull()
+            }
+            // Kept only once read, so a logo that couldn't be is tried again next time.
+            if (read != null) {
+                logoTones.put(key, read)
+                dark = read
+                android.util.Log.i("TitleLogo", "Logo tone: ${if (read) "dark, with a halo" else "normal"}")
+            }
         }
     }
     val halo = if ((dark ?: previewDark) == true && loaded != null) HALO else null
@@ -142,3 +164,6 @@ private val HALO = listOf(1.5.dp to 0.16f, 3.dp to 0.08f, 5.dp to 0.035f)
 
 /** Copies of the outline per ring. */
 private const val HALO_STEPS = 12
+
+/** The size of the copy a logo's tone is measured from. */
+private const val TONE_SIZE = 48
