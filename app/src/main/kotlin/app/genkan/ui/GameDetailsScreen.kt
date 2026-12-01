@@ -286,10 +286,9 @@ private fun ArtAndActions(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             details.art.logo?.let { logo ->
-                AsyncImage(
+                TitleLogo(
                     model = logo,
                     contentDescription = game.name,
-                    contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxWidth().height(LOGO_HEIGHT),
                 )
             }

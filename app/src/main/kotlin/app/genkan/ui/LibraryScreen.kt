@@ -588,10 +588,10 @@ private fun CalmFooter(
             // a game with a logo and one with only its title.
             Box(Modifier.height(LOGO_HEIGHT).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
                 if (game != null && logo != null && !logoFailed) {
-                    AsyncImage(
+                    // A dark logo gets a soft light halo, so it reads on the dark background.
+                    TitleLogo(
                         model = logo,
                         contentDescription = game.name,
-                        contentScale = ContentScale.Fit,
                         alignment = Alignment.CenterStart,
                         onError = { logoFailed = true },
                         modifier = Modifier.fillMaxHeight().fillMaxWidth(0.55f),
