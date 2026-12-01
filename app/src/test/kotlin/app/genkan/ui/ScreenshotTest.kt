@@ -348,6 +348,17 @@ class ScreenshotTest {
 
     /** A game without a cover: a blank case in the console's colour with the title logo. */
     /**
+     * An all-black title logo (some wordmarks are) on the dark shelf: a soft light halo traced from
+     * its outline lets it read, with no box around it. The normal logos elsewhere stay as they are.
+     */
+    @Test
+    @Config(qualifiers = TOP_SCREEN)
+    fun shelfBlackLogo() = shoot("shelf_black_logo", TOP_PIXELS) {
+        val games = FakeData.psxGames.mapIndexed { i, g -> if (i == 3) g.copy(logoPath = "/logos-black/${g.name}") else g }
+        library(LibraryView.SHELF, platformIndex = 1, games, gameIndex = 3, staticMedia = true)
+    }
+
+    /**
      * A game with neither cover nor logo (its title stands in) next to ones with logos: the title
      * keeps the logo's height, so the shelf sits exactly where it does in [shelfNoCover].
      */
@@ -1370,6 +1381,7 @@ internal object FakeCovers {
             model.startsWith("fake-screenshot:") -> landscape(model, 480, 272, textBox = true)
             path.startsWith("/spines/") -> spine(model)
             path.startsWith("/logos/") -> logo(path.removePrefix("/logos/"))
+            path.startsWith("/logos-black/") -> logo(path.removePrefix("/logos-black/"), black = true)
             // A cover still loading draws nothing, as Coil does before the image arrives.
             path.startsWith("/loading/") -> Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)
             path.startsWith("/physical/") -> disc(model)
@@ -1478,8 +1490,11 @@ private fun FakeCovers.spine(model: String): Bitmap {
     return bitmap
 }
 
-/** A title logo: the title in bold white letters with a dark outline, on transparency. */
-private fun FakeCovers.logo(title: String): Bitmap {
+/**
+ * A title logo: the title in bold white letters with a dark outline, on transparency; [black], in
+ * solid black letters only, as some wordmarks are.
+ */
+private fun FakeCovers.logo(title: String, black: Boolean = false): Bitmap {
     val bitmap = Bitmap.createBitmap(480, 200, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val words = title.split(" ")
@@ -1494,12 +1509,14 @@ private fun FakeCovers.logo(title: String): Bitmap {
     if (widest > 440f) paint.textSize = 64f * 440f / widest
     lines.forEachIndexed { i, line ->
         val y = 200f / 2 + (i - (lines.size - 1) / 2f) * 72f + 22f
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 10f
-        paint.color = 0xFF2A1B10.toInt()
-        canvas.drawText(line, 240f, y, paint)
+        if (!black) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 10f
+            paint.color = 0xFF2A1B10.toInt()
+            canvas.drawText(line, 240f, y, paint)
+        }
         paint.style = Paint.Style.FILL
-        paint.color = 0xFFFFE9A8.toInt()
+        paint.color = if (black) 0xFF050505.toInt() else 0xFFFFE9A8.toInt()
         canvas.drawText(line, 240f, y, paint)
     }
     return bitmap
