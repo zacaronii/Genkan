@@ -12,7 +12,7 @@ object Cheevos {
         /** An HTTP request to make: POST [postData] (of [contentType]) when set, else GET; answer with [serverResponse]. */
         fun serverCall(handle: Long, url: String, postData: String?, contentType: String?)
         fun loggedIn(result: Int, error: String)
-        /** The game's load: [gameId] 0 when RetroAchievements doesn't know it. */
+        /** The game's load: [result] 0, or why not ([RESULT_UNKNOWN_GAME] for one RetroAchievements doesn't know). */
         fun gameLoaded(result: Int, error: String, title: String, gameId: Int, achievements: Int, unlocked: Int)
         /** An rc_client event ([type], RC_CLIENT_EVENT_*), with its achievement as JSON when it has one. */
         fun event(type: Int, achievementJson: String)
@@ -26,6 +26,11 @@ object Cheevos {
     const val EVENT_SERVER_ERROR = 16
     const val EVENT_DISCONNECTED = 17
     const val EVENT_RECONNECTED = 18
+
+    /** A load's result for a game RetroAchievements doesn't know (RC_NO_GAME_LOADED). */
+    const val RESULT_UNKNOWN_GAME = -29
+    /** A load's result when the game's file couldn't be hashed (RC_INVALID_STATE). */
+    const val RESULT_INVALID_STATE = -25
 
     /** A server call that failed without an HTTP answer; retryable or not. */
     const val RESPONSE_CLIENT_ERROR = -1
