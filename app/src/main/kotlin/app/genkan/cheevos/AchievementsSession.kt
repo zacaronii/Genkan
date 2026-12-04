@@ -116,7 +116,7 @@ class AchievementsSession(
         Log.i(TAG, "Game load ($result): id $gameId, $unlocked of $achievements earned ${if (error.isNotEmpty()) "($error)" else ""}")
         val runs = result == 0 && gameId != 0 && achievements != 0
         if (runs) active = true else withoutGame = true
-        loadNotice(result, gameId, achievements, unlocked, hardcore)?.let(say)
+        loadNotice(result, gameId, achievements, unlocked, hardcore, gamePath)?.let(say)
     }
 
     override fun event(type: Int, achievementJson: String) {
@@ -135,17 +135,22 @@ class AchievementsSession(
         private const val TAG = "Achievements"
         private const val FORM = "application/x-www-form-urlencoded"
 
+        /** Compressed disc images rcheevos can't read, so never hashes (tried with v12.5.0; CHD has its own reader). */
+        private val UNREADABLE = setOf("rvz", "wia", "gcz", "ciso", "wbfs", "cso", "zso")
+
         /**
-         * What to say of a game's load; null for nothing. A game RetroAchievements doesn't know, or
-         * has no achievements for, isn't a failure: nothing to say, unless hardcore's rules lift.
-         * A failure is said plainly; rcheevos' own words for it go to the log.
+         * What to say of a game's load; null for nothing. Not a failure, so nothing to say unless
+         * hardcore's rules lift: a game RetroAchievements doesn't know or has no achievements for,
+         * and a file ([path]) in a format it can't read, the same at every start. A failure is said
+         * plainly; rcheevos' own words for it go to the log.
          */
-        fun loadNotice(result: Int, gameId: Int, achievements: Int, unlocked: Int, hardcore: Boolean): String? {
+        fun loadNotice(result: Int, gameId: Int, achievements: Int, unlocked: Int, hardcore: Boolean, path: String?): String? {
             val lifted = if (hardcore) ". Hardcore's rules are off for this game" else ""
             return when {
                 result == Cheevos.RESULT_UNKNOWN_GAME || (result == 0 && (gameId == 0 || achievements == 0)) ->
                     if (hardcore) "RetroAchievements has no achievements for this game$lifted" else null
                 result == 0 -> "RetroAchievements${if (hardcore) " (hardcore)" else ""}: $unlocked of $achievements earned"
+                result == Cheevos.RESULT_INVALID_STATE && !hardcore && path?.substringAfterLast('.')?.lowercase() in UNREADABLE -> null
                 // With a game's file given, what rcheevos says when it can't make the file's hash.
                 result == Cheevos.RESULT_INVALID_STATE -> "RetroAchievements can't identify this game's file$lifted"
                 else -> "RetroAchievements couldn't load this game's achievements$lifted"

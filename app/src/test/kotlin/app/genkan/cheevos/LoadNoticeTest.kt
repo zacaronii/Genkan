@@ -8,8 +8,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LoadNoticeTest {
-    private fun notice(result: Int, gameId: Int = 0, achievements: Int = 0, hardcore: Boolean = false) =
-        AchievementsSession.loadNotice(result, gameId, achievements, unlocked = 2, hardcore = hardcore)
+    private fun notice(result: Int, gameId: Int = 0, achievements: Int = 0, hardcore: Boolean = false, path: String = "/roms/game.iso") =
+        AchievementsSession.loadNotice(result, gameId, achievements, unlocked = 2, hardcore = hardcore, path = path)
 
     @Test
     fun `a game RetroAchievements doesn't know stays quiet`() {
@@ -17,6 +17,19 @@ class LoadNoticeTest {
         assertNull(notice(0, gameId = 12, achievements = 0))
         // In hardcore its rules lift, which is worth saying.
         assertTrue(notice(Cheevos.RESULT_UNKNOWN_GAME, hardcore = true)!!.contains("rules are off"))
+    }
+
+    @Test
+    fun `a compressed disc image RetroAchievements can't read stays quiet`() {
+        for (ext in listOf("rvz", "wia", "gcz", "ciso", "wbfs", "cso", "zso", "RVZ")) {
+            assertNull(ext, notice(Cheevos.RESULT_INVALID_STATE, path = "/roms/a game (v1.0).$ext"))
+        }
+        assertEquals(
+            "RetroAchievements can't identify this game's file. Hardcore's rules are off for this game",
+            notice(Cheevos.RESULT_INVALID_STATE, hardcore = true, path = "/roms/game.rvz"),
+        )
+        // Any other failure of such a file is still one.
+        assertEquals("RetroAchievements couldn't load this game's achievements", notice(-27, path = "/roms/game.rvz"))
     }
 
     @Test
