@@ -223,7 +223,7 @@ void Cheevos::onLogin(int result, const char* error, rc_client_t*, void*) {
 void Cheevos::onLoad(int result, const char* error, rc_client_t* client, void*) {
     Cheevos& self = getInstance();
     const rc_client_game_t* game = result == RC_OK ? rc_client_get_game_info(client) : nullptr;
-    // A game RetroAchievements doesn't know loads with no achievements (id 0): nothing to run.
+    // A game RetroAchievements doesn't know comes as RC_NO_GAME_LOADED: nothing to run.
     self.gameLoaded = game != nullptr && game->id != 0;
     rc_client_user_game_summary_t summary {};
     if (self.gameLoaded) rc_client_get_user_game_summary(client, &summary);

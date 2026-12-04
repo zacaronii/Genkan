@@ -3,6 +3,7 @@ package app.genkan.cheevos
 import app.genkan.ui.AchievementsText
 import app.genkan.ui.ProxyLine
 import app.genkan.ui.RetroAchievementsText
+import com.swordfish.libretrodroid.Cheevos
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -66,7 +67,7 @@ class RaOfflineProxyTest {
         known.gameLoaded(0, "", "", 1234, 10, 2)
         assertTrue(known.rulesApply)
         val unknown = session(true)
-        unknown.gameLoaded(0, "", "", 0, 0, 0)
+        unknown.gameLoaded(Cheevos.RESULT_UNKNOWN_GAME, "Unknown game", "", 0, 0, 0)
         assertFalse(unknown.rulesApply)
         val failed = session(true)
         failed.gameLoaded(-1, "offline", "", 0, 0, 0)
