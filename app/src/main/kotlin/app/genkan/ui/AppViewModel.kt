@@ -3,6 +3,7 @@ package app.genkan.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.genkan.home.DualScreenState
+import app.genkan.input.PadKey
 import app.genkan.library.LibrarySync
 import app.genkan.library.LibraryViewSettings
 import app.genkan.play.SessionTracker
@@ -71,6 +72,17 @@ class AppViewModel @Inject constructor(
                     } else if (session.state.value is RomMState.SignedOut) librarySync.clear()
                 }
         }
+    }
+
+    private val _homeOfferRow = MutableStateFlow(HomeOffer.Answer.YES)
+    /** The Home offer's row the pad is on. */
+    val homeOfferRow: StateFlow<HomeOffer.Answer> = _homeOfferRow
+
+    /** A pad key on the Home offer; the answer, if it gave one. */
+    fun onHomeOfferKey(key: PadKey, repeatCount: Int): HomeOffer.Answer? {
+        val result = HomeOffer.onKey(_homeOfferRow.value, key, repeatCount)
+        _homeOfferRow.value = result.row
+        return result.answer
     }
 
     /** The Home offer was answered, either way: it isn't made again. */

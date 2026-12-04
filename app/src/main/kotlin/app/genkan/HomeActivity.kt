@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import androidx.core.net.toUri
 import android.os.Environment
 import app.genkan.ui.FullBoxShelf
+import app.genkan.ui.HomeOffer
+import app.genkan.ui.HomeOfferScreen
 import app.genkan.ui.LibraryEvent
 import android.app.role.RoleManager
 import android.content.Intent
@@ -78,7 +80,7 @@ private const val TAG = "HomeActivity"
 private const val REFOCUS_DELAY_MS = 600L
 
 /** Screens that are forms, driven by Compose focus rather than a ViewModel. */
-private val FORMS = setOf(Screen.LOGIN, Screen.HOME_OFFER, Screen.ANKI, Screen.READING_LOG, Screen.RETROACHIEVEMENTS, Screen.YOMIKATA, Screen.YOMIKATA_SERVERS, Screen.ANKI_SERVER, Screen.WORDS, Screen.CONSOLE, Screen.HEADPHONES, Screen.NOTICE, Screen.TUNING_STEPS)
+private val FORMS = setOf(Screen.LOGIN, Screen.ANKI, Screen.READING_LOG, Screen.RETROACHIEVEMENTS, Screen.YOMIKATA, Screen.YOMIKATA_SERVERS, Screen.ANKI_SERVER, Screen.WORDS, Screen.CONSOLE, Screen.HEADPHONES, Screen.NOTICE, Screen.TUNING_STEPS)
 
 /** Top screen (display 0): the launcher. In Phase 0 it only hosts the setup screen. */
 @AndroidEntryPoint
@@ -156,14 +158,8 @@ class HomeActivity : ComponentActivity() {
                     Screen.LOGIN -> LoginScreen(loginViewModel)
                     Screen.HOME_OFFER -> {
                         val status by dualScreen.status.collectAsStateWithLifecycle()
-                        app.genkan.ui.HomeOfferScreen(
-                            secondScreen = status.secondaryDisplayId != null,
-                            onYes = {
-                                appViewModel.homeOfferAnswered()
-                                enableHome()
-                            },
-                            onNotNow = appViewModel::homeOfferAnswered,
-                        )
+                        val row by appViewModel.homeOfferRow.collectAsStateWithLifecycle()
+                        HomeOfferScreen(secondScreen = status.secondaryDisplayId != null, row = row, onAnswer = ::answerHomeOffer)
                     }
                     Screen.LIBRARY -> LibraryScreen(libraryViewModel)
                     Screen.SETTINGS -> SetupScreen(viewModel, onAction = ::run)
@@ -378,11 +374,9 @@ class HomeActivity : ComponentActivity() {
                 pad == null || !dictionariesViewModel.onKey(pad) -> return super.dispatchKeyEvent(event)
             }
             Screen.LOGIN -> appViewModel.openSettings()
-            // B is "Not now"; Start waits for an answer.
-            Screen.HOME_OFFER -> when (pad) {
-                PadKey.B -> appViewModel.homeOfferAnswered()
-                PadKey.START -> Unit
-                else -> return super.dispatchKeyEvent(event)
+            Screen.HOME_OFFER -> {
+                if (pad == null) return super.dispatchKeyEvent(event)
+                appViewModel.onHomeOfferKey(pad, event.repeatCount)?.let(::answerHomeOffer)
             }
             Screen.LOADING -> return super.dispatchKeyEvent(event)
         }
@@ -468,6 +462,11 @@ class HomeActivity : ComponentActivity() {
                 appViewModel.closeSettings()
             }
         }
+    }
+
+    private fun answerHomeOffer(answer: HomeOffer.Answer) {
+        appViewModel.homeOfferAnswered()
+        if (answer == HomeOffer.Answer.YES) enableHome()
     }
 
     private fun enableHome() {
