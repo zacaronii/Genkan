@@ -8,8 +8,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LoadNoticeTest {
-    private fun notice(result: Int, gameId: Int = 0, achievements: Int = 0, hardcore: Boolean = false, path: String = "/roms/game.iso") =
-        AchievementsSession.loadNotice(result, gameId, achievements, unlocked = 2, hardcore = hardcore, path = path)
+    private fun notice(result: Int, gameId: Int = 0, achievements: Int = 0, hardcore: Boolean = false, unreadable: Boolean = false) =
+        AchievementsSession.loadNotice(result, gameId, achievements, unlocked = 2, hardcore = hardcore, unreadable = unreadable)
 
     @Test
     fun `a game RetroAchievements doesn't know stays quiet`() {
@@ -21,15 +21,26 @@ class LoadNoticeTest {
 
     @Test
     fun `a compressed disc image RetroAchievements can't read stays quiet`() {
-        for (ext in listOf("rvz", "wia", "gcz", "ciso", "wbfs", "cso", "zso", "RVZ")) {
-            assertNull(ext, notice(Cheevos.RESULT_INVALID_STATE, path = "/roms/a game (v1.0).$ext"))
-        }
+        assertNull(notice(Cheevos.RESULT_INVALID_STATE, unreadable = true))
         assertEquals(
             "RetroAchievements can't identify this game's file. Hardcore's rules are off for this game",
-            notice(Cheevos.RESULT_INVALID_STATE, hardcore = true, path = "/roms/game.rvz"),
+            notice(Cheevos.RESULT_INVALID_STATE, hardcore = true, unreadable = true),
         )
         // Any other failure of such a file is still one.
-        assertEquals("RetroAchievements couldn't load this game's achievements", notice(-27, path = "/roms/game.rvz"))
+        assertEquals("RetroAchievements couldn't load this game's achievements", notice(-27, unreadable = true))
+    }
+
+    @Test
+    fun `a version RetroAchievements doesn't accept stays quiet, its warning too`() {
+        assertNull(notice(0, gameId = 1_100_001_234))
+        assertEquals(
+            "RetroAchievements doesn't accept this version of the game. Hardcore's rules are off for this game",
+            notice(0, gameId = 1_100_001_234, hardcore = true),
+        )
+        val said = mutableListOf<String>()
+        AchievementsSession(RaAccount("u", "t"), 3, "ua", say = { said += it })
+            .event(Cheevos.EVENT_ACHIEVEMENT_TRIGGERED, """{"id":101000001,"points":0,"title":"Unsupported Game Version"}""")
+        assertTrue(said.isEmpty())
     }
 
     @Test

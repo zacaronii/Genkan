@@ -37,6 +37,8 @@ public:
     void loginWithToken(const std::string& user, const std::string& token);
     /** Identifies and loads the game at [path] (console [consoleId], rc_consoles.h), its memory from the core's map. */
     void loadGame(const std::string& path, uint32_t consoleId);
+    /** Loads the game [hash] names, after loadGame couldn't hash its file (its memory is set up by then). */
+    void loadGameByHash(const std::string& hash);
     /** A server call's answer, for the call [handle] the bridge was given; [status] the HTTP status or an RC_API_SERVER_RESPONSE_* error. */
     void serverResponse(int64_t handle, const std::string& body, int status);
     /** The game's achievements as a JSON array, for the pause menu; "[]" before a game is loaded. */

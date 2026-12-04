@@ -179,6 +179,7 @@ class LibrarySync @Inject constructor(
             userCompletion = rom.romUser?.completion ?: 0,
             userStatus = rom.romUser?.status?.takeIf { it.isNotBlank() },
             userHidden = rom.romUser?.hidden ?: false,
+            raHash = rom.raHash?.trim()?.lowercase()?.takeIf { it.isNotEmpty() },
         )
 
         /**

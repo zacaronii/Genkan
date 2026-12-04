@@ -6,6 +6,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -25,11 +26,18 @@ class AchievementsSession(
     /** RetroAchievements' address, or a local proxy's (RAOfflineProxy); null for RetroAchievements itself. */
     private val host: String? = null,
     /** Where the game's list is kept as the session ends, for its details (null: not kept). */
-    private val cache: java.io.File? = null,
+    private val cache: File? = null,
     hardcore: Boolean = false,
+    /** RomM's hash for a file that can't be hashed here (RetroAchievements.knownHash), for softcore; else null. */
+    private val knownHash: String? = null,
+    private val loadByHash: (String) -> Unit = Cheevos::loadGameByHash,
 ) : Cheevos.Bridge {
     /** Whether hardcore is on for this game. */
     @Volatile var hardcore = hardcore
+        private set
+
+    /** The game runs on RomM's hash, not one made from its file: hardcore can't be turned on. */
+    @Volatile var softcoreOnly = false
         private set
 
     // Set once it's known no achievements will run (sign-in refused, game unknown or not loaded).
@@ -63,7 +71,8 @@ class AchievementsSession(
      * Hardcore on or off while the game plays. On, the caller resets the game (from its start, as
      * hardcore asks) and then calls [gameReset].
      */
-    fun setHardcore(on: Boolean) {
+    @Synchronized fun setHardcore(on: Boolean) {
+        if (on && softcoreOnly) return
         hardcore = on
         Cheevos.setHardcore(on)
     }
@@ -114,16 +123,32 @@ class AchievementsSession(
 
     override fun gameLoaded(result: Int, error: String, title: String, gameId: Int, achievements: Int, unlocked: Int) {
         Log.i(TAG, "Game load ($result): id $gameId, $unlocked of $achievements earned ${if (error.isNotEmpty()) "($error)" else ""}")
+        if (result == Cheevos.RESULT_INVALID_STATE && useKnownHash()) return
         val runs = result == 0 && gameId != 0 && achievements != 0
         if (runs) active = true else withoutGame = true
-        loadNotice(result, gameId, achievements, unlocked, hardcore, gamePath)?.let(say)
+        loadNotice(result, gameId, achievements, unlocked, hardcore, unreadable = gamePath?.let { RetroAchievements.unreadable(File(it)) } == true)?.let(say)
+    }
+
+    /** The file couldn't be hashed: loads the game by RomM's hash, once and in softcore only. False when there's none to use. */
+    private fun useKnownHash(): Boolean {
+        val hash = synchronized(this) {
+            if (hardcore || softcoreOnly) return false
+            knownHash?.also { softcoreOnly = true } ?: return false
+        }
+        Log.i(TAG, "The file can't be hashed here: loading by RomM's hash")
+        // Never from here: the native client still holds its lock while it says the load failed.
+        runCatching { calls.execute { loadByHash(hash) } }
+        return true
     }
 
     override fun event(type: Int, achievementJson: String) {
         when (type) {
-            Cheevos.EVENT_ACHIEVEMENT_TRIGGERED -> RetroAchievements.parse(achievementJson).firstOrNull()?.let {
-                Log.i(TAG, "Unlocked ${it.id}: ${it.title}")
-                say(unlockNotice(it))
+            Cheevos.EVENT_ACHIEVEMENT_TRIGGERED -> when (val unlocked = RetroAchievements.parse(achievementJson).firstOrNull()) {
+                null -> Log.i(TAG, "Not an achievement: $achievementJson")
+                else -> {
+                    Log.i(TAG, "Unlocked ${unlocked.id}: ${unlocked.title}")
+                    say(unlockNotice(unlocked))
+                }
             }
             Cheevos.EVENT_GAME_COMPLETED -> say("RetroAchievements: every achievement earned")
             Cheevos.EVENT_DISCONNECTED -> say("RetroAchievements unreachable: unlocks wait while the game is open")
@@ -135,27 +160,30 @@ class AchievementsSession(
         private const val TAG = "Achievements"
         private const val FORM = "application/x-www-form-urlencoded"
 
-        /** Compressed disc images rcheevos can't read, so never hashes (tried with v12.5.0; CHD has its own reader). */
-        private val UNREADABLE = setOf("rvz", "wia", "gcz", "ciso", "wbfs", "cso", "zso")
-
         /**
          * What to say of a game's load; null for nothing. Not a failure, so nothing to say unless
          * hardcore's rules lift: a game RetroAchievements doesn't know or has no achievements for,
-         * and a file ([path]) in a format it can't read, the same at every start. A failure is said
+         * and a file in a format it can't read ([unreadable]), the same at every start. A failure is said
          * plainly; rcheevos' own words for it go to the log.
          */
-        fun loadNotice(result: Int, gameId: Int, achievements: Int, unlocked: Int, hardcore: Boolean, path: String?): String? {
+        fun loadNotice(result: Int, gameId: Int, achievements: Int, unlocked: Int, hardcore: Boolean, unreadable: Boolean): String? {
             val lifted = if (hardcore) ". Hardcore's rules are off for this game" else ""
             return when {
+                // Known, but not in this version (untested, incompatible or to be patched).
+                result == 0 && gameId >= UNACCEPTED_ID && achievements == 0 ->
+                    if (hardcore) "RetroAchievements doesn't accept this version of the game$lifted" else null
                 result == Cheevos.RESULT_UNKNOWN_GAME || (result == 0 && (gameId == 0 || achievements == 0)) ->
                     if (hardcore) "RetroAchievements has no achievements for this game$lifted" else null
                 result == 0 -> "RetroAchievements${if (hardcore) " (hardcore)" else ""}: $unlocked of $achievements earned"
-                result == Cheevos.RESULT_INVALID_STATE && !hardcore && path?.substringAfterLast('.')?.lowercase() in UNREADABLE -> null
+                result == Cheevos.RESULT_INVALID_STATE && !hardcore && unreadable -> null
                 // With a game's file given, what rcheevos says when it can't make the file's hash.
                 result == Cheevos.RESULT_INVALID_STATE -> "RetroAchievements can't identify this game's file$lifted"
                 else -> "RetroAchievements couldn't load this game's achievements$lifted"
             }
         }
+
+        /** RetroAchievements adds this much or more to the id of a game whose version it doesn't accept. */
+        private const val UNACCEPTED_ID = 1_000_000_000
 
         /** The notice of an unlock. */
         fun unlockNotice(achievement: RaAchievement): String =

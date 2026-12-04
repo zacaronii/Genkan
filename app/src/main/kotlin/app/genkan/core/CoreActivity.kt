@@ -1004,6 +1004,7 @@ class CoreActivity : ComponentActivity() {
             host = host,
             cache = app.genkan.cheevos.RetroAchievements.cacheFile(filesDir, romId),
             hardcore = hardcore,
+            knownHash = intent.getStringExtra(EXTRA_RA_HASH),
         )
         achievements = session
         lifecycleScope.launch(Dispatchers.IO) {
@@ -1391,7 +1392,7 @@ class CoreActivity : ComponentActivity() {
             graphics = graphics,
             playsWith = playsWith,
             achievements = achievements?.takeIf { it.active }?.achievements(),
-            hardcore = achievements?.hardcore,
+            hardcore = achievements?.takeIf { !it.softcoreOnly }?.hardcore,
             hardcoreRules = hardcoreRules(),
         )
     }
@@ -1485,7 +1486,7 @@ class CoreActivity : ComponentActivity() {
                     retroView.setHeld(false)
                 }
             }
-            PauseMenu.Action.Hardcore -> achievements?.let { session ->
+            PauseMenu.Action.Hardcore -> achievements?.takeIf { !it.softcoreOnly }?.let { session ->
                 val on = !session.hardcore
                 lifecycleScope.launch(Dispatchers.IO) { app.genkan.cheevos.RaSettings(this@CoreActivity).setHardcore(on) }
                 if (!on) {
@@ -1770,6 +1771,8 @@ class CoreActivity : ComponentActivity() {
         private const val DEFAULT_RATE = 60f
         const val EXTRA_ROM = "rom"
         const val EXTRA_ROM_ID = "rom_id"
+        /** RomM's RetroAchievements hash, for a file that can't be hashed here (RetroAchievements.knownHash). */
+        const val EXTRA_RA_HASH = "ra_hash"
         /** Whether the player learns the game's step as it's played ([TuningLearner]). */
         const val EXTRA_LEARN = "learn"
         /** The core's ladder step to start at (see [GameTuning]); absent, its default. */

@@ -108,6 +108,34 @@ class LibraryMigrationTest {
         }
     }
 
+    /** 19 to 20 gives games RomM's RetroAchievements hash: none until the next sync brings it. */
+    @Test
+    fun games_gain_an_empty_hash_from_19_to_20() {
+        val file = context.getDatabasePath(DB).apply { parentFile?.mkdirs(); delete() }
+        SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+            createFromSchema(db, 19)
+            db.execSQL(
+                "INSERT INTO games (id, platformId, platformSlug, name, sortTitle, fsName, fsSizeBytes, coverPath, " +
+                    "hasMultipleFiles, userRating) VALUES (1, 2, 'ngc', 'Example Quest', 'example quest', 'example.rvz', 10, NULL, 0, 8)",
+            )
+            db.execSQL("INSERT INTO favourites (romId, addedAt) VALUES (1, 7)")
+        }
+        val library = Room.databaseBuilder(context, LibraryDatabase::class.java, DB).allowMainThreadQueries().build()
+        try {
+            val db = library.openHelper.readableDatabase
+            db.query("SELECT name, fsName, userRating, raHash FROM games").use {
+                assertTrue(it.moveToFirst())
+                assertEquals("Example Quest", it.getString(0))
+                assertEquals("example.rvz", it.getString(1))
+                assertEquals(8, it.getInt(2))
+                assertTrue(it.isNull(3))
+            }
+            db.query("SELECT romId FROM favourites").use { assertTrue(it.moveToFirst()); assertEquals(1L, it.getLong(0)) }
+        } finally {
+            library.close()
+        }
+    }
+
     /** The tables, indices and Room's own bookkeeping of [version], as its exported schema has them. */
     private fun createFromSchema(db: SQLiteDatabase, version: Int) {
         val schema = JSONObject(File(SCHEMAS, "$version.json").readText()).getJSONObject("database")

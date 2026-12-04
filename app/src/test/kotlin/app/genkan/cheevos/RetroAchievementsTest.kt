@@ -45,6 +45,13 @@ class RetroAchievementsTest {
     }
 
     @Test
+    fun `the server's warnings aren't achievements`() {
+        val warning = """{"id":101000001,"points":0,"title":"Warning: Example","description":"Not accepted"}"""
+        assertTrue(RetroAchievements.parse(warning).isEmpty())
+        assertEquals(listOf(12), RetroAchievements.parse("""[$warning,{"id":12,"points":5,"title":"One"}]""").map { it.id })
+    }
+
+    @Test
     fun `a sign-in keeps the name and token, or says why not`() {
         val done = RetroAchievements.signInAnswer("""{"Success":true,"User":"player","Token":"abc123","Score":10}""")
         assertEquals(RetroAchievements.SignIn.Done(RaAccount("player", "abc123")), done)

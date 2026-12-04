@@ -48,7 +48,7 @@ object PauseMenu {
         val playsWith: String? = null,
         /** The game's RetroAchievements, when its session runs; null otherwise. */
         val achievements: List<app.genkan.cheevos.RaAchievement>? = null,
-        /** RetroAchievements' hardcore, on or off, while its session runs; null for no session. */
+        /** RetroAchievements' hardcore, on or off, while its session runs; null for no session, or one that is softcore only. */
         val hardcore: Boolean? = null,
         /** Whether hardcore's rules hold now: no state loads, no fast-forward. */
         val hardcoreRules: Boolean = false,
