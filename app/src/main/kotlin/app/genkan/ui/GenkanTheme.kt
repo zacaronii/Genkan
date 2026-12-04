@@ -95,6 +95,9 @@ fun GenkanTextField(
     label: String,
     modifier: Modifier = Modifier,
     keyboardType: androidx.compose.ui.text.input.KeyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
+    capitalization: androidx.compose.ui.text.input.KeyboardCapitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Unspecified,
+    // Only prose is corrected: a keyboard otherwise makes "romm" in an address into "room".
+    autoCorrect: Boolean = keyboardType == androidx.compose.ui.text.input.KeyboardType.Text,
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(10.dp)
@@ -118,7 +121,12 @@ fun GenkanTextField(
             interactionSource = interaction,
             textStyle = MaterialTheme.typography.titleMedium.copy(color = colors.onSurface),
             cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.primary),
-            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = keyboardType, imeAction = ImeAction.Done),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                capitalization = capitalization,
+                autoCorrectEnabled = autoCorrect,
+                keyboardType = keyboardType,
+                imeAction = ImeAction.Done,
+            ),
             keyboardActions = KeyboardActions(onDone = {
                 editing = false
                 keyboard?.hide()
