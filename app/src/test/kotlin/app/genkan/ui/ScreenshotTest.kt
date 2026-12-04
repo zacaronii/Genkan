@@ -83,6 +83,13 @@ class ScreenshotTest {
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
     }
 
+    /** After the first sign-in: the one-time offer to make Genkan the Home screen. */
+    @Test
+    @Config(qualifiers = TOP_SCREEN)
+    fun homeOffer() = shoot("home_offer", TOP_PIXELS) {
+        HomeOfferScreen(secondScreen = true, onYes = {}, onNotNow = {})
+    }
+
     /** The cover grid, the second view. */
     @Test
     @Config(qualifiers = TOP_SCREEN)

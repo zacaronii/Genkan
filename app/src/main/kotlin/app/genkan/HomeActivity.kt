@@ -78,7 +78,7 @@ private const val TAG = "HomeActivity"
 private const val REFOCUS_DELAY_MS = 600L
 
 /** Screens that are forms, driven by Compose focus rather than a ViewModel. */
-private val FORMS = setOf(Screen.LOGIN, Screen.ANKI, Screen.READING_LOG, Screen.RETROACHIEVEMENTS, Screen.YOMIKATA, Screen.YOMIKATA_SERVERS, Screen.ANKI_SERVER, Screen.WORDS, Screen.CONSOLE, Screen.HEADPHONES, Screen.NOTICE, Screen.TUNING_STEPS)
+private val FORMS = setOf(Screen.LOGIN, Screen.HOME_OFFER, Screen.ANKI, Screen.READING_LOG, Screen.RETROACHIEVEMENTS, Screen.YOMIKATA, Screen.YOMIKATA_SERVERS, Screen.ANKI_SERVER, Screen.WORDS, Screen.CONSOLE, Screen.HEADPHONES, Screen.NOTICE, Screen.TUNING_STEPS)
 
 /** Top screen (display 0): the launcher. In Phase 0 it only hosts the setup screen. */
 @AndroidEntryPoint
@@ -154,6 +154,17 @@ class HomeActivity : ComponentActivity() {
                 when (screen) {
                     Screen.LOADING -> Unit
                     Screen.LOGIN -> LoginScreen(loginViewModel)
+                    Screen.HOME_OFFER -> {
+                        val status by dualScreen.status.collectAsStateWithLifecycle()
+                        app.genkan.ui.HomeOfferScreen(
+                            secondScreen = status.secondaryDisplayId != null,
+                            onYes = {
+                                appViewModel.homeOfferAnswered()
+                                enableHome()
+                            },
+                            onNotNow = appViewModel::homeOfferAnswered,
+                        )
+                    }
                     Screen.LIBRARY -> LibraryScreen(libraryViewModel)
                     Screen.SETTINGS -> SetupScreen(viewModel, onAction = ::run)
                     Screen.DICTIONARIES -> DictionariesScreen(dictionariesViewModel)
@@ -266,12 +277,6 @@ class HomeActivity : ComponentActivity() {
     }
 
     /**
-     * The system's Quick Settings panel, where AYN keeps its own (performance, fan): opened the way
-     * the status bar opens it. Android has no public call for this, so it goes through the status
-     * bar service's own method, which EXPAND_STATUS_BAR allows; where that is refused, the library
-     * says so.
-     */
-    /**
      * Android's own settings page, for what Genkan as Home leaves no other way to: Wi-Fi, developer
      * options (wireless debugging) and the rest. Settings and the quick settings both open it.
      */
@@ -282,6 +287,12 @@ class HomeActivity : ComponentActivity() {
         if (!opened) libraryViewModel.showNotice("Android's settings didn't open")
     }
 
+    /**
+     * The system's Quick Settings panel, where AYN keeps its own (performance, fan): opened the way
+     * the status bar opens it. Android has no public call for this, so it goes through the status
+     * bar service's own method, which EXPAND_STATUS_BAR allows; where that is refused, the library
+     * says so.
+     */
     @SuppressLint("WrongConstant")
     private fun openSystemQuickSettings() {
         val opened = runCatching {
@@ -367,6 +378,12 @@ class HomeActivity : ComponentActivity() {
                 pad == null || !dictionariesViewModel.onKey(pad) -> return super.dispatchKeyEvent(event)
             }
             Screen.LOGIN -> appViewModel.openSettings()
+            // B is "Not now"; Start waits for an answer.
+            Screen.HOME_OFFER -> when (pad) {
+                PadKey.B -> appViewModel.homeOfferAnswered()
+                PadKey.START -> Unit
+                else -> return super.dispatchKeyEvent(event)
+            }
             Screen.LOADING -> return super.dispatchKeyEvent(event)
         }
         return true
