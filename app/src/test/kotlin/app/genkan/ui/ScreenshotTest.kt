@@ -90,6 +90,28 @@ class ScreenshotTest {
         HomeOfferScreen(secondScreen = true, onYes = {}, onNotNow = {})
     }
 
+    /**
+     * The companion on a 4:3 second screen with a 48 px gesture strip: the backdrop goes on behind
+     * it, and the buttons and text end above it.
+     */
+    @Test
+    @Config(qualifiers = SQUARE_SCREEN)
+    fun companionGestureStrip() = shoot("companion_gesture_strip", SQUARE_PIXELS) {
+        CompanionFrame(androidx.compose.foundation.layout.WindowInsets(bottom = 48)) {
+            GameDetailsContent(details = FakeData.fullDetails, onShowReader = {})
+        }
+    }
+
+    /** A sheet over the details there: its background covers the strip too, with no backdrop showing under it. */
+    @Test
+    @Config(qualifiers = SQUARE_SCREEN)
+    fun companionGestureStripSheet() = shoot("companion_gesture_strip_sheet", SQUARE_PIXELS) {
+        CompanionFrame(androidx.compose.foundation.layout.WindowInsets(bottom = 48)) {
+            GameDetailsContent(details = FakeData.fullDetails, onShowReader = {})
+            HomeLostNotice(onMakeHome = {}, onClose = {})
+        }
+    }
+
     /** The cover grid, the second view. */
     @Test
     @Config(qualifiers = TOP_SCREEN)
@@ -1133,6 +1155,10 @@ class ScreenshotTest {
         const val BOTTOM_SCREEN = "w538dp-h468dp-land-369dpi"
         val TOP_PIXELS = 1920 to 1080
         val BOTTOM_PIXELS = 1240 to 1080
+
+        /** A 4:3 second screen. */
+        const val SQUARE_SCREEN = "w640dp-h480dp-land-320dpi"
+        val SQUARE_PIXELS = 1280 to 960
     }
 }
 

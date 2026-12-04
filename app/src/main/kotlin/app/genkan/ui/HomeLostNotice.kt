@@ -1,6 +1,5 @@
 package app.genkan.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,7 +26,7 @@ fun HomeLostNotice(onMakeHome: () -> Unit, onClose: () -> Unit) {
             .fillMaxSize()
             // A touch on the notice is its own: nothing underneath takes it.
             .pointerInput(Unit) {}
-            .background(colors.background)
+            .backgroundToEdge(colors.background)
             .padding(32.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,

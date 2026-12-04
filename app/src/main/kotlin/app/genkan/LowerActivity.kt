@@ -19,6 +19,7 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import app.genkan.capture.CaptureConsentActivity
@@ -36,6 +37,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import app.genkan.ui.GenkanTheme
+import app.genkan.ui.CompanionFrame
 import app.genkan.ui.CompanionMode
 import app.genkan.ui.GameDetailsScreen
 import app.genkan.ui.GameDetailsViewModel
@@ -107,12 +109,14 @@ class LowerActivity : ComponentActivity() {
             }
         }
 
+        // Drawn to the edges; CompanionFrame keeps the content clear of the bars.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContent {
-            GenkanTheme {
+            GenkanTheme { CompanionFrame {
                 val lost by homeLost.collectAsStateWithLifecycle()
                 if (lost) {
                     HomeLostNotice(onMakeHome = ::makeHomeAgain, onClose = { dualScreen.releaseLower() })
-                    return@GenkanTheme
+                    return@CompanionFrame
                 }
                 val mode by details.mode.collectAsStateWithLifecycle()
                 val canShowDetails by details.canShowDetails.collectAsStateWithLifecycle()
@@ -143,7 +147,7 @@ class LowerActivity : ComponentActivity() {
                         ReaderLookPicker(reader)
                     }
                 }
-            }
+            } }
         }
     }
 

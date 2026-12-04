@@ -178,12 +178,12 @@ fun GameDetailsContent(
     actionsScroll: ScrollState = rememberScrollState(),
 ) {
     val colors = MaterialTheme.colorScheme
-    val current = details ?: return Box(Modifier.fillMaxSize().background(colors.background))
+    val current = details ?: return Box(Modifier.fillMaxSize().backgroundToEdge(colors.background))
     val game = current.focus.game
     var viewing by remember(game.id) { mutableStateOf(initialScreenshot) }
 
-    Box(Modifier.fillMaxSize().background(colors.background)) {
-        Backdrop(current)
+    Box(Modifier.fillMaxSize().backgroundToEdge(colors.background)) {
+        Box(Modifier.fillMaxSize().toEdge()) { Backdrop(current) }
         Column(Modifier.fillMaxSize()) {
             Row(
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
@@ -542,7 +542,7 @@ private fun ScreenshotViewer(screenshots: List<Any>, start: Int, onClose: () -> 
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .backgroundToEdge(Color.Black)
             // Only a vertical drag gets here: the pager keeps horizontal swipes for itself.
             .pointerInput(closeAfter) {
                 detectVerticalDragGestures(
