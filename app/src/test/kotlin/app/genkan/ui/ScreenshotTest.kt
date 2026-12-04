@@ -87,7 +87,7 @@ class ScreenshotTest {
     @Test
     @Config(qualifiers = TOP_SCREEN)
     fun homeOffer() = shoot("home_offer", TOP_PIXELS) {
-        HomeOfferScreen(secondScreen = true, onYes = {}, onNotNow = {})
+        HomeOfferScreen(secondScreen = true, row = HomeOffer.Answer.YES, onAnswer = {})
     }
 
     /** The cover grid, the second view. */
