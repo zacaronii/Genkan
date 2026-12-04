@@ -1,6 +1,5 @@
 package app.genkan.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -32,7 +31,7 @@ fun AchievementsSheet(title: String, achievements: List<RaAchievement>, onClose:
         modifier
             .fillMaxSize()
             .pointerInput(Unit) {}
-            .background(colors.background)
+            .backgroundToEdge(colors.background)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

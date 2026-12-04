@@ -152,7 +152,7 @@ fun ReaderScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().background(colors.background)) {
+    Column(Modifier.fillMaxSize().backgroundToEdge(colors.background)) {
         // While a word's popup is up, a tap on the bar only closes it, and goes no further.
         TapCloses(active = lookup != null, onClose = viewModel::closeLookup) {
             Row(

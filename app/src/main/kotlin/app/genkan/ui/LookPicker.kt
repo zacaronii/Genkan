@@ -112,7 +112,7 @@ fun LookPicker(
             .fillMaxSize()
             // A touch anywhere on the list is the list's: hit here, it never reaches the buttons or chips underneath.
             .pointerInput(Unit) {}
-            .background(colors.background)
+            .backgroundToEdge(colors.background)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

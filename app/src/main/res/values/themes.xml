@@ -5,6 +5,12 @@
         <item name="android:navigationBarColor">@android:color/black</item>
     </style>
 
+    <!-- The bottom screen draws its own background behind the gesture handle (CompanionFrame). -->
+    <style name="Theme.Genkan.Companion" parent="Theme.Genkan">
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+    </style>
+
     <!--
         The built-in player: black from the first moment. The system's starting window (with the
         app's icon on Android 12 and up) would flash between the insert animation and the game.

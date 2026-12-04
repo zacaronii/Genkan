@@ -50,7 +50,7 @@ fun GameSettingsSheet(
             .fillMaxSize()
             // A touch anywhere on the sheet is the sheet's: it never reaches the buttons underneath.
             .pointerInput(Unit) {}
-            .background(colors.background)
+            .backgroundToEdge(colors.background)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

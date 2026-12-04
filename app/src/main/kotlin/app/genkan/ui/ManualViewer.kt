@@ -173,7 +173,7 @@ fun ManualViewer(
         }
     }
 
-    Column(Modifier.fillMaxSize().background(Color(0xFF2A2A30)).onGloballyPositioned { viewerBounds = it.boundsInWindow() }) {
+    Column(Modifier.fillMaxSize().backgroundToEdge(Color(0xFF2A2A30)).onGloballyPositioned { viewerBounds = it.boundsInWindow() }) {
         // A bar of its own, so where you are and the way out never sit over a page.
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -368,7 +368,7 @@ internal fun ManualFile(
         onDispose { pages?.close() }
     }
     when (val open = pages) {
-        null -> Box(Modifier.fillMaxSize().background(Color(0xFF2A2A30)), contentAlignment = Alignment.Center) {
+        null -> Box(Modifier.fillMaxSize().backgroundToEdge(Color(0xFF2A2A30)), contentAlignment = Alignment.Center) {
             Text("Opening the manual…", style = MaterialTheme.typography.bodyMedium, color = Color.White)
         }
         else -> ManualViewer(
