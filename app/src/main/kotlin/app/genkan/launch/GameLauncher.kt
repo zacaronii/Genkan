@@ -194,6 +194,7 @@ class GameLauncher @Inject constructor(
                 intent.putExtra(CoreActivity.EXTRA_WII_CONTROLLER, it)
             }
         }
+        app.genkan.cheevos.RetroAchievements.knownHash(game, rom)?.let { intent.putExtra(CoreActivity.EXTRA_RA_HASH, it) }
         return LaunchPlan.Ready(builtIn = true) {
             Log.i(TAG, "Launching ${game.name} in the built-in player (${core.displayName}): ${rom.name}")
             try {

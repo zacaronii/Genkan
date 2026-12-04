@@ -85,6 +85,11 @@ void Cheevos::loadGame(const std::string& path, uint32_t consoleId) {
     rc_client_begin_identify_and_load_game(client, consoleId, path.c_str(), nullptr, 0, &Cheevos::onLoad, nullptr);
 }
 
+void Cheevos::loadGameByHash(const std::string& hash) {
+    std::lock_guard<std::mutex> guard(lock);
+    if (client) rc_client_begin_load_game(client, hash.c_str(), &Cheevos::onLoad, nullptr);
+}
+
 void Cheevos::serverResponse(int64_t handle, const std::string& body, int status) {
     rc_client_server_callback_t callback;
     void* data;

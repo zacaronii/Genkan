@@ -44,6 +44,8 @@ object Cheevos {
     fun reset() = nativeReset()
     fun login(user: String, token: String) = nativeLogin(user, token)
     fun loadGame(path: String, consoleId: Int) = nativeLoadGame(path, consoleId)
+    /** Loads the game [hash] names, after [loadGame] couldn't hash its file. Never from a [Bridge] call. */
+    fun loadGameByHash(hash: String) = nativeLoadGameByHash(hash)
     fun serverResponse(handle: Long, body: String, status: Int) = nativeServerResponse(handle, body, status)
     /** The game's achievements as a JSON array, for the pause menu. */
     fun achievements(): String = nativeAchievements()
@@ -56,6 +58,7 @@ object Cheevos {
     @JvmStatic private external fun nativeReset()
     @JvmStatic private external fun nativeLogin(user: String, token: String)
     @JvmStatic private external fun nativeLoadGame(path: String, consoleId: Int)
+    @JvmStatic private external fun nativeLoadGameByHash(hash: String)
     @JvmStatic private external fun nativeServerResponse(handle: Long, body: String, status: Int)
     @JvmStatic private external fun nativeAchievements(): String
     @JvmStatic private external fun nativeStop()

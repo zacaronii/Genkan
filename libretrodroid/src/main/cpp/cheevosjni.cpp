@@ -40,6 +40,10 @@ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_Cheevos_nativeLoadGame(J
     libretrodroid::Cheevos::getInstance().loadGame(text(env, path), static_cast<uint32_t>(consoleId));
 }
 
+JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_Cheevos_nativeLoadGameByHash(JNIEnv* env, jclass, jstring hash) {
+    libretrodroid::Cheevos::getInstance().loadGameByHash(text(env, hash));
+}
+
 JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_Cheevos_nativeServerResponse(JNIEnv* env, jclass, jlong handle, jstring body, jint status) {
     libretrodroid::Cheevos::getInstance().serverResponse(handle, text(env, body), status);
 }

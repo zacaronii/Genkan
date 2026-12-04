@@ -1,6 +1,8 @@
 package app.genkan.cheevos
 
 import android.content.Context
+import app.genkan.launch.LaunchCommandBuilder
+import app.genkan.library.GameEntity
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,7 +72,34 @@ object RetroAchievements {
      */
     fun userAgent(version: String, androidRelease: String): String = "Genkan/$version (Android $androidRelease) rcheevos/12.5"
 
-    /** The achievements in [json] (a JSON array, or one object); none for anything that doesn't read. */
+    /**
+     * Compressed disc images rcheevos can't read, so never hashes (tried with v12.5.0; CHD has its
+     * own reader).
+     */
+    private val UNREADABLE = setOf("rvz", "wia", "gcz", "ciso", "wbfs", "cso", "zso")
+
+    /** Whether [file] is a disc in a format rcheevos can't read; for a playlist, the first disc it lists. */
+    fun unreadable(file: File): Boolean {
+        val disc = if (file.extension.equals("m3u", ignoreCase = true)) runCatching { LaunchCommandBuilder.firstListed(file) }.getOrNull() else file
+        return disc?.extension?.lowercase() in UNREADABLE
+    }
+
+    /**
+     * RomM's hash for [rom], to load [game]'s achievements by when its file can't be hashed here;
+     * null unless it is such a file, and the very size RomM hashed.
+     */
+    fun knownHash(game: GameEntity, rom: File): String? =
+        game.raHash?.takeIf { HASH.matches(it) && unreadable(rom) && rom.length() > 0 && rom.length() == game.fsSizeBytes }
+
+    private val HASH = Regex("[0-9a-f]{32}")
+
+    /**
+     * From this id on, an "achievement" is the server's warning (an emulator it doesn't know, a
+     * version of a game it doesn't accept), which rcheevos unlocks like any other.
+     */
+    private const val WARNING_ID = 101_000_001
+
+    /** The achievements in [json] (a JSON array, or one object), without the server's warnings; none for anything that doesn't read. */
     fun parse(json: String): List<RaAchievement> = runCatching {
         val text = json.trim()
         val items = if (text.startsWith("[")) JSONArray(text).let { a -> (0 until a.length()).map { a.getJSONObject(it) } } else listOf(JSONObject(text))
@@ -85,7 +114,7 @@ object RetroAchievements {
                 progress = it.optString("progress"),
                 badge = it.optString("badge"),
             )
-        }
+        }.filter { it.id < WARNING_ID }
     }.getOrDefault(emptyList())
 
     /** What a sign-in answered: the account, or why not. */
