@@ -25,6 +25,12 @@ sealed class RomMState {
     data class Failed(val message: String) : RomMState()
 }
 
+/**
+ * A pairing code as RomM compares it: its letters and digits in capitals. RomM shows the 8
+ * characters with a dash in the middle; typed with it, with spaces or in small letters, it's the same.
+ */
+internal fun pairingCode(typed: String): String = typed.filter(Char::isLetterOrDigit).uppercase()
+
 /** Owns the RomM sign-in: both login flows, the stored account, and the authenticated API. */
 @Singleton
 class RomMSession @Inject constructor(
@@ -120,7 +126,7 @@ class RomMSession @Inject constructor(
         }
     }
 
-    /** Pairing-code login: an 8-digit code from RomM's "Client API tokens" page. */
+    /** Pairing-code login: the 8-character code from RomM's "Client API tokens" page. */
     fun loginWithPairingCode(serverInput: String, code: String) {
         loginJob?.cancel()
         loginJob = scope.launch {
@@ -129,7 +135,7 @@ class RomMSession @Inject constructor(
             val anonymous = RomMApiFactory.create(baseUrl, null, httpClient)
             val capabilities = probe(anonymous) ?: return@launch
             val response = try {
-                anonymous.exchangePairingCode(RomMPairingExchangeRequest(code.filter(Char::isDigit)))
+                anonymous.exchangePairingCode(RomMPairingExchangeRequest(pairingCode(code)))
             } catch (e: Exception) {
                 fail(e.message ?: "Could not reach $baseUrl"); return@launch
             }

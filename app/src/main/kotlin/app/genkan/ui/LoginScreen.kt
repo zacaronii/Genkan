@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,7 +61,10 @@ fun LoginScreen(viewModel: LoginViewModel) {
                             value = viewModel.pairingCode,
                             onValueChange = { viewModel.pairingCode = it },
                             label = "Pairing code from RomM (Client API tokens)",
-                            keyboardType = KeyboardType.Number,
+                            // Letters as well as digits, in capitals; never corrected into a word.
+                            keyboardType = KeyboardType.Text,
+                            capitalization = KeyboardCapitalization.Characters,
+                            autoCorrect = false,
                         )
                     }
                     ActionRow(
