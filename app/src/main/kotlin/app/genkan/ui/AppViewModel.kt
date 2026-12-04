@@ -2,7 +2,9 @@ package app.genkan.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.genkan.home.DualScreenState
 import app.genkan.library.LibrarySync
+import app.genkan.library.LibraryViewSettings
 import app.genkan.play.SessionTracker
 import app.genkan.romm.RomMSession
 import app.genkan.romm.RomMState
@@ -12,12 +14,13 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-enum class Screen { LOADING, LOGIN, LIBRARY, SETTINGS, DICTIONARIES, ANKI, READING_LOG, RETROACHIEVEMENTS, YOMIKATA, YOMIKATA_SERVERS, ANKI_SERVER, WORDS, CONSOLE, HEADPHONES, NOTICE, TUNING_STEPS }
+enum class Screen { LOADING, LOGIN, HOME_OFFER, LIBRARY, SETTINGS, DICTIONARIES, ANKI, READING_LOG, RETROACHIEVEMENTS, YOMIKATA, YOMIKATA_SERVERS, ANKI_SERVER, WORDS, CONSOLE, HEADPHONES, NOTICE, TUNING_STEPS }
 
 /** Top-screen navigation: the library when signed in, the login otherwise, settings on Start. */
 @HiltViewModel
@@ -25,23 +28,35 @@ class AppViewModel @Inject constructor(
     session: RomMSession,
     private val librarySync: LibrarySync,
     private val sessionTracker: SessionTracker,
+    private val viewSettings: LibraryViewSettings,
+    private val dualScreen: DualScreenState,
 ) : ViewModel() {
 
     private val settingsOpen = MutableStateFlow(false)
     /** The settings page open over settings, if any (Dictionaries, Anki). */
     private val page = MutableStateFlow<Screen?>(null)
 
-    val screen: StateFlow<Screen> = combine(session.state, settingsOpen, page) { state, settings, page ->
+    /** The offer to make Genkan the Home screen is up (HomeOffer). */
+    private val homeOffer = MutableStateFlow(false)
+
+    val screen: StateFlow<Screen> = combine(session.state, settingsOpen, page, homeOffer) { state, settings, page, offer ->
         when {
             settings && page != null -> page
             settings -> Screen.SETTINGS
             state is RomMState.Loading -> Screen.LOADING
-            state is RomMState.SignedIn -> Screen.LIBRARY
+            state is RomMState.SignedIn -> if (offer) Screen.HOME_OFFER else Screen.LIBRARY
             else -> Screen.LOGIN
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, Screen.LOADING)
 
     init {
+        viewModelScope.launch {
+            var before: RomMState = RomMState.Loading
+            session.state.collect { now ->
+                if (HomeOffer.due(before, now, viewSettings.homeOfferAnswered.first(), dualScreen.status.value.isDefaultHome)) homeOffer.value = true
+                before = now
+            }
+        }
         // Refresh the library whenever an account becomes active (app start or a new sign-in),
         // and drop it on sign-out so another account never sees the last one's games.
         viewModelScope.launch {
@@ -56,6 +71,12 @@ class AppViewModel @Inject constructor(
                     } else if (session.state.value is RomMState.SignedOut) librarySync.clear()
                 }
         }
+    }
+
+    /** The Home offer was answered, either way: it isn't made again. */
+    fun homeOfferAnswered() {
+        homeOffer.value = false
+        viewModelScope.launch { viewSettings.setHomeOfferAnswered() }
     }
 
     fun openSettings() {

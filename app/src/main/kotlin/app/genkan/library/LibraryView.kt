@@ -90,6 +90,13 @@ class LibraryViewSettings @Inject constructor(@ApplicationContext private val co
         context.libraryStore.edit { it[HAPTICS] = on }
     }
 
+    /** Whether the offer to make Genkan the Home screen has been answered (HomeOffer), either way. */
+    val homeOfferAnswered: Flow<Boolean> = context.libraryStore.data.map { it[HOME_OFFER_ANSWERED] == true }
+
+    suspend fun setHomeOfferAnswered() {
+        context.libraryStore.edit { it[HOME_OFFER_ANSWERED] = true }
+    }
+
     /** Each platform's usual cover shape, as the shelf measured it (CoverShapes). */
     val coverShapes: Flow<Map<String, Float>> = context.libraryStore.data.map { CoverShapes.decode(it[COVER_SHAPES]) }
 
@@ -116,5 +123,6 @@ class LibraryViewSettings @Inject constructor(@ApplicationContext private val co
         private val COVER_SHAPES = stringPreferencesKey("cover_shapes")
         private val UI_SOUNDS = booleanPreferencesKey("ui_sounds")
         private val HAPTICS = booleanPreferencesKey("haptics")
+        private val HOME_OFFER_ANSWERED = booleanPreferencesKey("home_offer_answered")
     }
 }
