@@ -254,7 +254,7 @@ License: GPL-3.0 (COPYING at that commit; parts under their own licenses)
 --------------------------------------------------------------------------
 Azahar (GPL-2.0-or-later), the 3DS core
 https://github.com/azahar-emu/azahar
-Pinned commit: c5177f309d4f4efac669623dddeb08e2e5262da1
+Pinned commit: 6febb81c0265486452fae9da2b61fd88d2b48b99
 License: GPL-2.0-or-later (license.txt at that commit; its externals under their own licenses)
 
   A submodule at third_party/azahar, which a normal checkout skips
