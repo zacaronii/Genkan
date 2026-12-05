@@ -542,7 +542,7 @@ val buildDolphin = tasks.register<BuildCmakeCore>("buildDolphin") {
  * (patches/azahar): the FCRAM as the system RAM, and the memory maps set again as the game's heaps
  * appear. Only the externals that build uses are fetched. See NOTICE.
  */
-val azaharCommit = "c5177f309d4f4efac669623dddeb08e2e5262da1"
+val azaharCommit = "6febb81c0265486452fae9da2b61fd88d2b48b99"
 
 val buildAzahar = tasks.register<BuildCmakeCore>("buildAzahar") {
     commit.set(azaharCommit)

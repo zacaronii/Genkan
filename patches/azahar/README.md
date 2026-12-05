@@ -25,13 +25,3 @@ at its commit 3285d7a8fa1b67ce0576bafc92a9905ce851ddec (Yomikata #289); sha256
 
 Update it from Yomikata when Yomikata's changes; drop it once Azahar does both itself (an upstream
 pull request is to be offered after testing).
-
-## 0002-libretro-write-count.patch
-
-Genkan's fix to `src/common/file_util.cpp`: in the libretro build (`HAVE_LIBRETRO_VFS`),
-`IOFile::WriteImpl` divided `rfwrite`'s result by the element size, but `rfwrite` (libretro-common)
-already returns elements written, not bytes. Any write of an object wider than a byte (a `u32`, a
-struct) then came back as 0 written though its bytes were on disk, and callers took it for a
-failure. The OpenGL shader disk cache did: it failed to write its version, threw itself away,
-and every boot compiled its shaders again ("Failed to save raw transferable cache entry"). Byte
-writes (most save data) were unaffected. Drop it once Azahar fixes the line itself.
