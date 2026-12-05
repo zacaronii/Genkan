@@ -1098,14 +1098,24 @@ class CoreActivity : ComponentActivity() {
         }
     }
 
-    /** The pad while the question is up: left and right (D-pad, stick, shoulders) move, a face button or Start picks. */
+    /** Select is held down while the question is up: Start then quits (Resume.questionKey). */
+    private var resumeSelectHeld = false
+
+    /**
+     * The pad while the question is up: left and right (D-pad, stick, shoulders) move, a face
+     * button or Start picks, and Select+Start quits as it does anywhere else.
+     */
     private fun resumeKey(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BUTTON_SELECT) {
+            resumeSelectHeld = event.action == KeyEvent.ACTION_DOWN
+            return true
+        }
         if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) return true
-        when (event.keyCode) {
-            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_BUTTON_L1 -> moveResume(-1)
-            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_BUTTON_R1 -> moveResume(+1)
-            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y,
-            KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> answerResume(resumeChoice)
+        when (val key = Resume.questionKey(event.keyCode, resumeSelectHeld)) {
+            is Resume.QuestionKey.Move -> moveResume(key.step)
+            Resume.QuestionKey.Answer -> answerResume(resumeChoice)
+            Resume.QuestionKey.Quit -> quit()
+            Resume.QuestionKey.Nothing -> Unit
         }
         return true
     }

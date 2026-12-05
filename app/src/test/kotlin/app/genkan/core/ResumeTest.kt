@@ -263,4 +263,14 @@ class ResumeTest {
         val names = File(folder.root, "states").list()!!.toSet()
         assertEquals(setOf("resume.state.gz", "resume.1.state.gz", "resume.2.state.gz", "resume.2.png"), names)
     }
+
+    @Test
+    fun `while the question is up, Select+Start quits and Start alone answers`() {
+        assertEquals(Resume.QuestionKey.Quit, Resume.questionKey(android.view.KeyEvent.KEYCODE_BUTTON_START, selectHeld = true))
+        assertEquals(Resume.QuestionKey.Answer, Resume.questionKey(android.view.KeyEvent.KEYCODE_BUTTON_START, selectHeld = false))
+        assertEquals(Resume.QuestionKey.Answer, Resume.questionKey(android.view.KeyEvent.KEYCODE_BUTTON_A, selectHeld = true))
+        assertEquals(Resume.QuestionKey.Move(-1), Resume.questionKey(android.view.KeyEvent.KEYCODE_DPAD_LEFT, selectHeld = false))
+        assertEquals(Resume.QuestionKey.Move(+1), Resume.questionKey(android.view.KeyEvent.KEYCODE_BUTTON_R1, selectHeld = false))
+        assertEquals(Resume.QuestionKey.Nothing, Resume.questionKey(android.view.KeyEvent.KEYCODE_BUTTON_L2, selectHeld = false))
+    }
 }

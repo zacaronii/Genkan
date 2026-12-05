@@ -1,5 +1,7 @@
 package app.genkan.core
 
+import android.view.KeyEvent
+
 /**
  * Resume where you left off, in the built-in player: as a game is left (quit, Home, sleep) its
  * state is kept in its own file ([SaveStates.RESUME]), never in a slot of the player's; when the
@@ -57,4 +59,28 @@ object Resume {
     /** The choice after a move from [current] ([step] -1 or +1), staying at either end. */
     fun move(current: Choice, step: Int): Choice =
         Choice.entries[(current.ordinal + step).coerceIn(0, Choice.entries.size - 1)]
+
+    /** What a key pressed while the question is up does. */
+    sealed interface QuestionKey {
+        data class Move(val step: Int) : QuestionKey
+        /** The choice the question is on. */
+        data object Answer : QuestionKey
+        /** Select+Start, the player's quit chord: it closes the game as it does anywhere else. */
+        data object Quit : QuestionKey
+        data object Nothing : QuestionKey
+    }
+
+    /**
+     * A fresh press of [keyCode] while the question is up, with Select held down or not
+     * ([selectHeld]): left and right (D-pad, shoulders) move, a face button or Start answers, and
+     * Start with Select held quits.
+     */
+    fun questionKey(keyCode: Int, selectHeld: Boolean): QuestionKey = when (keyCode) {
+        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_BUTTON_L1 -> QuestionKey.Move(-1)
+        KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_BUTTON_R1 -> QuestionKey.Move(+1)
+        KeyEvent.KEYCODE_BUTTON_START -> if (selectHeld) QuestionKey.Quit else QuestionKey.Answer
+        KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y,
+        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> QuestionKey.Answer
+        else -> QuestionKey.Nothing
+    }
 }
