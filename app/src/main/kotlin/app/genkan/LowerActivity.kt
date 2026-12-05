@@ -37,7 +37,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import app.genkan.ui.GenkanTheme
-import app.genkan.ui.CompanionFrame
+import app.genkan.ui.EdgeFrame
 import app.genkan.ui.CompanionMode
 import app.genkan.ui.GameDetailsScreen
 import app.genkan.ui.GameDetailsViewModel
@@ -109,14 +109,14 @@ class LowerActivity : ComponentActivity() {
             }
         }
 
-        // Drawn to the edges; CompanionFrame keeps the content clear of the bars.
+        // Drawn to the edges; EdgeFrame keeps the content clear of the bars.
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContent {
-            GenkanTheme { CompanionFrame {
+            GenkanTheme { EdgeFrame {
                 val lost by homeLost.collectAsStateWithLifecycle()
                 if (lost) {
                     HomeLostNotice(onMakeHome = ::makeHomeAgain, onClose = { dualScreen.releaseLower() })
-                    return@CompanionFrame
+                    return@EdgeFrame
                 }
                 val mode by details.mode.collectAsStateWithLifecycle()
                 val canShowDetails by details.canShowDetails.collectAsStateWithLifecycle()

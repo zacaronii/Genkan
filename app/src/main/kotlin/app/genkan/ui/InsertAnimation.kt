@@ -132,7 +132,7 @@ fun InsertOverlay(state: InsertState, onSkip: () -> Unit, staticProgress: Float?
         val startY = heightPx * 0.5f
 
         // The shelf dims behind the machine.
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = 0.8f * InsertBeats.phase(p(), 0f, 0.2f) }.background(Color.Black))
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = 0.8f * InsertBeats.phase(p(), 0f, 0.2f) }.backgroundToEdge(Color.Black))
 
         // Everything below is placed with its centre on the screen's centre line, at machineY.
         val machineLift = Modifier.graphicsLayer {

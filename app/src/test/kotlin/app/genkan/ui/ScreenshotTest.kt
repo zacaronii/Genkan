@@ -97,8 +97,21 @@ class ScreenshotTest {
     @Test
     @Config(qualifiers = SQUARE_SCREEN)
     fun companionGestureStrip() = shoot("companion_gesture_strip", SQUARE_PIXELS) {
-        CompanionFrame(androidx.compose.foundation.layout.WindowInsets(bottom = 48)) {
+        EdgeFrame(androidx.compose.foundation.layout.WindowInsets(bottom = 48)) {
             GameDetailsContent(details = FakeData.fullDetails, onShowReader = {})
+        }
+    }
+
+    /**
+     * The shelf on a main screen with a 55 px status bar and a 55 px gesture strip: the console's
+     * tint and the floor go on behind the handle, the footer and hints end above it, and the
+     * status bar keeps its black strip.
+     */
+    @Test
+    @Config(qualifiers = TOP_SCREEN)
+    fun shelfGestureStrip() = shoot("shelf_gesture_strip", TOP_PIXELS) {
+        EdgeFrame(androidx.compose.foundation.layout.WindowInsets(top = 55, bottom = 55)) {
+            library(LibraryView.SHELF, platformIndex = 1, FakeData.psxGames, gameIndex = 3, staticMedia = true)
         }
     }
 
@@ -106,7 +119,7 @@ class ScreenshotTest {
     @Test
     @Config(qualifiers = SQUARE_SCREEN)
     fun companionGestureStripSheet() = shoot("companion_gesture_strip_sheet", SQUARE_PIXELS) {
-        CompanionFrame(androidx.compose.foundation.layout.WindowInsets(bottom = 48)) {
+        EdgeFrame(androidx.compose.foundation.layout.WindowInsets(bottom = 48)) {
             GameDetailsContent(details = FakeData.fullDetails, onShowReader = {})
             HomeLostNotice(onMakeHome = {}, onClose = {})
         }

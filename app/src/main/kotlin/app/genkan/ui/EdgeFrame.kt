@@ -3,8 +3,10 @@ package app.genkan.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -17,22 +19,31 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 
-/** How far the bottom screen goes on below its content: the gesture handle's strip. None elsewhere. */
+/** How far a screen goes on below its content: the gesture handle's strip. None outside [EdgeFrame]. */
 private val LocalBelow = compositionLocalOf { 0.dp }
 
 /**
- * The bottom screen, drawn to its edges: everything to read or press stays clear of the system's
- * bars ([insets]), and only backgrounds ([backgroundToEdge], [toEdge]) go on behind the gesture handle.
+ * A screen drawn to its edges: everything to read or press stays clear of the system's bars
+ * and any camera cutout ([insets]), and only backgrounds ([backgroundToEdge], [toEdge]) go on behind the gesture handle.
+ * The status bar, where there is one, keeps a black strip of its own, as before.
  */
 @Composable
-fun CompanionFrame(insets: WindowInsets = WindowInsets.systemBars, content: @Composable () -> Unit) {
-    val below: Dp = insets.asPaddingValues().calculateBottomPadding()
-    Box(Modifier.fillMaxSize().drawBackground(MaterialTheme.colorScheme.background, 0.dp).windowInsetsPadding(insets)) {
+fun EdgeFrame(insets: WindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout), content: @Composable () -> Unit) {
+    val padding = insets.asPaddingValues()
+    val below: Dp = padding.calculateBottomPadding()
+    val above: Dp = padding.calculateTopPadding()
+    Box(
+        Modifier
+            .fillMaxSize()
+            .drawBackground(MaterialTheme.colorScheme.background, 0.dp)
+            .drawBehind { if (above > 0.dp) drawRect(Color.Black, size = size.copy(height = above.toPx())) }
+            .windowInsetsPadding(insets),
+    ) {
         CompositionLocalProvider(LocalBelow provides below, content)
     }
 }
 
-/** A full-screen background: on the bottom screen it goes on behind the gesture handle. */
+/** A full-screen background: in an [EdgeFrame] it goes on behind the gesture handle. */
 @Composable
 fun Modifier.backgroundToEdge(color: Color): Modifier = drawBackground(color, LocalBelow.current)
 
