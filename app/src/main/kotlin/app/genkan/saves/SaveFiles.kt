@@ -26,14 +26,19 @@ interface SaveFileDao {
 /**
  * An emulator whose saves sit in folders shared by every game: [folders] under the first of
  * [bases] (relative to shared storage) that exists. [privileged] when that is another app's
- * Android/data, which only Shizuku can reach.
+ * Android/data, which only Shizuku can reach. Files named in [notSaves] (any case) sit there too
+ * but are the emulator's own, never a game's.
  */
 data class WatchedEmulator(
     val emulator: String,
     val bases: List<String>,
     val folders: List<String>,
     val privileged: Boolean,
+    val notSaves: Set<String> = emptySet(),
 ) {
+    /** Whether [path] can be a game's save: not one of the emulator's own files. */
+    fun isSave(path: String): Boolean = path.substringAfterLast('/').lowercase() !in notSaves
+
     /** The emulator's base folder, or its first candidate when none exists yet. */
     fun base(storage: String, exists: (String) -> Boolean): String =
         bases.map { if (it.isEmpty()) storage else "$storage/$it" }.let { all -> all.firstOrNull { exists("$it/${folders.first().substringBefore('/')}") } ?: all.first() }
@@ -41,11 +46,20 @@ data class WatchedEmulator(
     companion object {
         private fun androidData(pkg: String) = listOf("Android/data/$pkg/files")
 
+        /**
+         * What Dolphin keeps in its GC folder that isn't a memory card: the console's settings
+         * (SRAM.raw, rewritten as it exits), and the dumps of the console's IPL, fonts and DSP.
+         */
+        private val DOLPHIN_OWN = setOf(
+            "sram.raw", "ipl.bin", "font_ansi.bin", "font_sjis.bin", "font_western.bin", "font_japanese.bin",
+            "dsp_rom.bin", "dsp_coef.bin",
+        )
+
         /** By RomM platform: the emulator Genkan launches for it and where its saves are. */
         val BY_PLATFORM = mapOf(
             "psx" to WatchedEmulator("duckstation", androidData("com.github.stenzek.duckstation"), listOf("memcards"), privileged = true),
-            "ngc" to WatchedEmulator("dolphin", androidData("org.dolphinemu.dolphinemu"), listOf("GC"), privileged = true),
-            "wii" to WatchedEmulator("dolphin", androidData("org.dolphinemu.dolphinemu"), listOf("Wii/title"), privileged = true),
+            "ngc" to WatchedEmulator("dolphin", androidData("org.dolphinemu.dolphinemu"), listOf("GC"), privileged = true, notSaves = DOLPHIN_OWN),
+            "wii" to WatchedEmulator("dolphin", androidData("org.dolphinemu.dolphinemu"), listOf("Wii/title"), privileged = true, notSaves = DOLPHIN_OWN),
             // PPSSPP's memory stick: a folder chosen in PPSSPP, or PSP/ at the root of storage.
             "psp" to WatchedEmulator("ppsspp", listOf("ppsspp", "", "PPSSPP"), listOf("PSP/SAVEDATA"), privileged = false),
         )
@@ -58,8 +72,8 @@ data class WatchedEmulator(
          * saves through RomM.
          */
         val BUILT_IN = mapOf(
-            "ngc" to WatchedEmulator("dolphin", listOf("Genkan/saves/dolphin/User"), listOf("GC"), privileged = false),
-            "wii" to WatchedEmulator("dolphin", listOf("Genkan/saves/dolphin/User"), listOf("Wii/title"), privileged = false),
+            "ngc" to WatchedEmulator("dolphin", listOf("Genkan/saves/dolphin/User"), listOf("GC"), privileged = false, notSaves = DOLPHIN_OWN),
+            "wii" to WatchedEmulator("dolphin", listOf("Genkan/saves/dolphin/User"), listOf("Wii/title"), privileged = false, notSaves = DOLPHIN_OWN),
             // Flycast's VMUs, one per game (reicast_per_content_vmus), in its saves folder.
             "dc" to WatchedEmulator("flycast", listOf("Genkan/saves"), listOf("flycast"), privileged = false),
         )
