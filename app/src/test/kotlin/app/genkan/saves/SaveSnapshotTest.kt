@@ -1,6 +1,8 @@
 package app.genkan.saves
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SaveSnapshotTest {
@@ -23,5 +25,18 @@ class SaveSnapshotTest {
         val psp = WatchedEmulator.BY_PLATFORM.getValue("psp")
         assertEquals("/sd/ppsspp", psp.base("/sd") { it == "/sd/ppsspp/PSP" })
         assertEquals("/sd", psp.base("/sd") { it == "/sd/PSP" })
+    }
+
+    @Test
+    fun `Dolphin's own files in its GC folder are never a game's save`() {
+        for (dolphin in listOf(WatchedEmulator.BY_PLATFORM.getValue("ngc"), WatchedEmulator.BUILT_IN.getValue("ngc"), WatchedEmulator.BUILT_IN.getValue("wii"))) {
+            for (own in listOf("GC/SRAM.raw", "GC/sram.raw", "GC/JAP/IPL.bin", "GC/font_sjis.bin", "GC/font_ansi.bin", "GC/dsp_rom.bin", "GC/dsp_coef.bin")) {
+                assertFalse(own, dolphin.isSave(own))
+            }
+            assertTrue(dolphin.isSave("GC/JAP/Card A/01-GXXJ-example_save.gci"))
+            assertTrue(dolphin.isSave("Wii/title/00010000/52584a45/data/banner.bin"))
+        }
+        // Another emulator's file of the same name is its game's.
+        assertTrue(WatchedEmulator.BY_PLATFORM.getValue("psx").isSave("memcards/SRAM.raw"))
     }
 }

@@ -333,7 +333,8 @@ class SaveSync @Inject constructor(
 
     private suspend fun learn(romId: Long, watched: WatchedEmulator, files: IFileService) {
         val before = snapshots.remove(romId) ?: return
-        val changed = SaveSnapshot.changed(before, snapshot(watched, files))
+        // The emulator's own files change too (Dolphin's SRAM.raw as it exits): never a game's save.
+        val changed = SaveSnapshot.changed(before, snapshot(watched, files)).filter(watched::isSave)
         if (changed.isEmpty()) return
         Log.i(TAG, "Rom $romId's session changed ${changed.joinToString()}")
         saveFiles.claim(changed.map { SaveFileEntity(watched.emulator, it, romId) })
