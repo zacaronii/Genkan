@@ -15,7 +15,7 @@ import app.genkan.input.PadKey
 import app.genkan.input.Wrap
 import app.genkan.romm.RomMState
 
-/** When to offer to make Genkan the Home screen: once, right after signing in. */
+/** When to offer to make Genkan the Home screen: once, right after signing in, until it's answered. */
 object HomeOffer {
     /**
      * Whether going from [before] to [now] is a sign-in to follow with the offer. An account
@@ -23,6 +23,13 @@ object HomeOffer {
      */
     fun due(before: RomMState, now: RomMState, answered: Boolean, isHome: Boolean): Boolean =
         now is RomMState.SignedIn && before !is RomMState.SignedIn && before !is RomMState.Loading && !answered && !isHome
+
+    /**
+     * Whether Genkan starting with an account ([before] Loading, [now] signed in) brings back an
+     * offer made and left unanswered ([pending]): Genkan was closed or stopped while it was up.
+     */
+    fun resumes(before: RomMState, now: RomMState, pending: Boolean, answered: Boolean, isHome: Boolean): Boolean =
+        now is RomMState.SignedIn && before is RomMState.Loading && pending && !answered && !isHome
 
     enum class Answer(val label: String) { YES("Yes"), NOT_NOW("Not now") }
 

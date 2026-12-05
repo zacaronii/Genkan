@@ -94,7 +94,17 @@ class LibraryViewSettings @Inject constructor(@ApplicationContext private val co
     val homeOfferAnswered: Flow<Boolean> = context.libraryStore.data.map { it[HOME_OFFER_ANSWERED] == true }
 
     suspend fun setHomeOfferAnswered() {
-        context.libraryStore.edit { it[HOME_OFFER_ANSWERED] = true }
+        context.libraryStore.edit {
+            it[HOME_OFFER_ANSWERED] = true
+            it.remove(HOME_OFFER_PENDING)
+        }
+    }
+
+    /** Whether the Home offer was made and not yet answered: it comes back at the next start. */
+    val homeOfferPending: Flow<Boolean> = context.libraryStore.data.map { it[HOME_OFFER_PENDING] == true }
+
+    suspend fun setHomeOfferPending() {
+        context.libraryStore.edit { it[HOME_OFFER_PENDING] = true }
     }
 
     /** Each platform's usual cover shape, as the shelf measured it (CoverShapes). */
@@ -124,5 +134,6 @@ class LibraryViewSettings @Inject constructor(@ApplicationContext private val co
         private val UI_SOUNDS = booleanPreferencesKey("ui_sounds")
         private val HAPTICS = booleanPreferencesKey("haptics")
         private val HOME_OFFER_ANSWERED = booleanPreferencesKey("home_offer_answered")
+        private val HOME_OFFER_PENDING = booleanPreferencesKey("home_offer_pending")
     }
 }
