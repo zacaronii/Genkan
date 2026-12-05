@@ -14,6 +14,26 @@ plugins {
     alias(libs.plugins.roborazzi)
 }
 
+/** git's answer to [args], or null when there is no git (a source archive). */
+fun git(vararg args: String): String? =
+    providers.exec {
+        commandLine("git", *args)
+        isIgnoreExitValue = true
+    }.let { run -> run.result.get().exitValue.takeIf { it == 0 }?.let { run.standardOutput.asText.get().trim() } }
+
+/** The number of commits up to HEAD: Genkan's version code. A shallow clone would count too few, so it's refused. */
+val genkanVersionCode: Int = run {
+    check(git("rev-parse", "--is-shallow-repository") != "true") {
+        "A shallow clone can't give the version code (the number of commits): fetch the whole history (actions/checkout fetch-depth: 0)"
+    }
+    git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1
+}
+
+/** The newest v* tag's name without its "v", with git describe's distance and commit after it when HEAD isn't the tag. */
+val genkanVersionName: String =
+    git("describe", "--tags", "--match", "v[0-9]*", "--dirty")?.removePrefix("v")
+        ?: "0.0.0-$genkanVersionCode-g${git("rev-parse", "--short=7", "HEAD") ?: "unknown"}"
+
 android {
     namespace = "app.genkan"
     compileSdk = 37
@@ -23,16 +43,19 @@ android {
         applicationId = "app.genkan"
         minSdk = 33
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.0.1"
+        // From git, the same for every build of a commit (CI's, a release's, one built here): the
+        // version code is the number of commits, so it rises with each merge and an update always
+        // installs over the one before; the name is the newest v* tag's ("2026.12.05" on the tagged
+        // commit, "2026.12.05-5-gabc1234" five commits on), or 0.0.0-<count>-g<hash> before any tag.
+        versionCode = genkanVersionCode
+        versionName = genkanVersionName
         // Instrumented tests: what must hold on the device's own libraries (its charset decoders).
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // The shelf's per-step trace (ui/ShelfTrace.kt): build with -Pgenkan.shelfTrace=true.
         val shelfTrace = providers.gradleProperty("genkan.shelfTrace").orNull == "true"
         buildConfigField("boolean", "SHELF_TRACE", shelfTrace.toString())
         // The commit built, for Settings › About (the owner installs debug builds of main).
-        val commit = providers.exec { commandLine("git", "rev-parse", "--short=7", "HEAD") }.standardOutput.asText.map { it.trim() }
-        buildConfigField("String", "GIT_COMMIT", "\"${commit.getOrElse("unknown")}\"")
+        buildConfigField("String", "GIT_COMMIT", "\"${git("rev-parse", "--short=7", "HEAD") ?: "unknown"}\"")
         ndk {
             // The Thor and the arm64 test emulator.
             abiFilters += "arm64-v8a"
@@ -909,4 +932,11 @@ androidComponents {
         val hookKit = rootProject.file("tools/hookbridge/build/assets")
         if (hookKit.isDirectory) variant.sources.assets?.addStaticSourceDirectory(hookKit.path)
     }
+}
+
+/** Prints the version this checkout builds as (the release workflow and rounds read it). */
+tasks.register("printVersion") {
+    val code = genkanVersionCode
+    val name = genkanVersionName
+    doLast { println("versionCode=$code versionName=$name") }
 }
