@@ -5,8 +5,8 @@
         <item name="android:navigationBarColor">@android:color/black</item>
     </style>
 
-    <!-- The bottom screen draws its own background behind the gesture handle (CompanionFrame). -->
-    <style name="Theme.Genkan.Companion" parent="Theme.Genkan">
+    <!-- Both screens draw their own backgrounds behind the gesture handle (EdgeFrame). -->
+    <style name="Theme.Genkan.EdgeToEdge" parent="Theme.Genkan">
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:enforceNavigationBarContrast">false</item>
     </style>

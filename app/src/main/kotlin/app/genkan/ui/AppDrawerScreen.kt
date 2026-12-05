@@ -84,7 +84,7 @@ fun AppDrawerScreen(
             .fillMaxSize()
             // A touch on the drawer is its own: none reaches the library underneath.
             .pointerInput(Unit) {}
-            .background(colors.background)
+            .backgroundToEdge(colors.background)
             .padding(horizontal = 32.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

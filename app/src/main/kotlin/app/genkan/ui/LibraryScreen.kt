@@ -428,6 +428,7 @@ private fun CalmBackground(tint: Color, glowFrom: Any?) {
     Box(
         Modifier
             .fillMaxSize()
+            .toEdge()
             .drawBehind {
                 drawRect(
                     Brush.verticalGradient(

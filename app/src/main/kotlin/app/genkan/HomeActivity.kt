@@ -150,8 +150,10 @@ class HomeActivity : ComponentActivity() {
                 }
             }
         }
+        // Drawn to the edges; EdgeFrame keeps the content clear of the bars.
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
         setContent {
-            GenkanTheme {
+            GenkanTheme { app.genkan.ui.EdgeFrame {
                 val screen by appViewModel.screen.collectAsStateWithLifecycle()
                 when (screen) {
                     Screen.LOADING -> Unit
@@ -179,7 +181,7 @@ class HomeActivity : ComponentActivity() {
                     Screen.NOTICE -> NoticeScreen()
                     Screen.TUNING_STEPS -> TuningStepsScreen(tuningStepsViewModel)
                 }
-            }
+            } }
         }
         holdFocusInTouchMode()
     }

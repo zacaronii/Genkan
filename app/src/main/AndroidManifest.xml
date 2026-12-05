@@ -89,7 +89,8 @@
             android:name=".HomeActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode|keyboard|keyboardHidden|navigation"
             android:exported="true"
-            android:launchMode="singleTask">
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.Genkan.EdgeToEdge">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -125,7 +126,7 @@
             android:label="@string/lower_label"
             android:launchMode="singleTop"
             android:taskAffinity=""
-            android:theme="@style/Theme.Genkan.Companion">
+            android:theme="@style/Theme.Genkan.EdgeToEdge">
             <intent-filter android:priority="1000">
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.SECONDARY_HOME" />
