@@ -54,7 +54,18 @@ class AppViewModel @Inject constructor(
         viewModelScope.launch {
             var before: RomMState = RomMState.Loading
             session.state.collect { now ->
-                if (HomeOffer.due(before, now, viewSettings.homeOfferAnswered.first(), dualScreen.status.value.isDefaultHome)) homeOffer.value = true
+                if (now is RomMState.SignedIn && before !is RomMState.SignedIn) {
+                    val answered = viewSettings.homeOfferAnswered.first()
+                    // As Android has it now: Genkan may have become Home some other way since.
+                    dualScreen.refresh()
+                    val isHome = dualScreen.status.value.isDefaultHome
+                    if (HomeOffer.due(before, now, answered, isHome)) {
+                        homeOffer.value = true
+                        viewSettings.setHomeOfferPending()
+                    } else if (HomeOffer.resumes(before, now, viewSettings.homeOfferPending.first(), answered, isHome)) {
+                        homeOffer.value = true
+                    }
+                }
                 before = now
             }
         }

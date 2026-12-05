@@ -50,4 +50,13 @@ class HomeOfferTest {
         assertNull(HomeOffer.onKey(YES, PadKey.B, 1).answer)
         assertNull(HomeOffer.onKey(YES, PadKey.START, 0).answer)
     }
+
+    @Test
+    fun `an offer left unanswered comes back at the next start, until answered`() {
+        assertTrue(HomeOffer.resumes(RomMState.Loading, signedIn, pending = true, answered = false, isHome = false))
+        assertFalse("never made", HomeOffer.resumes(RomMState.Loading, signedIn, pending = false, answered = false, isHome = false))
+        assertFalse("answered", HomeOffer.resumes(RomMState.Loading, signedIn, pending = true, answered = true, isHome = false))
+        assertFalse("Home some other way", HomeOffer.resumes(RomMState.Loading, signedIn, pending = true, answered = false, isHome = true))
+        assertFalse("not at a start", HomeOffer.resumes(RomMState.Connecting, signedIn, pending = true, answered = false, isHome = false))
+    }
 }
