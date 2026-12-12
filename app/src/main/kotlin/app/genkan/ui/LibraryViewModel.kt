@@ -1000,7 +1000,7 @@ class LibraryViewModel @Inject constructor(
                     .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                 // Pull a newer save from RomM first; a slow or absent server never holds the game up.
                 withTimeoutOrNull(SAVE_SYNC_TIMEOUT_MS) {
-                    saveSync.sync(game.id)
+                    saveSync.sync(game.id, atStart = true)
                     if (game.platformSlug == "psp") ppssppText.beforeLaunch()
                     if (game.platformSlug == "3ds") azaharText.beforeLaunch()
                 }

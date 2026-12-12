@@ -31,7 +31,8 @@ data class SyncScope(val test: Boolean) {
 /**
  * What the sync remembers across restarts (files/save-sync.json): the games whose sync failed and
  * wait to be tried again ([pending]), the conflicts waiting for the player's choice ([conflicts],
- * when each was found), and, per game, the resume state's times when it was last in step with RomM
+ * when each was found), what each player's copy of a game's save was when last in step ([inStep]),
+ * and, per game, the resume state's times when it was last in step with RomM
  * ([stateMark]). Written whole, as Genkan's other small stores.
  */
 class SyncLedger(private val file: File) {
@@ -61,23 +62,46 @@ class SyncLedger(private val file: File) {
         it.put(CONFLICTS, all)
         // Settled: the next conflict archives afresh.
         if (at == null) it.optJSONObject(ARCHIVED)?.remove(romId.toString())
-        if (at == null) it.put(LOST, JSONArray((it.optJSONArray(LOST).longs() - romId).sorted()))
+    }
+
+    /** What the save in one player's folder ([mine]) and RomM's newest ([romm]) were when last in step: their hashes. */
+    data class InStep(val mine: String, val romm: String)
+
+    /** [romId]'s save at [place], one player's folder for it, as last in step with RomM; null when never known to be. */
+    @Synchronized fun inStep(romId: Long, place: String): InStep? =
+        read().optJSONObject(IN_STEP)?.optJSONArray(key(romId, place))?.let { InStep(it.optString(0), it.optString(1)) }
+
+    /** Whether [romId] was in step at another place than [place]: its other player's folder. */
+    @Synchronized fun inStepElsewhere(romId: Long, place: String): Boolean =
+        read().optJSONObject(IN_STEP)?.keys()?.asSequence().orEmpty().any { it.startsWith(key(romId, "")) && it != key(romId, place) }
+
+    /** [romId]'s save at [place] is in step: what it was started with or without there is no question any more. */
+    @Synchronized fun setInStep(romId: Long, place: String, now: InStep) = edit {
+        val key = key(romId, place)
+        it.put(IN_STEP, (it.optJSONObject(IN_STEP) ?: JSONObject()).put(key, JSONArray(listOf(now.mine, now.romm))))
+        it.optJSONObject(STARTED_FROM)?.remove(key)
+        it.put(STARTED_WITHOUT, JSONArray(it.optJSONArray(STARTED_WITHOUT).strings() - key))
     }
 
     /**
-     * Whether [romId] was started with none of the files its save is known to have: what it made
-     * then began from nothing, and isn't the later self of the save RomM holds. Until settled.
+     * Whether [romId] was started at [place] with no save of its there: what it made then began from
+     * nothing, and isn't the later self of the save RomM holds. Until in step there.
      */
-    @Synchronized fun startedWithout(romId: Long): Boolean = romId in read().optJSONArray(LOST).longs()
+    @Synchronized fun startedWithout(romId: Long, place: String): Boolean = key(romId, place) in read().optJSONArray(STARTED_WITHOUT).strings()
 
-    @Synchronized fun setStartedWithout(romId: Long) = edit {
-        it.put(LOST, JSONArray((it.optJSONArray(LOST).longs() + romId).sorted()))
+    @Synchronized fun setStartedWithout(romId: Long, place: String) = edit {
+        it.put(STARTED_WITHOUT, JSONArray((it.optJSONArray(STARTED_WITHOUT).strings() + key(romId, place)).distinct()))
     }
 
-    /** What [romId] was started without is no question: the play made nothing. */
-    @Synchronized fun forgetStartedWithout(romId: Long) = edit {
-        it.put(LOST, JSONArray((it.optJSONArray(LOST).longs() - romId).sorted()))
+    /** The hash of the save [romId] was first started from at [place], while it was never known to be in step there. */
+    @Synchronized fun startedFrom(romId: Long, place: String): String? =
+        read().optJSONObject(STARTED_FROM)?.optString(key(romId, place))?.takeIf { it.isNotEmpty() }
+
+    @Synchronized fun setStartedFrom(romId: Long, place: String, hash: String) = edit {
+        it.put(STARTED_FROM, (it.optJSONObject(STARTED_FROM) ?: JSONObject()).put(key(romId, place), hash))
     }
+
+    private fun key(romId: Long, place: String) = "$romId|$place"
 
     /** The hash of the device's save last archived in RomM for [romId]'s open conflict, or null. */
     @Synchronized fun archived(romId: Long): String? = read().optJSONObject(ARCHIVED)?.optString(romId.toString())?.takeIf { it.isNotEmpty() }
@@ -110,6 +134,8 @@ class SyncLedger(private val file: File) {
 
     private fun JSONArray?.longs(): Set<Long> = this?.let { a -> (0 until a.length()).map { a.optLong(it) }.filter { it != 0L }.toSet() } ?: emptySet()
 
+    private fun JSONArray?.strings(): List<String> = this?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
+
     private fun JSONObject?.longMap(): Map<Long, Long> = this?.let { o ->
         o.keys().asSequence().mapNotNull { k -> k.toLongOrNull()?.let { it to o.optLong(k) } }.toMap()
     } ?: emptyMap()
@@ -120,7 +146,9 @@ class SyncLedger(private val file: File) {
         private const val CONFLICTS = "conflicts"
         private const val STATES = "states"
         private const val ARCHIVED = "archived"
-        private const val LOST = "startedWithout"
+        private const val IN_STEP = "inStep"
+        private const val STARTED_WITHOUT = "startedWithout"
+        private const val STARTED_FROM = "startedFrom"
         private const val VERSION = "version"
     }
 }
