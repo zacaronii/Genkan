@@ -77,6 +77,7 @@ class AnkiSettingsViewModel @Inject constructor(
         }
         viewModelScope.launch {
             settings.save(config)
+            miner.retryRefused()
             if (!config.configured) {
                 _check.value = "Saved. Cards wait in the outbox until an AnkiConnect address is set."
                 return@launch

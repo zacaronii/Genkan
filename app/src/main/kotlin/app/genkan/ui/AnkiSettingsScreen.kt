@@ -71,6 +71,7 @@ fun AnkiServerScreen(viewModel: AnkiSettingsViewModel) {
             "Outbox: $pending waiting" + when (val s = status) {
                 AnkiStatus.NotSet -> "  ·  no address set"
                 is AnkiStatus.Unreachable -> "  ·  Anki unreachable (${s.reason})"
+                is AnkiStatus.Waiting -> "  ·  Anki answered: ${s.reason}"
                 is AnkiStatus.Sent -> "  ·  just sent ${s.count}"
                 AnkiStatus.Idle -> ""
             },

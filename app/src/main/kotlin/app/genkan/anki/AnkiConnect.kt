@@ -16,6 +16,19 @@ import javax.inject.Singleton
 /** AnkiConnect answered with an error (a duplicate, an unknown deck, a wrong key). */
 class AnkiConnectError(message: String) : Exception(message) {
     val isDuplicate: Boolean get() = "duplicate" in message.orEmpty().lowercase()
+
+    /** Whether this card can't be a note whatever the settings ("cannot create note because it is empty"). */
+    val isTheCards: Boolean get() = isTheCards(message.orEmpty())
+
+    /** Whether every card would get the same answer: the key, the deck or the note type is wrong, or Anki has no collection open. */
+    val isEveryCards: Boolean get() = EVERY_CARDS.any { it in message.orEmpty().lowercase() }
+
+    companion object {
+        private val EVERY_CARDS = listOf("collection is not available", "api key", "deck was not found", "model was not found", "unsupported action")
+
+        /** [isTheCards] for a refusal as the outbox keeps it. */
+        fun isTheCards(message: String): Boolean = "cannot create note" in message.lowercase()
+    }
 }
 
 /**
