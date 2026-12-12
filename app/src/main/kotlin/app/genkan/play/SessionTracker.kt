@@ -71,6 +71,10 @@ class SessionTracker @Inject constructor(
     /** Each play that just ended, for the save sync and the bottom-screen check. */
     val ended: SharedFlow<Ended> = _ended.asSharedFlow()
 
+    private val _dropped = MutableSharedFlow<Long>(extraBufferCapacity = 8)
+    /** The game of each session too short to be a play. */
+    val dropped: SharedFlow<Long> = _dropped.asSharedFlow()
+
     private suspend fun endOpenSession(): Boolean {
         val open = dao.open() ?: return false
         val now = System.currentTimeMillis()
@@ -82,6 +86,7 @@ class SessionTracker @Inject constructor(
         if (measured.durationMs < MIN_SESSION_MS) {
             // The emulator closed straight away (a missing BIOS, a refused file): not a play.
             dao.delete(open.id)
+            _dropped.tryEmit(open.romId)
             Log.i(TAG, "Dropped a ${measured.durationMs} ms session of rom ${open.romId}")
         } else {
             dao.close(open.id, measured.endedAt, measured.durationMs)

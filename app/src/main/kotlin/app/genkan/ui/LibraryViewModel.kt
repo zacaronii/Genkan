@@ -1042,7 +1042,10 @@ class LibraryViewModel @Inject constructor(
                 if (!launched) focusedGame.setLaunching(null)
             }
             // Nothing started: A works again straight away.
-            if (!launched) return@launch
+            if (!launched) {
+                saveSync.notPlayed(game.id)
+                return@launch
+            }
             // The bottom screen stays on the reader until the game has the top screen; then the
             // usual rule (details only while the launcher is in front) takes over.
             withTimeoutOrNull(LAUNCHING_HOLD_MS) { launcherPresence.inFront.first { !it } }

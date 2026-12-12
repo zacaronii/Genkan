@@ -74,6 +74,11 @@ class SyncLedger(private val file: File) {
         it.put(LOST, JSONArray((it.optJSONArray(LOST).longs() + romId).sorted()))
     }
 
+    /** What [romId] was started without is no question: the play made nothing. */
+    @Synchronized fun forgetStartedWithout(romId: Long) = edit {
+        it.put(LOST, JSONArray((it.optJSONArray(LOST).longs() - romId).sorted()))
+    }
+
     /** The hash of the device's save last archived in RomM for [romId]'s open conflict, or null. */
     @Synchronized fun archived(romId: Long): String? = read().optJSONObject(ARCHIVED)?.optString(romId.toString())?.takeIf { it.isNotEmpty() }
 

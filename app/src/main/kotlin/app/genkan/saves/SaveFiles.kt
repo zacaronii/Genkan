@@ -55,10 +55,13 @@ data class WatchedEmulator(
     fun isSave(path: String): Boolean = path.substringAfterLast('/').lowercase() !in notSaves &&
         notSaveFolders.none { path.startsWith(it, ignoreCase = true) } && SaveHash.undated(path) == path
 
+    /** The folder that holds the one save [path] is part of, or null where saves aren't folders. */
+    fun saveFolder(path: String): String? = saveFolders?.find(path)?.value
+
     /** [paths] with the rest of each save they're part of, of the files [there]: a save's files that didn't change are its too. */
     fun wholeSaves(paths: Collection<String>, there: Collection<String>): List<String> {
-        val folders = paths.mapNotNull { saveFolders?.find(it)?.value }.toSet()
-        return (paths + there.filter { saveFolders?.find(it)?.value in folders }).filter(::isSave).distinct().sorted()
+        val folders = paths.mapNotNull(::saveFolder).toSet()
+        return (paths + there.filter { saveFolder(it) in folders }).filter(::isSave).distinct().sorted()
     }
 
     /** The emulator's base folder, or its first candidate when none exists yet. */

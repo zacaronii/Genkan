@@ -24,6 +24,11 @@ data class RomMNegotiatePayload(
     /** Scopes the answer to these games; a game left out is never read as deleted. */
     @Json(name = "rom_ids") val romIds: List<Long>? = null,
     @Json(name = "emulators") val emulators: List<String>? = null,
+    /**
+     * Offers a save this device had and doesn't list, which RomM otherwise takes for deleted on
+     * purpose: it may only be with the game's other player.
+     */
+    @Json(name = "restore_unlisted") val restoreUnlisted: Boolean = true,
 )
 
 /** What to do with one save: upload, download, conflict, delete or no_op. */
