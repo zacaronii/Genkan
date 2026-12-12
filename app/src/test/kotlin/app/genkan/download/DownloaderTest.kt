@@ -55,8 +55,8 @@ class DownloaderTest {
     private fun rest(body: String, range: String) = MockResponse.Builder().code(206).body(body)
         .setHeader("ETag", "\"v1\"").setHeader("Content-Range", range).build()
 
-    private fun download(onBytes: (Long) -> Unit = {}) = runBlocking {
-        runCatching { downloader.download(server.url("/f").toString(), null, target(), 1000) { onBytes(it) } }
+    private fun download(md5: String? = null, onBytes: (Long) -> Unit = {}) = runBlocking {
+        runCatching { downloader.download(server.url("/f").toString(), null, target(), 1000, md5) { onBytes(it) } }
     }
 
     private fun assertNothingLeft() {
@@ -179,6 +179,46 @@ class DownloaderTest {
         download().getOrThrow()
         assertEquals(payload, target().readText())
         assertNothingLeft()
+    }
+
+    private val payloadMd5 = java.security.MessageDigest.getInstance("MD5").digest(payload.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    @Test
+    fun `a resumed file that isn't what it should be is fetched again whole`() {
+        // The bytes written last before a power cut can be there in number only.
+        interrupted("\u0000".repeat(400), "\"v1\"")
+        server.enqueue(rest(payload.drop(400), "bytes 400-999/1000"))
+        server.enqueue(whole(payload))
+        download(payloadMd5).getOrThrow()
+        assertEquals(payload, target().readText())
+        assertNothingLeft()
+
+        target().delete()
+        interrupted("\u0000".repeat(1000), "\"v1\"")
+        server.enqueue(MockResponse.Builder().code(416).build())
+        server.enqueue(whole(payload))
+        download(payloadMd5).getOrThrow()
+        assertEquals(payload, target().readText())
+        assertNothingLeft()
+    }
+
+    @Test
+    fun `a resumed file that is right is not fetched again`() {
+        interrupted(payload.take(400), "\"v1\"")
+        server.enqueue(rest(payload.drop(400), "bytes 400-999/1000"))
+        download(payloadMd5.uppercase()).getOrThrow()
+        assertEquals(1, server.requestCount)
+        assertEquals(payload, target().readText())
+    }
+
+    @Test
+    fun `a hash that is out of date doesn't keep a game from being downloaded`() {
+        interrupted(payload.take(400), "\"v1\"")
+        server.enqueue(rest(payload.drop(400), "bytes 400-999/1000"))
+        server.enqueue(whole(payload))
+        download("0".repeat(32)).getOrThrow()
+        assertEquals(2, server.requestCount)
+        assertEquals(payload, target().readText())
     }
 
     @Test

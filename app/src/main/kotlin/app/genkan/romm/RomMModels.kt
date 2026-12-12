@@ -249,7 +249,9 @@ data class RomMRomFile(
     @Json(name = "full_path") val fullPath: String,
     @Json(name = "category") val category: String? = null,
     @Json(name = "track_meta") val trackMeta: RomMTrackMeta? = null,
-    @Json(name = "doc_meta") val docMeta: RomMDocMeta? = null
+    @Json(name = "doc_meta") val docMeta: RomMDocMeta? = null,
+    /** Of the file itself, but for an archive: that one is of what it holds. */
+    @Json(name = "md5_hash") val md5Hash: String? = null,
 ) {
     val discNumber: Int?
         get() = DISC_NUMBER_REGEX.find(

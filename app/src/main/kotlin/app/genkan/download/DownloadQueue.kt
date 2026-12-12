@@ -157,16 +157,17 @@ class DownloadQueue @Inject constructor(
             val files = if (rom.hasMultipleFiles || rom.hasNestedSingleFile) {
                 rom.files.orEmpty().filter(DownloadPaths::isGameFile).map { file ->
                     val url = account.baseUrl + "api/roms/${file.id}/files/content/" + encode(file.fileName)
-                    Triple(url, DownloadPaths.fileInGame(target, rom.filePath ?: "", file), file.fileSizeBytes)
+                    Wanted(url, DownloadPaths.fileInGame(target, rom.filePath ?: "", file), file.fileSizeBytes, DownloadPaths.md5(file))
                 }
             } else {
-                listOf(Triple(account.baseUrl + "api/roms/${rom.id}/content/" + encode(rom.fileName ?: target.name), target, rom.fileSize))
+                val md5 = rom.files?.singleOrNull()?.let(DownloadPaths::md5)
+                listOf(Wanted(account.baseUrl + "api/roms/${rom.id}/content/" + encode(rom.fileName ?: target.name), target, rom.fileSize, md5))
             }
-            val total = files.sumOf { it.third }
+            val total = files.sumOf { it.bytes }
             var finished = 0L
             var lastReport = 0L
-            for ((url, file, size) in files) {
-                downloader.download(url, account.token, file, size) { bytes ->
+            for ((url, file, size, md5) in files) {
+                downloader.download(url, account.token, file, size, md5) { bytes ->
                     val done = finished + bytes
                     val now = System.currentTimeMillis()
                     if (now - lastReport >= PROGRESS_INTERVAL_MS || done == total) {
@@ -190,6 +191,9 @@ class DownloadQueue @Inject constructor(
             dao.setState(row.romId, DownloadState.FAILED, describeFailure(e, "Download failed"))
         }
     }
+
+    /** One file of a game: where it is, where it goes, how long it is and its MD5 if that is known. */
+    private data class Wanted(val url: String, val file: File, val bytes: Long, val md5: String?)
 
     private suspend fun removeFiles(path: File, partsOnly: Boolean) = withContext(Dispatchers.IO) {
         coroutineScope {
