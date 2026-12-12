@@ -7,7 +7,15 @@ and in the built-in player. Each place is a copy of its own. For each, Genkan no
 there and which was RomM's newest when the two were last **in step**.
 
 A game's place is that of the player that runs it: the game's own choice of player, else its
-console's, as the launcher decides.
+console's, as the launcher decides. A file the built-in core can't play runs in the console's app,
+so its place is the app's.
+
+Where a place is one file named after the game, two games with the same file name have one between
+them. It syncs as the save of the game first started or synced there, for as long as that one is in
+the library. The other game isn't synced, and its status says why.
+
+The built-in player keeps 3DS saves as folders in Azahar's own data, which Genkan can't sync yet:
+nothing goes either way, and the status says so. The resume state still syncs.
 
 ## When RomM's save may come down
 
@@ -28,14 +36,23 @@ console's, as the launcher decides.
 RomM has none for the game, or all of these hold:
 
 1. RomM finds it newer than its own newest, and takes it (it refuses with 409 when this device never
-   had that newest one).
+   had that newest one). Not needed when the save was made by a play begun from the save both had,
+   and RomM's newest is still that one: then neither a wrong clock nor a lost confirmation stops it.
+   Genkan tells RomM again that this device has that save, and sends once more.
 2. RomM's newest is still the one this place was last in step with. Where that was never noted: the
    game's other player has no note either, and the save the game was started from was RomM's newest,
    or is neither older than it by its file's time nor one of the older versions RomM keeps.
 3. All the files the save is known to have are here.
 4. It wasn't begun from nothing: the game had a save here when it started.
+5. No other game with the same save file was played since the two were last in step.
+
+When an upload's answer never arrives, RomM may have taken the save. Genkan remembers what it sent:
+if RomM's newest is one of those, the two were in step at that save.
 
 ## What makes a conflict
+
+A conflict is about one place. The game's other player syncs on, but the status stays "Conflict"
+while any of its places has one, and the choice is about the save in that place.
 
 Any other difference. Both saves stay where they are, this device's is also archived in RomM
 (outside the slot, under a name of its own with the time, the same contents once), and nothing goes either way until the player chooses or
@@ -44,6 +61,13 @@ the rest of a sync failed, so the choice is always there. Two cases are not conf
 
 - Neither side changed since they were in step, or they differ only in the emulator's own files.
 - RomM's save would go over another game's file. Nothing is replaced, and the status says whose it is.
+
+## The resume state
+
+One per game and core, the built-in player's own. The side that changed since the two were last in
+step goes to the other. When both changed, both are kept: this device's goes up beside RomM's under
+a name of its own, and from then on only that one is replaced, never another device's. Once this
+device takes RomM's, there is one line again.
 
 ## The one limit
 
