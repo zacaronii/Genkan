@@ -32,6 +32,7 @@
 
 #include "log.h"
 #include "core.h"
+#include "corestate.h"
 #include "audio.h"
 #include "video.h"
 #include "renderers/renderer.h"
@@ -70,7 +71,7 @@ public:
     void setCheat(unsigned index, bool enabled, const std::string& code);
     void resetCheat();
 
-    std::pair<int8_t*, size_t> serializeState();
+    std::vector<int8_t> serializeState();
     bool unserializeState(int8_t *data, size_t size);
 
     std::vector<int8_t> serializeSRAM();

@@ -760,15 +760,10 @@ void LibretroDroid::reset() {
     core->retro_reset();
 }
 
-std::pair<int8_t*, size_t> LibretroDroid::serializeState() {
+std::vector<int8_t> LibretroDroid::serializeState() {
     std::lock_guard<std::mutex> lock(coreLock);
 
-    size_t size = core->retro_serialize_size();
-    auto data = new int8_t[size];
-
-    core->retro_serialize(data, size);
-
-    return std::pair(data, size);
+    return takeState(*core);
 }
 
 void LibretroDroid::resetCheat() {
