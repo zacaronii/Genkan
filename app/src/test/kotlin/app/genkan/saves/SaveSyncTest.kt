@@ -4,12 +4,16 @@ import android.app.Application
 import android.os.Environment
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.genkan.core.BuiltInPlayer
+import app.genkan.core.CoreGame
 import app.genkan.core.PlayerSettings
 import app.genkan.download.DownloadDao
 import app.genkan.download.DownloadEntity
 import app.genkan.download.DownloadState
 import app.genkan.library.GameEntity
 import app.genkan.library.LibraryDao
+import app.genkan.play.PlaySessionDao
+import app.genkan.play.PlaySessionEntity
 import app.genkan.play.SessionTracker
 import app.genkan.play.TestMode
 import app.genkan.privileged.Privileged
@@ -26,6 +30,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.MultipartBody
@@ -62,6 +67,9 @@ class SaveSyncTest {
     private var platform = "psp"
     private var builtIn = false
     private var signedIn = true
+    /** The game open in the built-in player, and the one whose play hasn't ended. */
+    private val running = MutableStateFlow<CoreGame?>(null)
+    private var playing: Long? = null
 
     /** Each thing that happens to a save, here or in RomM, happens a minute after the one before. */
     private var clock = Instant.now().minusSeconds(86_400)
@@ -205,6 +213,8 @@ class SaveSyncTest {
         rows,
         mockk<PlayerSettings> { coEvery { isEnabled() } answers { builtIn } },
         TestMode(context),
+        mockk<BuiltInPlayer> { every { game } returns running },
+        mockk<PlaySessionDao> { coEvery { open() } answers { playing?.let { PlaySessionEntity(romId = it, emulatorPackage = "player", startedAt = 0) } } },
     )
 
     @Before
@@ -261,7 +271,7 @@ class SaveSyncTest {
         romm.put(zip(path to "there"))
         val sync = sync()
         sync.sync(7)
-        assertTrue(sync.resolve(7, keepDevice = false))
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = false))
         assertEquals("there", save.readText())
         assertEquals(listOf("here"), backups())
         assertNull(sync.conflictAt(7))
@@ -273,7 +283,7 @@ class SaveSyncTest {
         romm.put(zip(path to "there"))
         val sync = sync()
         sync.sync(7)
-        assertTrue(sync.resolve(7, keepDevice = true))
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = true))
         assertEquals("here", save.readText())
         uploads.last().let {
             assertEquals(SaveSync.SLOT, it.slot)
@@ -321,7 +331,7 @@ class SaveSyncTest {
         assertTrue("${sync.status.value[7]}", sync.status.value[7] is SaveStatus.Conflict)
         assertEquals(listOf<String?>(null), uploads.map { it.slot })
         // Deleted in the game, the player knows: what's here is the save from now on.
-        assertTrue(sync.resolve(7, keepDevice = true))
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = true))
         assertEquals(mapOf(path to "still here"), unzip(uploads.last().bytes))
         write(save, "played on")
         sync.sync(7)
@@ -418,7 +428,7 @@ class SaveSyncTest {
         val sync = sync()
         sync.sync(7)
         assertEquals("here", vmu.readText())
-        assertTrue(sync.resolve(7, keepDevice = false))
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = false))
         assertEquals("there", vmu.readText())
     }
 
@@ -494,7 +504,7 @@ class SaveSyncTest {
         romm.put(zip(path to "there", "$folder/KEYS.BIN" to "same"))
         val sync = sync()
         sync.sync(7)
-        assertTrue(sync.resolve(7, keepDevice = true))
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = true))
         val whole = mapOf(path to "here", "$folder/KEYS.BIN" to "same", "$folder/ICON0.PNG" to "only here")
         assertEquals(listOf(whole, whole), uploads.map { unzip(it.bytes) })
     }
@@ -511,7 +521,7 @@ class SaveSyncTest {
         assertEquals(0, sync.counts.value.waiting)
         assertTrue((sync.status.value[7] as SaveStatus.Failed).reason.contains("same file"))
         // Nor when asked for by name.
-        assertFalse(sync.resolve(7, keepDevice = false))
+        assertEquals(SaveSync.Settled.ANOTHER_GAMES, sync.resolve(7, keepDevice = false))
         assertEquals("the other game's", save.readText())
         assertEquals(8L, rows.owner("ppsspp", path))
         assertTrue(uploads.isEmpty())
@@ -555,7 +565,7 @@ class SaveSyncTest {
         write(File(user, gci), "blank")
         sync().sync(7)
         assertEquals(listOf<String?>(null), uploads.map { it.slot })
-        assertTrue(sync().resolve(7, keepDevice = false))
+        assertEquals(SaveSync.Settled.DONE, sync().resolve(7, keepDevice = false))
         assertEquals("played in the app", File(user, gci).readText())
         // Settled: the next play goes up as ever.
         write(File(user, gci), "played on")
@@ -622,7 +632,7 @@ class SaveSyncTest {
         assertEquals(mapOf(path to "the save"), newest())
         assertNotNull(sync.conflictAt(7))
         assertEquals("blank", save.readText())
-        assertTrue(sync.resolve(7, keepDevice = false))
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = false))
         assertEquals("the save", save.readText())
     }
 
@@ -639,7 +649,7 @@ class SaveSyncTest {
         sync.sync(7)
         assertEquals("the save", romm.newest()!!.bytes.decodeToString())
         assertNotNull(sync.conflictAt(7))
-        assertTrue(sync.resolve(7, keepDevice = false))
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = false))
         assertEquals("the save", srm.readText())
     }
 
@@ -661,7 +671,7 @@ class SaveSyncTest {
         sync.sync(7)
         assertEquals(new, newest())
         assertNotNull(sync.conflictAt(7))
-        assertTrue(sync.resolve(7, keepDevice = false))
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = false))
         assertEquals(listOf("new", "new"), listOf(save, second).map { it.readText() })
     }
 
@@ -675,7 +685,7 @@ class SaveSyncTest {
         assertTrue("${sync.status.value[7]}", sync.status.value[7] is SaveStatus.Conflict)
         assertEquals(0, sync.counts.value.waiting)
         assertEquals(mapOf(path to "another device's"), newest())
-        assertTrue(sync.resolve(7, keepDevice = true))
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = true))
         assertEquals(mapOf(path to "here"), newest())
     }
 
@@ -812,9 +822,81 @@ class SaveSyncTest {
         val sync = sync()
         sync.sync(7)
         assertNotNull("${sync.status.value[7]}", sync.conflictAt(7))
-        assertTrue(sync.resolve(7, keepDevice = true))
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = true))
         assertEquals(mapOf(path to "here"), newest())
         assertEquals(7L, rows.owner("ppsspp", path))
+    }
+
+    private fun learnedSave(text: String) = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        write(save, text)
+        romm.put(zip(path to "other device"))
+    }
+
+    @Test
+    fun `a game left open in the player keeps its save until it's closed, then gets RomM's`() = runBlocking {
+        learnedSave("start")
+        running.value = mockk(relaxed = true) { every { romId } returns 7 }
+        val sync = sync()
+        sync.sync(7)
+        assertEquals("start", save.readText())
+        assertEquals(1, sync.counts.value.waiting)
+        assertTrue((sync.status.value[7] as SaveStatus.Failed).reason.contains("once the game is closed"))
+        sync.start()
+        delay(300)
+        assertEquals("start", save.readText())
+        running.value = null
+        withTimeout(5_000) { while (save.readText() != "other device") delay(10) }
+        withTimeout(5_000) { while (sync.counts.value.waiting != 0) delay(10) }
+        assertEquals(listOf("start"), backups())
+    }
+
+    @Test
+    fun `a play in an emulator app is never synced under when the network comes back`() = runBlocking {
+        learnedSave("start")
+        SyncLedger(File(context.filesDir, SyncLedger.FILE)).markPending(7, waiting = true)
+        playing = 7
+        val sync = sync()
+        sync.retryPending()
+        assertTrue(asked.isEmpty())
+        assertEquals("start", save.readText())
+        playing = null
+        sync.retryPending()
+        assertEquals("other device", save.readText())
+    }
+
+    @Test
+    fun `an answer that comes after the game began to start waits`() = runBlocking {
+        learnedSave("start")
+        val sync = sync()
+        sync.gameStarting(7)
+        sync.sync(7)
+        assertEquals("start", save.readText())
+        sync.gameStarted(7)
+        sync.sync(7)
+        assertEquals("other device", save.readText())
+    }
+
+    @Test
+    fun `an open game's own save still goes up`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        romm.put(zip(path to "before"), synced = true)
+        write(save, "start")
+        playing = 7
+        sync().sync(7)
+        assertEquals(SaveSync.SLOT, uploads.single().slot)
+    }
+
+    @Test
+    fun `RomM's save chosen under an open game asks to close it first`() = runBlocking {
+        learnedSave("start")
+        write(save, "here")
+        val sync = sync()
+        sync.sync(7)
+        playing = 7
+        assertEquals(SaveSync.Settled.GAME_OPEN, sync.resolve(7, keepDevice = false))
+        assertEquals("here", save.readText())
+        assertNotNull(sync.conflictAt(7))
     }
 
     private class FakeSaveFileDao : SaveFileDao {

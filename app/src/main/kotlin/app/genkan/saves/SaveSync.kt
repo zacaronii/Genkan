@@ -41,9 +41,11 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.zip.ZipFile
+import app.genkan.core.BuiltInPlayer
 import app.genkan.core.CoreCatalog
 import app.genkan.core.CoreSaves
 import app.genkan.core.PlayerSettings
+import app.genkan.play.PlaySessionDao
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -72,6 +74,8 @@ class SaveSync @Inject constructor(
     private val saveFiles: SaveFileDao,
     private val player: PlayerSettings,
     private val testMode: app.genkan.play.TestMode,
+    private val builtIn: BuiltInPlayer,
+    private val plays: PlaySessionDao,
 ) {
     private val storage = Environment.getExternalStorageDirectory().path
     /** What a watched emulator's save folders held when a game started: kept on disk, as the launcher may be ended under a heavy game. */
@@ -97,6 +101,16 @@ class SaveSync @Inject constructor(
             ledger.conflicts().filterKeys { it > 0 }.forEach { (romId, at) -> report(romId, SaveStatus.Conflict(at)) }
             refreshCounts()
         }
+        // A game left open in the built-in player kept a newer save of RomM's waiting: it comes down
+        // once the game is closed.
+        scope.launch {
+            var open: Long? = null
+            builtIn.game.collect { game ->
+                val closed = open?.takeIf { it != game?.romId }
+                open = game?.romId
+                if (closed != null && closed in ledger.pending()) sync(closed)
+            }
+        }
         // Games whose sync failed (offline, RomM down): tried again now, and whenever a network comes up.
         scope.launch { retryPending() }
         runCatching {
@@ -114,9 +128,47 @@ class SaveSync @Inject constructor(
     suspend fun retryPending() {
         val waiting = ledger.pending()
         if (waiting.isNotEmpty()) Log.i(TAG, "Trying again: ${waiting.size} game(s)")
-        for (romId in waiting) sync(romId)
+        // Never under a game being played (Wi-Fi back in the middle of it): its play's end syncs it.
+        for (romId in waiting) if (!isOpen(romId)) sync(romId)
         refreshCounts()
     }
+
+    /** Games being started: from just before their player reads the save until their play is recorded. */
+    private val starting = mutableSetOf<Long>()
+    /** Held while a save is put in place, and to say a game starts: never both at once. */
+    private val placing = Mutex()
+
+    /** [romId] starts now: from here no save of RomM's is put under it, however late an answer comes. */
+    suspend fun gameStarting(romId: Long) {
+        placing.withLock { starting += romId }
+    }
+
+    /** [romId]'s play is recorded, or it didn't start. */
+    suspend fun gameStarted(romId: Long) = withContext(NonCancellable) {
+        placing.withLock { starting -= romId }
+        Unit
+    }
+
+    /**
+     * Whether [romId] may have its save in memory: starting, open in the built-in player (left with
+     * Home too, as it goes on from there), or in the middle of a play. Its next save would be
+     * written over whatever was put in place meanwhile.
+     */
+    private suspend fun isOpen(romId: Long): Boolean =
+        romId in starting || builtIn.game.value?.romId == romId || plays.open()?.romId == romId
+
+    /** RomM's save or state waits for the game to be closed. */
+    private class StillOpen : Exception("RomM has a newer save; it comes down once the game is closed")
+
+    /** Runs [put], which replaces [romId]'s save or state, unless the game is open ([StillOpen]). */
+    private suspend fun place(romId: Long, put: suspend () -> Unit) = placing.withLock {
+        if (isOpen(romId)) throw StillOpen()
+        // Once begun it runs to its end: a launch's time limit mustn't leave it half done.
+        withContext(NonCancellable) { put() }
+    }
+
+    /** How a conflict's choice went. */
+    enum class Settled { DONE, GAME_OPEN, ANOTHER_GAMES, FAILED }
 
     private val ledger = SyncLedger(java.io.File(context.filesDir, SyncLedger.FILE))
     private val _counts = MutableStateFlow(SyncCounts(0, 0))
@@ -135,27 +187,27 @@ class SaveSync @Inject constructor(
      * (RomM's stays among the slot's older versions); otherwise RomM's newest replaces the device's,
      * which is first copied to Genkan/save-backups. Either way, nothing is lost.
      */
-    suspend fun resolve(romId: Long, keepDevice: Boolean): Boolean = withContext(Dispatchers.IO) {
+    suspend fun resolve(romId: Long, keepDevice: Boolean): Settled = withContext(Dispatchers.IO) {
         lock.withLock {
-            val api = session.api() ?: return@withLock false
-            val deviceId = session.deviceId() ?: return@withLock false
-            val download = downloads.get(romId)?.takeIf { it.state == DownloadState.INSTALLED } ?: return@withLock false
-            val game = library.game(romId) ?: return@withLock false
+            val api = session.api() ?: return@withLock Settled.FAILED
+            val deviceId = session.deviceId() ?: return@withLock Settled.FAILED
+            val download = downloads.get(romId)?.takeIf { it.state == DownloadState.INSTALLED } ?: return@withLock Settled.FAILED
+            val game = library.game(romId) ?: return@withLock Settled.FAILED
             val installed = File(download.path)
-            val rom = if (installed.isDirectory) LaunchCommandBuilder.bootFileIn(installed) ?: return@withLock false else installed
+            val rom = if (installed.isDirectory) LaunchCommandBuilder.bootFileIn(installed) ?: return@withLock Settled.FAILED else installed
             val scope = SyncScope(test = testMode.active())
             try {
-                val io = ioFor(romId, game.platformSlug, rom, scope) ?: return@withLock false
+                val io = ioFor(romId, game.platformSlug, rom, scope) ?: return@withLock Settled.FAILED
                 val ok = if (keepDevice) {
-                    val local = io.read() ?: return@withLock false
+                    val local = io.read() ?: return@withLock Settled.FAILED
                     try {
                         upload(api, deviceId, romId, io, local, sessionId = null, slot = scope.slot, emulator = scope.emulator(io.emulator), overwrite = true)
                     } finally {
                         local.discard()
                     }
                 } else {
-                    val save = api.getSaves(romId, scope.slot).body()?.maxByOrNull { it.updatedAt } ?: return@withLock false
-                    download(api, deviceId, io, RomMSyncOperation("download", romId, save.fileName, "chosen", save.id, save.emulator, save.slot), sessionId = null, chosen = true)
+                    val save = api.getSaves(romId, scope.slot).body()?.maxByOrNull { it.updatedAt } ?: return@withLock Settled.FAILED
+                    download(api, deviceId, romId, io, RomMSyncOperation("download", romId, save.fileName, "chosen", save.id, save.emulator, save.slot), sessionId = null, chosen = true)
                 }
                 if (ok) {
                     io.settled()
@@ -163,15 +215,17 @@ class SaveSync @Inject constructor(
                     report(romId, SaveStatus.Synced(System.currentTimeMillis(), if (keepDevice) "this device's kept" else "RomM's kept"))
                     refreshCounts()
                 }
-                ok
+                if (ok) Settled.DONE else Settled.FAILED
+            } catch (e: StillOpen) {
+                Settled.GAME_OPEN
             } catch (e: Taken) {
                 ledger.setConflict(scope.ledgerId(romId), null)
                 report(romId, SaveStatus.Failed(System.currentTimeMillis(), e.message.orEmpty()))
                 refreshCounts()
-                false
+                Settled.ANOTHER_GAMES
             } catch (e: Exception) {
                 Log.w(TAG, "Settling rom $romId's conflict failed", e)
-                false
+                Settled.FAILED
             }
         }
     }
@@ -236,9 +290,11 @@ class SaveSync @Inject constructor(
                 val body = api.downloadState(server!!.id).body() ?: error("state ${server.id} answered no content")
                 val incoming = File(dir.apply { mkdirs() }, "resume.state.gz.part")
                 body.byteStream().use { input -> incoming.outputStream().use { input.copyTo(it) } }
-                // The device's kept once, as SaveStates keeps a slot's: resume.state.gz.bak.
-                if (local.isFile) local.copyTo(File(local.path + ".bak"), overwrite = true)
-                check(incoming.renameTo(local)) { "couldn't put the downloaded state in place" }
+                place(romId) {
+                    // The device's kept once, as SaveStates keeps a slot's: resume.state.gz.bak.
+                    if (local.isFile) local.copyTo(File(local.path + ".bak"), overwrite = true)
+                    check(incoming.renameTo(local)) { "couldn't put the downloaded state in place" }
+                }
                 server
             }
             StateSync.Action.KEEP_BOTH -> {
@@ -284,10 +340,17 @@ class SaveSync @Inject constructor(
                 run(api, deviceId, romId, io, dryRun, scope)
                 if (builtInTarget(game.platformSlug, rom) != null) syncResume(api, romId, game.platformSlug, rom, scope, dryRun)
                 ledger.markPending(romId, waiting = false)
+                refreshCounts()
             } catch (e: Taken) {
                 // No conflict to choose in, and trying again won't help: it says whose file it is.
                 ledger.setConflict(scope.ledgerId(romId), null)
                 ledger.markPending(romId, waiting = false)
+                report(romId, SaveStatus.Failed(System.currentTimeMillis(), e.message.orEmpty()))
+                refreshCounts()
+            } catch (e: StillOpen) {
+                // Tried again when the game closes.
+                Log.i(TAG, "Rom $romId is open: RomM's save waits")
+                ledger.markPending(romId, waiting = true)
                 report(romId, SaveStatus.Failed(System.currentTimeMillis(), e.message.orEmpty()))
                 refreshCounts()
             } catch (e: Unreachable) {
@@ -297,6 +360,7 @@ class SaveSync @Inject constructor(
                 // Tried again later: at the next start, and when the network comes back.
                 ledger.markPending(romId, waiting = true)
                 report(romId, SaveStatus.Failed(System.currentTimeMillis(), (e.message ?: e.javaClass.simpleName) + "; will try again"))
+                refreshCounts()
             }
             true
         }
@@ -496,6 +560,7 @@ class SaveSync @Inject constructor(
         }
         var done = 0
         var failed = 0
+        var waits: StillOpen? = null
         var status: SaveStatus = SaveStatus.Synced(System.currentTimeMillis(), "up to date")
         // A conflict waits for the player's choice: until then neither side replaces the other,
         // whatever the times say. Settled by itself only when both hold the same save.
@@ -550,12 +615,15 @@ class SaveSync @Inject constructor(
                     keepBoth(local)
                 }
                 else -> try {
-                    download(api, deviceId, io, op, negotiated.sessionId).also {
+                    download(api, deviceId, romId, io, op, negotiated.sessionId).also {
                         if (it) {
                             status = SaveStatus.Synced(System.currentTimeMillis(), "downloaded")
                             ledger.setConflict(ledgerId, null)
                         }
                     }
+                } catch (e: StillOpen) {
+                    waits = e
+                    false
                 } catch (e: Occupied) {
                     // A save RomM wasn't told of, as Genkan didn't know it for this game's: it does now.
                     Log.i(TAG, "Rom $romId: ${e.message}; kept both")
@@ -571,9 +639,9 @@ class SaveSync @Inject constructor(
         }
         local?.discard()
         api.completeSync(negotiated.sessionId, RomMSyncCompletePayload(done, failed))
+        waits?.let { throw it }
         report(romId, if (failed > 0 && status !is SaveStatus.Conflict) SaveStatus.Failed(System.currentTimeMillis(), "$failed step(s) failed") else status)
         if (failed > 0) error("$failed step(s) failed")
-        refreshCounts()
     }
 
     /** The newest save in [slot] for [romId], or null when RomM has none; a failed answer is an error, never "none". */
@@ -593,18 +661,18 @@ class SaveSync @Inject constructor(
         return response.isSuccessful
     }
 
-    private suspend fun download(api: RomMApi, deviceId: String, io: SaveIo, op: RomMSyncOperation, sessionId: Long?, chosen: Boolean = false): Boolean {
+    private suspend fun download(api: RomMApi, deviceId: String, romId: Long, io: SaveIo, op: RomMSyncOperation, sessionId: Long?, chosen: Boolean = false): Boolean {
         val saveId = op.saveId ?: return false
+        if (isOpen(romId)) throw StillOpen()
         val response = api.downloadSave(saveId, deviceId, sessionId)
         val body = response.body() ?: return false.also { Log.w(TAG, "Save $saveId download answered ${response.code()}") }
         val incoming = File(context.cacheDir, "save-$saveId.part")
         body.byteStream().use { input -> incoming.outputStream().use { input.copyTo(it) } }
         try {
             val hash = SaveHash.ofUpload(incoming)
-            // Once begun it runs to its end: a launch's time limit mustn't leave it half done.
             // RomM is told in the same breath: only then may what's played on it replace RomM's.
             withContext(NonCancellable) {
-                io.replace(incoming, op.fileName, chosen)
+                place(romId) { io.replace(incoming, op.fileName, chosen) }
                 val told = withTimeoutOrNull(CONFIRM_TIMEOUT_MS) { api.confirmSaveDownloaded(saveId, RomMDownloadedPayload(deviceId, hash)) }
                 check(told?.isSuccessful == true) { "RomM couldn't be told the save came down (${told?.code() ?: "no answer"})" }
             }

@@ -446,8 +446,14 @@ class GameDetailsViewModel @Inject constructor(
     fun resolveSave(keepDevice: Boolean) {
         val game = details.value?.focus?.game ?: return
         viewModelScope.launch {
-            val ok = saveSyncRef.resolve(game.id, keepDevice)
-            show(if (ok) (if (keepDevice) "This device's save is RomM's newest now" else "RomM's save is in place; this device's was backed up") else "Couldn't settle the save: is RomM reachable?")
+            show(
+                when (saveSyncRef.resolve(game.id, keepDevice)) {
+                    SaveSync.Settled.DONE -> if (keepDevice) "This device's save is RomM's newest now" else "RomM's save is in place; this device's was backed up"
+                    SaveSync.Settled.GAME_OPEN -> "Close the game first, then choose again"
+                    SaveSync.Settled.ANOTHER_GAMES -> "Another game uses the same save file, so it stays as it is"
+                    SaveSync.Settled.FAILED -> "Couldn't settle the save: is RomM reachable?"
+                },
+            )
         }
     }
 

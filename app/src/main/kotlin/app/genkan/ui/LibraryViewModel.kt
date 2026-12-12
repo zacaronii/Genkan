@@ -1004,6 +1004,8 @@ class LibraryViewModel @Inject constructor(
                     if (game.platformSlug == "psp") ppssppText.beforeLaunch()
                     if (game.platformSlug == "3ds") azaharText.beforeLaunch()
                 }
+                // Its player reads the save from here on: an answer RomM gives late waits for the play's end.
+                saveSync.gameStarting(game.id)
                 val result = when (val plan = gameLauncher.prepare(game, download)) {
                     is LaunchPlan.Unavailable -> plan.result
                     is LaunchPlan.Ready -> {
@@ -1040,6 +1042,7 @@ class LibraryViewModel @Inject constructor(
             } finally {
                 _insert.value = null
                 if (!launched) focusedGame.setLaunching(null)
+                saveSync.gameStarted(game.id)
             }
             // Nothing started: A works again straight away.
             if (!launched) {
