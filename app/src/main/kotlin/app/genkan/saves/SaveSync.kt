@@ -18,6 +18,7 @@ import app.genkan.romm.RomMApi
 import app.genkan.romm.RomMClientSave
 import app.genkan.romm.RomMDownloadedPayload
 import app.genkan.romm.RomMNegotiatePayload
+import app.genkan.launch.BuiltInBoot
 import app.genkan.launch.LaunchCommandBuilder
 import app.genkan.romm.RomMSession
 import app.genkan.romm.RomMSyncCompletePayload
@@ -173,13 +174,14 @@ class SaveSync @Inject constructor(
         _counts.value = SyncCounts(ledger.pending().size, ledger.conflicts().keys.count { it > 0 })
     }
 
-    /** [romId]'s conflict found at, or null: both copies kept until the player chooses ([resolve]). */
+    /** [romId]'s conflict found at, in any of its players' folders, or null: both copies kept until the player chooses ([resolve]). */
     fun conflictAt(romId: Long): Long? = ledger.conflicts()[romId]
 
     /**
      * Settles [romId]'s conflict: [keepDevice] makes the device's save the slot's newest in RomM
      * (RomM's stays among the slot's older versions); otherwise RomM's newest replaces the device's,
-     * which is first copied to Genkan/save-backups. Either way, nothing is lost.
+     * which is first copied to Genkan/save-backups. Either way, nothing is lost. The device's save
+     * is the one in conflict: its other player's, when that is where it was found ([disputed]).
      */
     suspend fun resolve(romId: Long, keepDevice: Boolean): Settled = withContext(Dispatchers.IO) {
         lock.withLock {
@@ -190,8 +192,10 @@ class SaveSync @Inject constructor(
             val installed = File(download.path)
             val rom = if (installed.isDirectory) LaunchCommandBuilder.bootFileIn(installed) ?: return@withLock Settled.FAILED else installed
             val scope = SyncScope(test = testMode.active())
+            var about: SaveIo? = null
             try {
-                val io = ioFor(romId, game.platformSlug, rom, scope) ?: return@withLock Settled.FAILED
+                val io = disputed(romId, game.platformSlug, rom, scope) ?: return@withLock Settled.FAILED
+                about = io
                 val ok = if (keepDevice) {
                     val local = io.read() ?: return@withLock Settled.FAILED
                     try {
@@ -207,15 +211,15 @@ class SaveSync @Inject constructor(
                 }
                 if (ok) {
                     io.settled()
-                    ledger.setConflict(scope.ledgerId(romId), null)
-                    report(romId, SaveStatus.Synced(System.currentTimeMillis(), if (keepDevice) "this device's kept" else "RomM's kept"))
+                    ledger.setConflict(scope.ledgerId(romId), io.place, null)
+                    reportSynced(romId, scope, SaveStatus.Synced(System.currentTimeMillis(), if (keepDevice) "this device's kept" else "RomM's kept"))
                     refreshCounts()
                 }
                 if (ok) Settled.DONE else Settled.FAILED
             } catch (e: StillOpen) {
                 Settled.GAME_OPEN
             } catch (e: Taken) {
-                ledger.setConflict(scope.ledgerId(romId), null)
+                about?.let { ledger.setConflict(scope.ledgerId(romId), it.place, null) }
                 report(romId, SaveStatus.Failed(System.currentTimeMillis(), e.message.orEmpty()))
                 refreshCounts()
                 Settled.ANOTHER_GAMES
@@ -241,7 +245,7 @@ class SaveSync @Inject constructor(
      * states for the game, filed under genkan-<core> (genkan-test for a test play's scratch copy).
      */
     private suspend fun syncResume(api: RomMApi, romId: Long, platformSlug: String, rom: File, scope: SyncScope, atStart: Boolean, dryRun: Boolean = false) {
-        val core = builtInFor(romId, platformSlug) ?: return
+        val core = builtInFor(romId, platformSlug, rom) ?: return
         val key = app.genkan.core.GameFile.keyFor(romId, rom)
         val dir = if (scope.test) {
             app.genkan.core.TestSaves.redirect(
@@ -331,19 +335,21 @@ class SaveSync @Inject constructor(
             val installed = File(download.path)
             // The file the game boots from, which the player names its save after.
             val rom = if (installed.isDirectory) LaunchCommandBuilder.bootFileIn(installed) ?: return@withLock false else installed
+            var about: SaveIo? = null
             try {
                 val io = ioFor(romId, game.platformSlug, rom, scope)
+                about = io
                 if (io == null) {
                     if (scope.test) Log.i(TAG, "Test mode is on: rom $romId plays outside the built-in player, nothing synced")
                     return@withLock false
                 }
                 run(api, deviceId, romId, io, dryRun, scope, atStart)
-                if (builtInTarget(romId, game.platformSlug, rom) != null) syncResume(api, romId, game.platformSlug, rom, scope, atStart, dryRun)
+                if (builtInFor(romId, game.platformSlug, rom)?.let { CoreSaves.ownTarget(game.platformSlug, it, rom, File(storage)) } != null) syncResume(api, romId, game.platformSlug, rom, scope, atStart, dryRun)
                 ledger.markPending(romId, waiting = false)
                 refreshCounts()
             } catch (e: Taken) {
                 // No conflict to choose in, and trying again won't help: it says whose file it is.
-                ledger.setConflict(scope.ledgerId(romId), null)
+                about?.let { ledger.setConflict(scope.ledgerId(romId), it.place, null) }
                 ledger.markPending(romId, waiting = false)
                 report(romId, SaveStatus.Failed(System.currentTimeMillis(), e.message.orEmpty()))
                 refreshCounts()
@@ -377,11 +383,36 @@ class SaveSync @Inject constructor(
      * built-in player's own, a watched emulator's shared folders, or a save Genkan can locate. Null
      * when there's none to sync; in test mode only the built-in player's scratch copy counts.
      */
-    private suspend fun ioFor(romId: Long, platformSlug: String, rom: File, scope: SyncScope): SaveIo? {
-        val own = builtInTarget(romId, platformSlug, rom)
+    private suspend fun ioFor(romId: Long, platformSlug: String, rom: File, scope: SyncScope): SaveIo? =
+        ioOf(romId, platformSlug, rom, scope, builtInFor(romId, platformSlug, rom))
+
+    /**
+     * The save [romId]'s conflict is about: that of the player that runs it, or where that one has
+     * none, its other player's that has. With no conflict kept, the save of the player that runs it.
+     */
+    private suspend fun disputed(romId: Long, platformSlug: String, rom: File, scope: SyncScope): SaveIo? {
+        val runs = builtInFor(romId, platformSlug, rom)
+        if (scope.ledgerId(romId) !in ledger.conflicts()) return ioOf(romId, platformSlug, rom, scope, runs)
+        var away: Unreachable? = null
+        for (core in (listOf(runs) + CoreCatalog.coresFor(platformSlug) + null).distinct()) {
+            val io = try {
+                ioOf(romId, platformSlug, rom, scope, core)
+            } catch (e: Unreachable) {
+                away = e
+                null
+            }
+            if (io != null && ledger.conflict(scope.ledgerId(romId), io.place) != null) return io
+        }
+        away?.let { throw it }
+        return null
+    }
+
+    /** Where [romId]'s save is when [core] runs it, or null: its console's app. */
+    private suspend fun ioOf(romId: Long, platformSlug: String, rom: File, scope: SyncScope, core: CoreDef?): SaveIo? {
+        val own = core?.let { CoreSaves.ownTarget(platformSlug, it, rom, File(storage)) }
         if (own != null) return DirectIo(if (scope.test) scratchTarget(romId, own, rom) else own)
         if (scope.test) return null
-        val watched = watchedFor(romId, platformSlug) ?: return locator.locate(platformSlug, rom)?.let(::DirectIo)
+        val watched = watchedOf(core, platformSlug) ?: return locator.locate(platformSlug, rom)?.let(::DirectIo)
         val files = filesFor(watched) ?: throw Unreachable("Shizuku isn't running, so ${watched.emulator} saves can't be reached")
         return WatchedIo(romId, watched, files, saveFiles.paths(romId, watched.emulator), rom.nameWithoutExtension)
     }
@@ -445,8 +476,7 @@ class SaveSync @Inject constructor(
      * on; or, where it was never known to be in step, which save, and from when.
      */
     private suspend fun noteStart(romId: Long, platformSlug: String) {
-        val installed = downloads.get(romId)?.takeIf { it.state == DownloadState.INSTALLED }?.let { File(it.path) } ?: return
-        val rom = if (installed.isDirectory) LaunchCommandBuilder.bootFileIn(installed) ?: return else installed
+        val rom = romOf(romId) ?: return
         val io = ioFor(romId, platformSlug, rom, SyncScope(test = false)) ?: return
         if (!io.present()) return ledger.setStartedWithout(romId, io.place)
         if (ledger.inStep(romId, io.place) != null || ledger.startedFrom(romId, io.place) != null) return
@@ -455,28 +485,34 @@ class SaveSync @Inject constructor(
         local.discard()
     }
 
-    /** The built-in player's core that runs [romId], by its own choice or else its console's, as the launcher decides; null when its app does. */
-    private suspend fun builtInFor(romId: Long, platformSlug: String): CoreDef? =
-        CoreCatalog.forGame(platformSlug, players.choice(romId))?.takeIf { player.isEnabled() }
+    /**
+     * The built-in player's core that runs [romId], by its own choice or else its console's, as the
+     * launcher decides; null when its app does, as for a file ([rom]) the core can't play.
+     */
+    private suspend fun builtInFor(romId: Long, platformSlug: String, rom: File?): CoreDef? =
+        CoreCatalog.forGame(platformSlug, players.choice(romId))
+            ?.takeIf { player.isEnabled() && (rom == null || BuiltInBoot.fileFor(it, rom) != null) }
+
+    /** The file [romId] boots from, or null when it isn't on the device. */
+    private suspend fun romOf(romId: Long): File? {
+        val installed = downloads.get(romId)?.takeIf { it.state == DownloadState.INSTALLED }?.let { File(it.path) } ?: return null
+        return if (installed.isDirectory) LaunchCommandBuilder.bootFileIn(installed) else installed
+    }
 
     /**
      * The shared save folders of the player that runs [romId], a game of [platformSlug]: the built-in
      * player's own when it keeps them in a folder of its own, none when it keeps one file per game,
      * else the emulator app's (which the built-in PPSSPP shares).
      */
-    private suspend fun watchedFor(romId: Long, platformSlug: String): WatchedEmulator? {
-        val core = builtInFor(romId, platformSlug)
+    private suspend fun watchedFor(romId: Long, platformSlug: String): WatchedEmulator? =
+        watchedOf(builtInFor(romId, platformSlug, romOf(romId)), platformSlug)
+
+    private fun watchedOf(core: CoreDef?, platformSlug: String): WatchedEmulator? {
         if (core != null) {
             WatchedEmulator.BUILT_IN[platformSlug]?.let { return it }
             if (core.sharedSaves.isEmpty()) return null
         }
         return WatchedEmulator.BY_PLATFORM[platformSlug]
-    }
-
-    /** The built-in player's own save for the game, when it runs the game (as the launcher decides). */
-    private suspend fun builtInTarget(romId: Long, platformSlug: String, rom: File): SaveTarget? {
-        val core = builtInFor(romId, platformSlug) ?: return null
-        return CoreSaves.ownTarget(platformSlug, core, rom, File(storage))
     }
 
     private fun snapshot(watched: WatchedEmulator, files: IFileService): Map<String, SaveSnapshot.Entry> =
@@ -583,28 +619,28 @@ class SaveSync @Inject constructor(
         if (local != null) {
             // "Nothing to do" may come with no hash: the slot's newest has it.
             val theirs = ops.firstNotNullOfOrNull { it.serverContentHash }
-                ?: if (ledgerId in ledger.conflicts()) newestIn(api, romId, scope.slot)?.contentHash else null
+                ?: if (ledger.conflict(ledgerId, io.place) != null) newestIn(api, romId, scope.slot)?.contentHash else null
             if (theirs == local.hash) {
                 ledger.setInStep(ledgerId, io.place, SyncLedger.InStep(local.hash, local.hash))
-                ledger.setConflict(ledgerId, null)
+                ledger.setConflict(ledgerId, io.place, null)
             }
         }
-        val conflictAt = ledger.conflicts()[ledgerId]
+        val conflictAt = ledger.conflict(ledgerId, io.place)
         if (conflictAt != null) status = SaveStatus.Conflict(conflictAt)
         val unsettled = local != null && conflictAt != null
         // Keep both: RomM keeps its save, the device keeps its own ([mine]), which is also archived
         // in RomM as a slotless save, the same contents once; the player chooses (resolve).
         suspend fun keepBoth(mine: LocalSave?): Boolean {
             status = SaveStatus.Conflict(System.currentTimeMillis())
-            if (ledgerId !in ledger.conflicts()) ledger.setConflict(ledgerId, System.currentTimeMillis())
-            if (mine == null || ledger.archived(ledgerId) == mine.hash) return true
-            val name = archiveName(io.name, ledger.conflicts()[ledgerId] ?: System.currentTimeMillis(), mine.hash)
+            if (ledger.conflict(ledgerId, io.place) == null) ledger.setConflict(ledgerId, io.place, System.currentTimeMillis())
+            if (mine == null || ledger.archived(ledgerId, io.place) == mine.hash) return true
+            val name = archiveName(io.name, ledger.conflict(ledgerId, io.place) ?: System.currentTimeMillis(), mine.hash)
             return (upload(api, deviceId, romId, io, mine, negotiated.sessionId, slot = null, emulator = emulator, name = name) != null)
-                .also { if (it) ledger.setArchived(ledgerId, mine.hash) }
+                .also { if (it) ledger.setArchived(ledgerId, io.place, mine.hash) }
         }
         // A question only when there's one: RomM's may differ in the emulator's own files alone.
         suspend fun ask(mine: LocalSave, op: RomMSyncOperation, why: String): Boolean {
-            if (ledgerId !in ledger.conflicts() && sameButOwnFiles(api, io, mine.hash, op)) {
+            if (ledger.conflict(ledgerId, io.place) == null && sameButOwnFiles(api, io, mine.hash, op)) {
                 ledger.setInStep(ledgerId, io.place, SyncLedger.InStep(mine.hash, op.serverContentHash.orEmpty()))
                 return true
             }
@@ -629,7 +665,7 @@ class SaveSync @Inject constructor(
                             // RomM's newest now: what it lacked or began without is no longer a question.
                             io.settled()
                             ledger.setInStep(ledgerId, io.place, SyncLedger.InStep(local.hash, sent))
-                            ledger.setConflict(ledgerId, null)
+                            ledger.setConflict(ledgerId, io.place, null)
                         } != null
                     } catch (e: Newer) {
                         ask(local, op, "RomM has a save this device never had")
@@ -649,7 +685,7 @@ class SaveSync @Inject constructor(
                     download(api, deviceId, romId, io, op, negotiated.sessionId, scope, expected = local?.hash).also {
                         if (it) {
                             status = SaveStatus.Synced(System.currentTimeMillis(), "downloaded")
-                            ledger.setConflict(ledgerId, null)
+                            ledger.setConflict(ledgerId, io.place, null)
                         }
                     }
                 } catch (e: StillOpen) {
@@ -671,7 +707,8 @@ class SaveSync @Inject constructor(
         local?.discard()
         api.completeSync(negotiated.sessionId, RomMSyncCompletePayload(done, failed))
         waits?.let { throw it }
-        report(romId, if (failed > 0 && status !is SaveStatus.Conflict) SaveStatus.Failed(System.currentTimeMillis(), "$failed step(s) failed") else status)
+        if (failed > 0 && status !is SaveStatus.Conflict) report(romId, SaveStatus.Failed(System.currentTimeMillis(), "$failed step(s) failed"))
+        else reportSynced(romId, scope, status)
         if (failed > 0) error("$failed step(s) failed")
     }
 
@@ -994,6 +1031,10 @@ class SaveSync @Inject constructor(
 
         private fun staging(kind: String) = File(storage, "Genkan/.staging/$romId-$kind").apply { deleteRecursively(); mkdirs() }
     }
+
+    /** Reports [status], or the conflict [romId] has in its other player's folder: that is only settled where it's shown. */
+    private fun reportSynced(romId: Long, scope: SyncScope, status: SaveStatus) =
+        report(romId, ledger.conflicts()[scope.ledgerId(romId)]?.let { SaveStatus.Conflict(it) } ?: status)
 
     private fun report(romId: Long, status: SaveStatus) = _status.update { it + (romId to status) }
 

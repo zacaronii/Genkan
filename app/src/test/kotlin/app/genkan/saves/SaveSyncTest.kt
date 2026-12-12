@@ -226,7 +226,9 @@ class SaveSyncTest {
         }
     }
 
-    private val rom get() = File(storage, "Games/$platform/Game.bin")
+    /** The game's file: one its console's built-in core plays, unless a test says otherwise. */
+    private var romName: String? = null
+    private val rom get() = File(storage, "Games/$platform/" + (romName ?: "Game.${if (platform == "psp" || platform == "ngc" || platform == "wii") "iso" else "chd"}"))
 
     /** A fresh launcher process: nothing carried over but what's on disk and in the table. */
     private fun sync() = SaveSync(
@@ -1340,6 +1342,85 @@ class SaveSyncTest {
         write(File(storage, "Genkan/saves/pcsx_rearmed/Game.srm"), "the game's")
         sync().sync(7, atStart = false)
         assertEquals("the game's", romm.newest()?.bytes?.decodeToString())
+    }
+
+    /** Played in Dolphin's app while another device's newer save came in: a conflict over the app's save. */
+    private suspend fun conflictInTheApp(): File {
+        platform = "ngc"
+        builtIn = true
+        shizuku = mockk { coEvery { files() } returns app.genkan.privileged.FileService() }
+        val app = File(storage, "Android/data/org.dolphinemu.dolphinemu/files/$gci")
+        write(File(user, gci), "v1")
+        write(app, "v1")
+        rows.claim(listOf(SaveFileEntity("dolphin", gci, 7)))
+        sync().sync(7, atStart = false)
+        ownChoice = CoreCatalog.EXTERNAL
+        sync().sync(7, atStart = true)
+        write(app, "v2, the app's")
+        romm.put(zip(gci to "v3, another device's"))
+        val sync = sync()
+        sync.sync(7, atStart = false)
+        assertNotNull(sync.conflictAt(7))
+        return app
+    }
+
+    @Test
+    fun `a conflict over the app's save, answered from the built-in player, keeps the app's`() = runBlocking {
+        val app = conflictInTheApp()
+        ownChoice = null
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        // The built-in player's own copy was only an old one.
+        assertEquals("v3, another device's", File(user, gci).readText())
+        File(user, gci).setLastModified(tick().toEpochMilli())
+        assertTrue("still to settle: ${sync.status.value[7]}", sync.status.value[7] is SaveStatus.Conflict)
+        assertEquals(1, sync.counts.value.conflicts)
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = true))
+        assertEquals(mapOf(gci to "v2, the app's"), newest())
+        assertEquals("v2, the app's", app.readText())
+        assertNull(sync.conflictAt(7))
+        assertTrue("${sync.status.value[7]}", sync.status.value[7] is SaveStatus.Synced)
+        // And comes down to the built-in player's.
+        sync.sync(7, atStart = true)
+        assertEquals("v2, the app's", File(user, gci).readText())
+    }
+
+    @Test
+    fun `RomM's save, chosen from the built-in player, goes over the app's`() = runBlocking {
+        val app = conflictInTheApp()
+        ownChoice = null
+        val sync = sync()
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = false))
+        assertEquals("v3, another device's", app.readText())
+        assertEquals("v1", File(user, gci).readText())
+        assertEquals(listOf("v2, the app's"), backups())
+        assertNull(sync.conflictAt(7))
+    }
+
+    @Test
+    fun `a conflict over the app's save can't be answered while the app's folder is out of reach`() = runBlocking {
+        conflictInTheApp()
+        ownChoice = null
+        shizuku = mockk { coEvery { files() } returns null }
+        val sync = sync()
+        assertEquals(SaveSync.Settled.FAILED, sync.resolve(7, keepDevice = true))
+        assertEquals(mapOf(gci to "v3, another device's"), newest())
+        assertNotNull(sync.conflictAt(7))
+    }
+
+    @Test
+    fun `a game whose file the built-in core can't play syncs its app's save`() = runBlocking {
+        platform = "ngc"
+        builtIn = true
+        romName = "Game.other"
+        shizuku = mockk { coEvery { files() } returns app.genkan.privileged.FileService() }
+        val app = File(storage, "Android/data/org.dolphinemu.dolphinemu/files/$gci")
+        write(File(user, gci), "the built-in player's")
+        write(app, "before")
+        val sync = sync()
+        play(sync) { write(app, "played in the app") }
+        sync.sync(7, atStart = false)
+        assertEquals(mapOf(gci to "played in the app"), newest())
     }
 
     private fun nameOf(part: MultipartBody.Part): String =

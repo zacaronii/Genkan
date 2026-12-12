@@ -30,8 +30,8 @@ data class SyncScope(val test: Boolean) {
 
 /**
  * What the sync remembers across restarts (files/save-sync.json): the games whose sync failed and
- * wait to be tried again ([pending]), the conflicts waiting for the player's choice ([conflicts],
- * when each was found), what each player's copy of a game's save was when last in step ([inStep]),
+ * wait to be tried again ([pending]), the conflicts waiting for the player's choice ([conflict],
+ * when each was found, by the player's folder it is about), what each player's copy of a game's save was when last in step ([inStep]),
  * and, per game, the resume state's times when it was last in step with RomM
  * ([stateMark]). Written whole, as Genkan's other small stores.
  */
@@ -54,14 +54,28 @@ class SyncLedger(private val file: File) {
         it.put(PENDING, JSONArray(set.sorted()))
     }
 
-    @Synchronized fun conflicts(): Map<Long, Long> = read().optJSONObject(CONFLICTS).longMap()
+    /** The games with a conflict in any of their places, and when the first of it was found. */
+    @Synchronized fun conflicts(): Map<Long, Long> {
+        val all = read().optJSONObject(CONFLICTS) ?: return emptyMap()
+        return all.keys().asSequence().mapNotNull { k -> k.substringBefore('|').toLongOrNull()?.let { it to all.optLong(k) } }
+            .groupBy({ it.first }, { it.second }).mapValues { it.value.min() }
+    }
 
-    @Synchronized fun setConflict(romId: Long, at: Long?) = edit {
+    /**
+     * When [romId]'s conflict over its save at [place], one player's folder, was found; null: none.
+     * One kept before the place was noted counts for each of the game's places.
+     */
+    @Synchronized fun conflict(romId: Long, place: String): Long? = read().optJSONObject(CONFLICTS)?.let { all ->
+        listOf(key(romId, place), romId.toString()).firstOrNull(all::has)?.let(all::optLong)
+    }
+
+    @Synchronized fun setConflict(romId: Long, place: String, at: Long?) = edit {
         val all = it.optJSONObject(CONFLICTS) ?: JSONObject()
-        if (at == null) all.remove(romId.toString()) else all.put(romId.toString(), at)
+        all.remove(romId.toString())
+        if (at == null) all.remove(key(romId, place)) else all.put(key(romId, place), at)
         it.put(CONFLICTS, all)
         // Settled: the next conflict archives afresh.
-        if (at == null) it.optJSONObject(ARCHIVED)?.remove(romId.toString())
+        if (at == null) it.optJSONObject(ARCHIVED)?.remove(key(romId, place))
     }
 
     /** What the save in one player's folder ([mine]) and RomM's newest ([romm]) were when last in step: their hashes. */
@@ -109,11 +123,11 @@ class SyncLedger(private val file: File) {
 
     private fun key(romId: Long, place: String) = "$romId|$place"
 
-    /** The hash of the device's save last archived in RomM for [romId]'s open conflict, or null. */
-    @Synchronized fun archived(romId: Long): String? = read().optJSONObject(ARCHIVED)?.optString(romId.toString())?.takeIf { it.isNotEmpty() }
+    /** The hash of the device's save last archived in RomM for [romId]'s open conflict at [place], or null. */
+    @Synchronized fun archived(romId: Long, place: String): String? = read().optJSONObject(ARCHIVED)?.optString(key(romId, place))?.takeIf { it.isNotEmpty() }
 
-    @Synchronized fun setArchived(romId: Long, hash: String) = edit {
-        it.put(ARCHIVED, (it.optJSONObject(ARCHIVED) ?: JSONObject()).put(romId.toString(), hash))
+    @Synchronized fun setArchived(romId: Long, place: String, hash: String) = edit {
+        it.put(ARCHIVED, (it.optJSONObject(ARCHIVED) ?: JSONObject()).put(key(romId, place), hash))
     }
 
     @Synchronized fun stateMark(romId: Long): StateMark? =
@@ -141,10 +155,6 @@ class SyncLedger(private val file: File) {
     private fun JSONArray?.longs(): Set<Long> = this?.let { a -> (0 until a.length()).map { a.optLong(it) }.filter { it != 0L }.toSet() } ?: emptySet()
 
     private fun JSONArray?.strings(): List<String> = this?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
-
-    private fun JSONObject?.longMap(): Map<Long, Long> = this?.let { o ->
-        o.keys().asSequence().mapNotNull { k -> k.toLongOrNull()?.let { it to o.optLong(k) } }.toMap()
-    } ?: emptyMap()
 
     companion object {
         const val FILE = "save-sync.json"
