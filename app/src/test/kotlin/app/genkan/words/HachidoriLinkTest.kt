@@ -230,7 +230,7 @@ class HachidoriLinkTest {
         link.start()
         until { ended.isNotEmpty() || opened.size > 1 }
         // Not kept yet, though two went up: what the host gained meanwhile comes here, and nothing goes.
-        assertEquals(false, link.merged.first { it != null }!!.done)
+        assertEquals(false, withTimeout(10_000) { link.merged.first { it != null } }!!.done)
         hosts.remove("一")
         hosts["鳥"] = WordStatus.KNOWN
         takes = Int.MAX_VALUE
