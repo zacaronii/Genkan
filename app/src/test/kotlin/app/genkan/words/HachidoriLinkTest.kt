@@ -43,6 +43,8 @@ class HachidoriLinkTest {
     private val hosts = ConcurrentHashMap(mapOf("犬" to WordStatus.KNOWN))
     @Volatile private var hostId: String? = null
     @Volatile private var takes = Int.MAX_VALUE
+    /** How long it takes over each request. */
+    @Volatile private var slowMs = 0L
     private val sent = CopyOnWriteArrayList<String>()
     private fun lists() = JSONObject()
         .put("known", JSONArray(hosts.filterValues { it == WordStatus.KNOWN }.keys.sorted()))
@@ -64,6 +66,7 @@ class HachidoriLinkTest {
             if (kind == "hello") webSocket.send("""{"kind":"hello","version":"1","snapshot":{"wordStatusOverrides":${lists()},"lookupStats":${stats()}}}""")
             if (kind == "request") {
                 if (takes-- <= 0) return webSocket.cancel()
+                Thread.sleep(slowMs)
                 val request = org.json.JSONObject(text)
                 val message = request.getJSONObject("message")
                 val word = message.getString("headword")
@@ -145,7 +148,7 @@ class HachidoriLinkTest {
     }
 
     private suspend fun settled(expected: Map<String, WordStatus>) {
-        until { words.marks.value == expected }
+        until { words.marks.value == expected && hosts.toMap() == expected }
         delay(300)
         assertEquals(expected, words.marks.value)
         assertEquals(expected, hosts.toMap())
@@ -252,5 +255,52 @@ class HachidoriLinkTest {
         words.set("猫", WordStatus.IGNORED)
         linked()
         assertEquals(mapOf("犬" to WordStatus.KNOWN, "猫" to WordStatus.IGNORED), words.marks.value)
+    }
+
+    /** A new Hachidori has no id before its first lookup, and a backup restored on it brings one. */
+    @Test
+    fun a_backup_restored_over_a_linked_host_without_an_id_is_merged() = runBlocking<Unit> {
+        words.set("猫", WordStatus.KNOWN)
+        linked()
+        until { "猫" in sent }
+        hostId = "b"
+        hosts.clear()
+        hosts["鳥"] = WordStatus.KNOWN
+        opened.last().send("""{"kind":"storage","changes":{"lookupStats":${stats()},"wordStatusOverrides":${lists()}}}""")
+        settled(listOf("犬", "猫", "鳥").associateWith { WordStatus.KNOWN })
+    }
+
+    @Test
+    fun back_to_the_first_host_after_an_unfinished_merge_with_another_is_merged() = runBlocking<Unit> {
+        hostId = "a"
+        linked()
+        // Kept as the known host before it's left.
+        withTimeout(10_000) { link.merged.first { it?.done == true } }
+        val first = hosts.toMap()
+        hostId = "b"
+        hosts.clear()
+        hosts["鳥"] = WordStatus.KNOWN
+        takes = 2
+        link.save(HachidoriConfig("localhost:${server.port}", enabled = true))
+        for (word in listOf("一", "二", "三")) words.set(word, WordStatus.KNOWN)
+        // It goes away after two of the marks.
+        until { takes < 0 }
+        hostId = "a"
+        hosts.clear()
+        hosts.putAll(first)
+        takes = Int.MAX_VALUE
+        link.save(HachidoriConfig(address, enabled = true))
+        settled(listOf("犬", "鳥", "一", "二", "三").associateWith { WordStatus.KNOWN })
+    }
+
+    @Test
+    fun a_mark_made_while_the_first_ones_go_up_goes_too() = runBlocking<Unit> {
+        for (i in 1..10) words.set("w$i", WordStatus.KNOWN)
+        slowMs = 100
+        link.save(HachidoriConfig(address, enabled = true))
+        link.start()
+        until { sent.size == 3 }
+        words.set("猫", WordStatus.KNOWN)
+        until { "猫" in sent }
     }
 }

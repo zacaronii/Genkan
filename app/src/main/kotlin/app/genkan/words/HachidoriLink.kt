@@ -14,6 +14,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
@@ -27,7 +28,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -288,8 +288,11 @@ class HachidoriLink @Inject constructor(
                             snapshot.optJSONObject("options")?.let { keepOptions(it) }
                         }
                         Log.i(TAG, "Linked to Hachidori ${frame.optString("version")}")
+                        // Listening before the first ones go: a mark made meanwhile goes after them.
+                        for (changed in listOf(words.changed, counts.changed)) {
+                            launch(start = CoroutineStart.UNDISPATCHED) { changed.collect { send(link) } }
+                        }
                         send(link)
-                        launch { merge(words.changed, counts.changed).collect { send(link) } }
                     }
                     "storage" -> {
                         val changes = frame.optJSONObject("changes")
@@ -331,11 +334,11 @@ class HachidoriLink @Inject constructor(
     /**
      * The host linked now has another [id] than before: its first lookup gave it one, its counts were
      * reset, or a backup was restored over it. Only the last brings its [marks] in the same frame;
-     * then they are merged, and true.
+     * then they are merged, and true. So it is for a host that had no id yet.
      */
     private suspend fun renamed(link: Link, id: String, marks: JSONObject?): Boolean = link.lock.withLock {
         if (id == link.host) return@withLock false
-        val restored = link.host.isNotEmpty() && marks != null
+        val restored = marks != null
         link.host = id
         if (restored) {
             link.merged = false
@@ -348,6 +351,8 @@ class HachidoriLink @Inject constructor(
 
     private suspend fun mergeWith(marks: JSONObject?) {
         if (!words.linked) return
+        // From here on the marks are no longer only the last host's: cut short, going back to that one merges too.
+        context.hachidoriStore.edit { it.remove(HOST) }
         val did = words.mergeHost(marks?.optJSONArray("known").strings(), marks?.optJSONArray("ignored").strings())
         context.hachidoriStore.edit { prefs ->
             val before = prefs[MERGE]?.let(MergeNote::read)
