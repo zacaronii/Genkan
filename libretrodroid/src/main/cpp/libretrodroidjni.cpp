@@ -205,19 +205,23 @@ JNIEXPORT jbyteArray JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_seri
     jclass obj
 ) {
     try {
-        auto [data, size] = LibretroDroid::getInstance().serializeState();
+        auto data = LibretroDroid::getInstance().serializeState();
 
-        jbyteArray result = env->NewByteArray(size);
-        env->SetByteArrayRegion(result, 0, size, data);
-
-        return result;
+        jbyteArray result = env->NewByteArray(static_cast<jsize>(data.size()));
+        if (result != nullptr) {
+            env->SetByteArrayRegion(result, 0, static_cast<jsize>(data.size()), (jbyte *) data.data());
+            return result;
+        }
+        // No room for it: Java's own OutOfMemoryError would end the game, thrown on the frame thread.
+        env->ExceptionClear();
+        LOGE("No room for a state of %zu bytes", data.size());
 
     } catch (std::exception &exception) {
         LOGE("Error in serializeState: %s", exception.what());
-        JavaUtils::throwRetroException(env, ERROR_SERIALIZATION);
     }
 
-    return nullptr;
+    // Genkan: an empty state is none, which the player says; the game plays on.
+    return env->NewByteArray(0);
 }
 
 JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setCheat(
