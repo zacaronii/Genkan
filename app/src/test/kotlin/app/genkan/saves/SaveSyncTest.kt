@@ -1015,6 +1015,20 @@ class SaveSyncTest {
     }
 
     @Test
+    fun `RomM's save with an older time than the one here is a question, though the one here was in step`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        write(save, "v1")
+        romm.put(zip(path to "v1"), synced = true)
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        romm.put(zip(path to "v2"))
+        save.setLastModified(System.currentTimeMillis() + 86_400_000)
+        sync.sync(7, atStart = true)
+        assertEquals("v1", save.readText())
+        assertNotNull(sync.conflictAt(7))
+    }
+
+    @Test
     fun `a save that changes while RomM's is on its way down is never replaced by it`() = runBlocking {
         rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
         write(save, "v1")
