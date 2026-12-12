@@ -94,7 +94,7 @@ class SyncLedger(private val file: File) {
         val key = key(romId, place)
         it.put(IN_STEP, (it.optJSONObject(IN_STEP) ?: JSONObject()).put(key, JSONArray(listOf(now.mine, now.romm))))
         it.optJSONObject(STARTED_FROM)?.remove(key)
-        it.put(STARTED_WITHOUT, JSONArray(it.optJSONArray(STARTED_WITHOUT).strings() - key))
+        for (list in listOf(STARTED_WITHOUT, PLAYED_BY_ANOTHER)) it.put(list, JSONArray(it.optJSONArray(list).strings() - key))
     }
 
     /**
@@ -119,6 +119,29 @@ class SyncLedger(private val file: File) {
 
     @Synchronized fun setStartedFrom(romId: Long, place: String, save: StartedFrom) = edit {
         it.put(STARTED_FROM, (it.optJSONObject(STARTED_FROM) ?: JSONObject()).put(key(romId, place), JSONArray(listOf(save.hash, save.at))))
+    }
+
+    /**
+     * The game whose save file [place] is: the first that was started or synced there, as two games
+     * with the same file name share one. For a place never noted, one last in step there.
+     */
+    @Synchronized fun owner(place: String): Long? = read().let { all ->
+        all.optJSONObject(OWNERS)?.optLong(place)?.takeIf { it != 0L }
+            ?: all.optJSONObject(IN_STEP)?.keys()?.asSequence().orEmpty().firstOrNull { it.substringAfter('|') == place }?.substringBefore('|')?.toLongOrNull()
+    }
+
+    @Synchronized fun setOwner(place: String, romId: Long) = edit {
+        it.put(OWNERS, (it.optJSONObject(OWNERS) ?: JSONObject()).put(place, romId))
+    }
+
+    /**
+     * Whether another game was started over [romId]'s save file at [place]: what the file holds then
+     * may be that one's. Until in step there.
+     */
+    @Synchronized fun playedByAnother(romId: Long, place: String): Boolean = key(romId, place) in read().optJSONArray(PLAYED_BY_ANOTHER).strings()
+
+    @Synchronized fun setPlayedByAnother(romId: Long, place: String) = edit {
+        it.put(PLAYED_BY_ANOTHER, JSONArray((it.optJSONArray(PLAYED_BY_ANOTHER).strings() + key(romId, place)).distinct()))
     }
 
     private fun key(romId: Long, place: String) = "$romId|$place"
@@ -165,6 +188,8 @@ class SyncLedger(private val file: File) {
         private const val IN_STEP = "inStep"
         private const val STARTED_WITHOUT = "startedWithout"
         private const val STARTED_FROM = "startedFrom"
+        private const val OWNERS = "owners"
+        private const val PLAYED_BY_ANOTHER = "playedByAnother"
         private const val VERSION = "version"
     }
 }

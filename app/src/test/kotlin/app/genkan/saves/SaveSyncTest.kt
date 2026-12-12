@@ -238,7 +238,7 @@ class SaveSyncTest {
             coEvery { deviceId() } returns "device"
         },
         mockk<DownloadDao> {
-            coEvery { get(7) } answers { DownloadEntity(7, "Game", platform, DownloadState.INSTALLED, path = rom.path, queuedAt = 0) }
+            coEvery { this@mockk.get(any<Long>()) } answers { DownloadEntity(firstArg(), "Game", platform, DownloadState.INSTALLED, path = rom.path, queuedAt = 0) }
         },
         mockk<LibraryDao> {
             // 7 and 8 are in the library; any other game no longer is.
@@ -1421,6 +1421,69 @@ class SaveSyncTest {
         play(sync) { write(app, "played in the app") }
         sync.sync(7, atStart = false)
         assertEquals(mapOf(gci to "played in the app"), newest())
+    }
+
+    @Test
+    fun `two games of the same file name share a save file - it's the first one's, and never goes up as the other's`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val srm = File(storage, "Genkan/saves/pcsx_rearmed/Game.srm")
+        val sync = sync()
+        sync.beforeLaunch(7, platform)
+        write(srm, "the first's")
+        sync.sync(7, atStart = false)
+        assertEquals(1, uploads.size)
+        // The other one starts, over the first one's save.
+        sync.beforeLaunch(8, platform)
+        sync.sync(8, atStart = true)
+        assertTrue("${sync.status.value[8]}", (sync.status.value[8] as SaveStatus.Failed).reason.contains("Game 7"))
+        write(srm, "the second's")
+        sync.sync(8, atStart = false)
+        assertEquals("nothing of the second's went up", 1, uploads.size)
+        assertEquals(SaveSync.Settled.ANOTHER_GAMES, sync.resolve(8, keepDevice = true))
+        // The first one again: what's there may be the other's.
+        sync().beforeLaunch(7, platform)
+        sync.sync(7, atStart = true)
+        assertEquals("the first's", romm.newest()!!.bytes.decodeToString())
+        assertNotNull(sync.conflictAt(7))
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = false))
+        assertEquals("the first's", srm.readText())
+        assertEquals(listOf("the second's"), backups())
+        // Settled: its next play goes up.
+        sync.beforeLaunch(7, platform)
+        write(srm, "the first's, played on")
+        sync.sync(7, atStart = false)
+        assertEquals("the first's, played on", romm.newest()!!.bytes.decodeToString())
+    }
+
+    @Test
+    fun `a save file of a game no longer in the library is the next one's of that name`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val srm = File(storage, "Genkan/saves/pcsx_rearmed/Game.srm")
+        write(srm, "a save")
+        SyncLedger(File(context.filesDir, SyncLedger.FILE)).setOwner(srm.path, 99)
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertEquals("a save", romm.newest()?.bytes?.decodeToString())
+    }
+
+    @Test
+    fun `a 3DS save from the app is never put where the built-in player doesn't look, and is said so`() = runBlocking {
+        platform = "3ds"
+        builtIn = true
+        romName = "Game.cci"
+        rom.parentFile!!.mkdirs()
+        rom.writeText("rom")
+        romm.put(zip("00000001/save.dat" to "40 hours"))
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertTrue("${sync.status.value[7]}", sync.status.value[7] is SaveStatus.Failed)
+        assertEquals("not tried again and again", 0, sync.counts.value.waiting)
+        assertFalse(File(storage, "Genkan/saves/azahar_libretro").exists())
+        assertTrue(uploads.isEmpty())
+        // Its resume state still goes up and down.
+        io.mockk.coVerify { api.getStates(7) }
     }
 
     private fun nameOf(part: MultipartBody.Part): String =
