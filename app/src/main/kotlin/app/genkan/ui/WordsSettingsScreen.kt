@@ -124,6 +124,11 @@ fun WordsSettingsScreen(viewModel: WordsSettingsViewModel) {
             style = MaterialTheme.typography.bodyLarge,
             color = colors.onBackground,
         )
+        val merged by viewModel.hachidori.merged.collectAsStateWithLifecycle(null)
+        merged?.let {
+            val day = android.text.format.DateUtils.formatDateTime(androidx.compose.ui.platform.LocalContext.current, it.at, android.text.format.DateUtils.FORMAT_SHOW_DATE)
+            Text(it.text(day), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        }
         for (status in WordStatus.entries) {
             val list = rows.filter { it.status == status }
             Text(
