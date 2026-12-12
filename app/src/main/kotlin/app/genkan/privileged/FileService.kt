@@ -1,5 +1,6 @@
 package app.genkan.privileged
 
+import app.genkan.saves.WholeFile
 import java.io.File
 import kotlin.system.exitProcess
 
@@ -31,10 +32,8 @@ class FileService : IFileService.Stub() {
             target.mkdirs()
             source.copyRecursively(target, overwrite = true)
         } else {
-            target.parentFile?.mkdirs()
-            source.copyTo(target, overwrite = true)
-            // The emulator compares times; a restored save keeps the time it was made.
-            target.setLastModified(source.lastModified())
+            // Whole or not at all. The emulator compares times; a restored save keeps the time it was made.
+            WholeFile.copy(source, target, keepTime = true)
             true
         }
     } catch (_: Exception) {

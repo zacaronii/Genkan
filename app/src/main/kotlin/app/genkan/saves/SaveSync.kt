@@ -118,6 +118,8 @@ class SaveSync @Inject constructor(
             }
         }
         scope.launch { sessions.dropped.collect { notPlayed(it) } }
+        // A save only partly in place when Genkan was ended goes back to what it was.
+        scope.launch { lock.withLock { placements.pending().forEach { undoPlacement(it) } } }
         // A conflict waits for the player's choice across restarts: shown again on its details.
         scope.launch {
             ledger.conflicts().filterKeys { it > 0 }.keys.forEach { forgetPrivate(it) }
@@ -233,7 +235,7 @@ class SaveSync @Inject constructor(
                     }
                 } else {
                     val save = api.getSaves(romId, scope.slot).body()?.maxByOrNull { it.updatedAt } ?: return@withLock Settled.FAILED
-                    download(api, deviceId, romId, io, RomMSyncOperation("download", romId, save.fileName, "chosen", save.id, save.emulator, save.slot), sessionId = null, scope, expected = null, chosen = true)
+                    download(api, deviceId, romId, io, RomMSyncOperation("download", romId, save.fileName, "chosen", save.id, save.emulator, save.slot, serverContentHash = save.contentHash), sessionId = null, scope, expected = null, chosen = true)
                 }
                 if (ok) {
                     io.settled()
@@ -343,7 +345,14 @@ class SaveSync @Inject constructor(
                 val saveAt = newest?.let { StateSync.millis(it.updatedAt) }
                 val body = api.downloadState(server!!.id).body() ?: error("state ${server.id} answered no content")
                 val incoming = File(dir.apply { mkdirs() }, "resume.state.gz.part")
-                body.byteStream().use { input -> incoming.outputStream().use { input.copyTo(it) } }
+                body.byteStream().use { input -> java.io.FileOutputStream(incoming).use { out -> input.copyTo(out); out.fd.sync() } }
+                // A page or another core's state answered in its place mustn't become where the game was left.
+                val problem = app.genkan.core.SaveStates(dir, core.id).problemWith(incoming)
+                    ?: "it's cut short".takeIf { server.fileSizeBytes > 0 && server.fileSizeBytes != incoming.length() }
+                if (problem != null) {
+                    incoming.delete()
+                    error("RomM's resume state can't be used: $problem")
+                }
                 val at = incoming.lastModified()
                 val goesWith = if (saveAt != null && saveAt > serverAt!!) SyncLedger.OTHER_SAVE else newest?.contentHash?.takeIf { it.isNotEmpty() }
                 val note = goesWith?.let { SyncLedger.ResumeNote(at, it) }
@@ -496,6 +505,34 @@ class SaveSync @Inject constructor(
         return if (givenUp && copy.isActive) null else copy.await()
     }
 
+    /** The watched saves being put in place now: several files, which only together are a save. */
+    private val placements = PlacementLog(File(context.filesDir, PlacementLog.FOLDER))
+
+    /**
+     * Puts back what [romId]'s save was before a replacement that was cut short, so a mix of two
+     * saves is never played or sent. What is there now is copied aside first, as always.
+     */
+    private suspend fun undoPlacement(romId: Long) {
+        val cut = placements.get(romId) ?: return
+        if (isOpen(romId)) return
+        try {
+            val files = (if (cut.privileged) privileged.files() else FileService()) ?: return
+            val aside = backupDir(cut.emulator, "rom-$romId")
+            for (path in cut.kept + cut.added) {
+                val now = File(aside, path)
+                // False for a file never reached: nothing there to keep.
+                files.copy("${cut.base}/$path", now.path)
+                val before = File(cut.backup, path)
+                if (path in cut.kept) check(files.copy(before.path, "${cut.base}/$path")) { "couldn't put $path back" }
+                else if (now.isFile) files.deleteRecursively("${cut.base}/$path")
+            }
+            placements.done(romId)
+            Log.w(TAG, "Rom $romId's save was only partly replaced: put back as it was")
+        } catch (e: Exception) {
+            Log.w(TAG, "Rom $romId's partly replaced save couldn't be put back; tried again later", e)
+        }
+    }
+
     private val locator = SaveLocator()
     private val lock = Mutex()
     private val _status = MutableStateFlow<Map<Long, SaveStatus>>(emptyMap())
@@ -508,6 +545,16 @@ class SaveSync @Inject constructor(
      * any other time the game may be running with its own in memory.
      */
     suspend fun sync(romId: Long, atStart: Boolean, dryRun: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        lock.withLock {
+            if (romId in placements.pending()) undoPlacement(romId)
+            if (romId in placements.pending()) {
+                // Two saves mixed: not one to send, nor to compare with RomM's.
+                ledger.markPending(romId, waiting = true)
+                report(romId, SaveStatus.Failed(System.currentTimeMillis(), "the save was only partly replaced and couldn't be put back yet; will try again"))
+                refreshCounts()
+                return@withContext true
+            }
+        }
         // A device round's test play keeps its saves in scratch (TestSaves): while test mode is on,
         // only those scratch copies sync, filed as genkan-test, never the real save or slot.
         val scope = SyncScope(test = testMode.active())
@@ -844,7 +891,8 @@ class SaveSync @Inject constructor(
 
     private fun snapshot(watched: WatchedEmulator, files: IFileService): Map<String, SaveSnapshot.Entry> =
         watched.folders.flatMap { folder ->
-            SaveSnapshot.parse(files.list("${filesDir(watched)}/$folder")).values.map { it.copy(path = "$folder/${it.path}") }
+            SaveSnapshot.parse(files.list("${filesDir(watched)}/$folder")).values
+                .filterNot { it.path.endsWith(WholeFile.PART) }.map { it.copy(path = "$folder/${it.path}") }
         }.associateBy { it.path }
 
     private suspend fun learn(romId: Long, platformSlug: String) {
@@ -1165,12 +1213,15 @@ class SaveSync @Inject constructor(
         val incoming = File(context.cacheDir, "save-$saveId.part")
         body.byteStream().use { input -> incoming.outputStream().use { input.copyTo(it) } }
         try {
-            // A zip there would be a save the player can't read, whoever sent it.
-            if (io.oneFile && (op.fileName.endsWith(".zip", ignoreCase = true) || SaveHash.isZip(incoming))) {
-                Log.w(TAG, "Save $saveId (${op.fileName}) is a zip: not put in place of ${io.name}")
-                throw NotSynced(OTHER_PLAYERS)
-            }
+            // A page answered in its place, an empty file or a cut one is never put in place.
+            check(incoming.length() > 0) { "RomM sent an empty save" }
             val hash = SaveHash.ofUpload(incoming)
+            check(op.serverContentHash == null || op.serverContentHash == hash) { "what RomM sent isn't the save it has" }
+            // RomM's own save, but no save this player can read: trying again won't help.
+            io.refusal(incoming, op.fileName)?.let {
+                Log.w(TAG, "Save $saveId (${op.fileName}) isn't put in place of ${io.name}: $it")
+                throw NotSynced(it)
+            }
             // RomM is told in the same breath: only then may what's played on it replace RomM's.
             withContext(NonCancellable) {
                 place(romId) {
@@ -1204,7 +1255,9 @@ class SaveSync @Inject constructor(
         val dir = backupDir(target.emulator, target.name.substringBeforeLast('.'))
         dir.mkdirs()
         try {
-            target.path.copyRecursively(File(dir, target.path.name), overwrite = true)
+            // Flushed too: the save it's a copy of is about to go.
+            if (target.folder) SaveHash.filesOf(target.path).forEach { (name, file) -> WholeFile.copy(file, File(File(dir, target.path.name), name), keepTime = true) }
+            else WholeFile.copy(target.path, File(dir, target.path.name), keepTime = true)
         } catch (e: Throwable) {
             // Part of a save is no copy of it.
             dir.deleteRecursively()
@@ -1214,18 +1267,13 @@ class SaveSync @Inject constructor(
         return dir
     }
 
-    /** Replaces [folder]'s contents with [zip]'s files, refusing any entry that would land outside it. */
-    private fun unzipInto(zip: File, folder: File) {
-        val root = folder.canonicalFile
+    /** Replaces [folder]'s contents with [zip]'s files, whole or not at all, refusing any entry that would land outside it. */
+    private fun unzipInto(zip: File, folder: File) = WholeFile.replaceFolder(folder) { new ->
+        val root = new.canonicalFile
         ZipFile(zip).use { zf ->
             val entries = zf.entries().asSequence().filter { !it.isDirectory }.toList()
             entries.forEach { require(File(root, it.name).canonicalPath.startsWith(root.path + File.separator)) { "unsafe entry ${it.name}" } }
-            if (root.exists()) root.deleteRecursively()
-            root.mkdirs()
-            for (entry in entries) {
-                val out = File(root, entry.name).apply { parentFile?.mkdirs() }
-                zf.getInputStream(entry).use { input -> out.outputStream().use { input.copyTo(it) } }
-            }
+            for (entry in entries) WholeFile.write(File(root, entry.name)) { out -> zf.getInputStream(entry).use { it.copyTo(out) } }
         }
     }
 
@@ -1267,6 +1315,8 @@ class SaveSync @Inject constructor(
          * leaves nothing: also when [stopped] says so before it's done.
          */
         fun copyAside(stopped: () -> Boolean): File
+        /** Why [incoming] can't be this game's save whatever its contents, or null: a folder's zip where one file goes, or the reverse. */
+        fun refusal(incoming: File, fileName: String): String?
         /** Takes [paths], found where this game's save goes, as its own; the device's save with them. */
         suspend fun adopt(paths: List<String>): LocalSave? = read()
         /** Whether files the save is known to have aren't here, so what's here isn't all of it. */
@@ -1291,16 +1341,20 @@ class SaveSync @Inject constructor(
         override val place: String = target.path.path
         override val ownFile = true
         override val oneFile = !target.folder
-        override fun present() = if (target.folder) target.path.walkTopDown().any { it.isFile } else target.path.isFile
-        override fun read() = LocalSave.read(target, context.cacheDir)
+        override fun present() = if (target.folder) target.path.walkTopDown().any { it.isFile } else target.path.length() > 0
+        override fun read(): LocalSave? {
+            if (target.folder) WholeFile.recover(target.path)
+            return LocalSave.read(target, context.cacheDir)
+        }
         // One file or folder of the player's own, copied in one go.
         override fun copyAside(stopped: () -> Boolean) = checkNotNull(backUp(target)) { "no save to copy" }
+        override fun refusal(incoming: File, fileName: String): String? = when {
+            !target.folder -> OTHER_PLAYERS.takeIf { fileName.endsWith(".zip", ignoreCase = true) || SaveHash.isZip(incoming) }
+            else -> "RomM's newest save isn't a zip of the game's files".takeUnless { SaveHash.zipHoldsFiles(incoming) }
+        }
         override suspend fun replace(incoming: File, fileName: String, chosen: Boolean) {
             backUp(target)
-            if (target.folder) unzipInto(incoming, target.path) else {
-                target.path.parentFile?.mkdirs()
-                incoming.copyTo(target.path, overwrite = true)
-            }
+            if (target.folder) unzipInto(incoming, target.path) else WholeFile.copy(incoming, target.path)
         }
     }
 
@@ -1413,10 +1467,26 @@ class SaveSync @Inject constructor(
                     throw Occupied(whole)
                 }
             }
-            // Claimed first: cut short, the next sync knows them for this game's.
+            // Each file goes in whole; the set of them is written down first, so one cut short is put back.
+            placements.begin(romId, PlacementLog.Placement(watched.emulator, base, watched.privileged, backup.path, restored.filter { it in there }, restored.filter { it !in there }))
+            val failed = restored.firstOrNull { !files.copy(File(stage, it).path, "$base/$it") }
+            if (failed != null) {
+                undo(backup, restored, there)
+                error("couldn't write $failed")
+            }
+            // Known for this game's before the note of it goes: never in place and unknown.
             claim(romId, watched.emulator, restored, there)
-            restored.forEach { check(files.copy(File(stage, it).path, "$base/$it")) { "couldn't write $it" } }
+            placements.done(romId)
             stage.deleteRecursively()
+        }
+
+        /** A write failed (storage full): the files before it go back at once, or at the next sync. */
+        private fun undo(backup: File, restored: List<String>, there: Set<String>) {
+            val back = restored.all {
+                if (it in there) files.copy(File(backup, it).path, "$base/$it")
+                else { files.deleteRecursively("$base/$it"); true }
+            }
+            if (back) placements.done(romId)
         }
 
         /** Throws [Taken], with the folders [made] for the restore gone again, when one of [paths] is another game's. */
@@ -1424,6 +1494,11 @@ class SaveSync @Inject constructor(
             val owner = paths.firstNotNullOfOrNull { otherOwner(romId, watched.emulator, it, there) } ?: return
             made.forEach { it.deleteRecursively() }
             throw Taken("its save uses the same file as ${owner.name}'s, which stays as it is")
+        }
+
+        override fun refusal(incoming: File, fileName: String): String? = when {
+            !fileName.endsWith(".zip") -> "RomM's newest save isn't the kind its name says".takeIf { SaveHash.isZip(incoming) }
+            else -> "RomM's newest save isn't a zip of the game's files".takeUnless { SaveHash.zipHoldsFiles(incoming) }
         }
 
         override suspend fun adopt(paths: List<String>): LocalSave? {
@@ -1497,7 +1572,8 @@ class SaveSync @Inject constructor(
             fun read(target: SaveTarget, cache: File): LocalSave? {
                 val path = target.path
                 if (!target.folder) {
-                    if (!path.isFile) return null
+                    // An empty file is what a battery gone flat can leave: no save, never a newer one.
+                    if (!path.isFile || path.length() == 0L) return null
                     // A copy: what is sent is what was hashed, though the game saves again meanwhile.
                     val changed = path.lastModified()
                     val copy = path.copyTo(toSend(cache), overwrite = true)

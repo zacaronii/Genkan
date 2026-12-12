@@ -164,12 +164,21 @@ class SaveStates(private val dir: File, private val core: String) {
      */
     fun peek(slot: Int): Read = open(slot) { _, _, _ -> Read.Present(file(slot).lastModified()) }
 
+    /** Why [file] (one just downloaded) can't be one of this core's states, from its header; null when it can. */
+    fun problemWith(file: File): String? = when (val read = openFile(file) { _, _, _ -> Read.Present(file.lastModified()) }) {
+        is Read.Unreadable -> read.reason
+        is Read.OtherCore -> "it's another core's (${read.core})"
+        Read.Empty -> "it's empty"
+        else -> null
+    }
+
     /**
      * Opens [slot]'s file, reads and checks its header line, and hands [body] the stream just after
      * it, the uncompressed size (-1 when unknown) and the header's length with its newline.
      */
-    private inline fun open(slot: Int, body: (java.io.InputStream, Long, Int) -> Read): Read {
-        val file = file(slot)
+    private inline fun open(slot: Int, body: (java.io.InputStream, Long, Int) -> Read): Read = openFile(file(slot), body)
+
+    private inline fun openFile(file: File, body: (java.io.InputStream, Long, Int) -> Read): Read {
         if (!file.isFile) return Read.Empty
         return try {
             GZIPInputStream(file.inputStream().buffered(BUFFER), BUFFER).use { input ->
