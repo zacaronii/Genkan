@@ -994,11 +994,13 @@ class LibraryViewModel @Inject constructor(
             }
             var launched = false
             try {
-                // Pull a newer save from RomM first; a slow or absent server never holds the game up.
                 show("Checking ${game.name}'s save…")
+                // What the save folders hold before the play: noted whether RomM answers or not.
+                runCatching { withTimeoutOrNull(SNAPSHOT_TIMEOUT_MS) { saveSync.beforeLaunch(game.id, game.platformSlug) } }
+                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                // Pull a newer save from RomM first; a slow or absent server never holds the game up.
                 withTimeoutOrNull(SAVE_SYNC_TIMEOUT_MS) {
                     saveSync.sync(game.id)
-                    saveSync.beforeLaunch(game.id, game.platformSlug)
                     if (game.platformSlug == "psp") ppssppText.beforeLaunch()
                     if (game.platformSlug == "3ds") azaharText.beforeLaunch()
                 }
@@ -1154,6 +1156,7 @@ class LibraryViewModel @Inject constructor(
         /** How long the focus rests before the artwork warmer stops looking ahead. */
         const val WARM_REST_MS = 250L
         const val SAVE_SYNC_TIMEOUT_MS = 15_000L
+        const val SNAPSHOT_TIMEOUT_MS = 5_000L
         /** The longest the bottom screen waits on the reader for a started game to take the top screen. */
         const val LAUNCHING_HOLD_MS = 5_000L
         /** The longest the animation's last frame waits for a started game's window. */

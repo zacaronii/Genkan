@@ -14,6 +14,9 @@ data class SyncScope(val test: Boolean) {
     /** The save's emulator folder in RomM. */
     fun emulator(real: String): String = if (test) TEST else real
 
+    /** The id [romId]'s conflict is kept under: a test play's is never the real game's. */
+    fun ledgerId(romId: Long): Long = if (test) -romId else romId
+
     /** The slot the save pairs on. */
     val slot: String get() = if (test) TEST else SaveSync.SLOT
 
@@ -48,6 +51,15 @@ class SyncLedger(private val file: File) {
         val all = it.optJSONObject(CONFLICTS) ?: JSONObject()
         if (at == null) all.remove(romId.toString()) else all.put(romId.toString(), at)
         it.put(CONFLICTS, all)
+        // Settled: the next conflict archives afresh.
+        if (at == null) it.optJSONObject(ARCHIVED)?.remove(romId.toString())
+    }
+
+    /** The hash of the device's save last archived in RomM for [romId]'s open conflict, or null. */
+    @Synchronized fun archived(romId: Long): String? = read().optJSONObject(ARCHIVED)?.optString(romId.toString())?.takeIf { it.isNotEmpty() }
+
+    @Synchronized fun setArchived(romId: Long, hash: String) = edit {
+        it.put(ARCHIVED, (it.optJSONObject(ARCHIVED) ?: JSONObject()).put(romId.toString(), hash))
     }
 
     @Synchronized fun stateMark(romId: Long): StateMark? =
@@ -82,6 +94,7 @@ class SyncLedger(private val file: File) {
         private const val PENDING = "pending"
         private const val CONFLICTS = "conflicts"
         private const val STATES = "states"
+        private const val ARCHIVED = "archived"
     }
 }
 

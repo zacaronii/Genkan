@@ -5,6 +5,7 @@ import androidx.room.Entity
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import java.io.File
 
 /**
  * A file in an emulator's shared save folder (a DuckStation memory card, a Dolphin GCI) known to
@@ -93,4 +94,38 @@ object SaveSnapshot {
     fun changed(before: Map<String, Entry>, after: Map<String, Entry>): List<String> =
         after.values.filter { now -> before[now.path].let { it == null || it.size != now.size || it.modified != now.modified } }
             .map { it.path }.sorted()
+}
+
+/**
+ * What a watched emulator's save folders held when each game started ([Snapshot]), one small file
+ * a game under [dir]: Android may end the launcher while the game plays, and what the play made
+ * must still be told apart once it's over.
+ */
+class SnapshotStore(private val dir: File) {
+    data class Snapshot(val base: String, val entries: Map<String, SaveSnapshot.Entry>)
+
+    @Synchronized
+    fun put(romId: Long, snapshot: Snapshot) {
+        dir.mkdirs()
+        val part = File(dir, "$romId.part")
+        part.writeText((listOf(snapshot.base) + snapshot.entries.values.map { "${it.path}\t${it.size}\t${it.modified}" }).joinToString("\n"))
+        if (!part.renameTo(file(romId))) part.delete()
+    }
+
+    @Synchronized
+    fun get(romId: Long): Snapshot? {
+        val lines = runCatching { file(romId).readLines() }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
+        return Snapshot(lines.first(), SaveSnapshot.parse(lines.drop(1).toTypedArray()))
+    }
+
+    @Synchronized
+    fun forget(romId: Long) {
+        file(romId).delete()
+    }
+
+    private fun file(romId: Long) = File(dir, "$romId.txt")
+
+    companion object {
+        const val FOLDER = "save-snapshots"
+    }
 }
