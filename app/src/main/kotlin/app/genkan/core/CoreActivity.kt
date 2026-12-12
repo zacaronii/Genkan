@@ -84,6 +84,8 @@ class CoreActivity : ComponentActivity() {
     /** Select + a button: save states, fast-forward, quit ([PadChords]). */
     private val chords = PadChords()
     private lateinit var states: SaveStates
+    /** Every state taken from the core or given to it goes through here, one in memory at a time. */
+    private val mover by lazy { StateMover(states, { retroView.serializeState() }, { retroView.unserializeState(it) }) }
     /** The slot the state shortcuts save to and load from; [SaveStates.BEFORE_LOAD] undoes a load. */
     private var slot = 1
     private var fastForward = 1
@@ -769,10 +771,7 @@ class CoreActivity : ComponentActivity() {
             if (file.parentFile?.canonicalPath != java.io.File(filesDir, "yomikata-snapshots").canonicalPath) return -1
             if (!gameLoaded()) return -1
             return try {
-                val state = retroView.serializeState()
-                if (state.isEmpty()) return -1
-                java.util.zip.GZIPOutputStream(file.outputStream()).use { it.write(state) }
-                state.size.toLong()
+                mover.keepIn(file).takeIf { it > 0 } ?: -1
             } catch (e: Exception) {
                 Log.w(TAG, "No savestate: $e")
                 file.delete()
@@ -952,15 +951,14 @@ class CoreActivity : ComponentActivity() {
                 Log.i(TAG, "A short play from the start (${played / 1000} s): the kept resume states stay")
                 return@withLock
             }
-            val state = retroView.serializeState()
-            if (state.isEmpty()) {
+            val size = mover.keep(SaveStates.RESUME, rotate = keep == Resume.Keep.ROTATE)
+            if (size == 0) {
                 Log.i(TAG, "${core.displayName} gave no state: no resume state kept")
             } else {
-                states.write(SaveStates.RESUME, state, rotate = keep == Resume.Keep.ROTATE)
                 keptThisPlay = true
                 // The screen as it was left, for the Load page and the Continue question.
                 keepSlotPicture(SaveStates.RESUME)
-                Log.i(TAG, "Resume state kept (${state.size} bytes, $keep)")
+                Log.i(TAG, "Resume state kept ($size bytes, $keep)")
             }
         } catch (e: Exception) {
             Log.w(TAG, "Resume state not kept, the one before stays: $e")
@@ -1145,21 +1143,20 @@ class CoreActivity : ComponentActivity() {
             return
         }
         stateWork = lifecycleScope.launch(Dispatchers.IO) {
-            val note = when (val read = states.read(SaveStates.RESUME)) {
-                is SaveStates.Read.State ->
-                    if (retroView.unserializeState(read.bytes)) {
-                        saver.stateLoaded()
-                        scriptStateLoaded = true
-                        continuedThisPlay = true
-                        "Continued from ${clock(read.savedAt)}"
-                    } else {
-                        "Couldn't continue: ${core.displayName} refused the state"
-                    }
-                SaveStates.Read.Empty -> "Couldn't continue: the state is gone"
-                is SaveStates.Read.OtherCore -> "Couldn't continue: it was saved by another core (${read.core})"
-                is SaveStates.Read.Unreadable -> "Couldn't continue: ${read.reason}"
-                // read() never gives a header alone.
-                is SaveStates.Read.Present -> "Couldn't continue"
+            val note = when (val loaded = mover.hand(SaveStates.RESUME)) {
+                is StateMover.Loaded.Done -> {
+                    saver.stateLoaded()
+                    scriptStateLoaded = true
+                    continuedThisPlay = true
+                    "Continued from ${clock(loaded.savedAt)}"
+                }
+                is StateMover.Loaded.Refused -> "Couldn't continue: ${core.displayName} refused the state"
+                is StateMover.Loaded.NotRead -> when (val read = loaded.read) {
+                    SaveStates.Read.Empty -> "Couldn't continue: the state is gone"
+                    is SaveStates.Read.OtherCore -> "Couldn't continue: it was saved by another core (${read.core})"
+                    is SaveStates.Read.Unreadable -> "Couldn't continue: ${read.reason}"
+                    else -> "Couldn't continue"
+                }
             }
             resumeAsking = false
             Log.i(TAG, "Resume: $note")
@@ -1563,9 +1560,7 @@ class CoreActivity : ComponentActivity() {
         }
         var saved = false
         val note = try {
-            val state = retroView.serializeState()
-            if (state.isEmpty()) "${core.displayName} can't save its state" else {
-                states.write(slot, state)
+            if (mover.keep(slot) == 0) "${core.displayName} can't save its state" else {
                 saved = true
                 "Saved to slot $slot · ${clock(System.currentTimeMillis())}"
             }
@@ -1610,31 +1605,23 @@ class CoreActivity : ComponentActivity() {
             is SaveStates.Read.Unreadable -> "Couldn't load $name: ${peeked.reason}"
             else -> {
                 save()
-                // The state the game is in is written and let go before the slot's is read: one
-                // state in memory at a time (a Wii's at 2x is over 100 MB). A refused load goes
-                // back from the file.
-                val keptBefore = slot != SaveStates.BEFORE_LOAD && run {
-                    val before = retroView.serializeState()
-                    before.isNotEmpty() && runCatching { states.write(SaveStates.BEFORE_LOAD, before) }.isSuccess
-                }
-                when (val read = states.read(slot)) {
-                    is SaveStates.Read.State ->
-                        if (retroView.unserializeState(read.bytes)) {
-                            saver.stateLoaded()
-                            // Where it was left, loaded from the menu: this play carries on from it.
-                            if (slot == SaveStates.RESUME) continuedThisPlay = true
-                            // The script forgets what it believed was on screen before its next frame.
-                            scriptStateLoaded = true
-                            "Loaded $name · saved ${clock(read.savedAt)}"
-                        } else {
-                            // A core that refuses a state may have read part of it: the game goes back to where it was.
-                            if (keptBefore) (states.read(SaveStates.BEFORE_LOAD) as? SaveStates.Read.State)?.let {
-                                if (retroView.unserializeState(it.bytes)) scriptStateLoaded = true
-                            }
-                            "Couldn't load $name: ${core.displayName} refused it"
-                        }
-                    is SaveStates.Read.Unreadable -> "Couldn't load $name: ${read.reason}"
-                    else -> "Couldn't load $name"
+                when (val loaded = mover.load(slot)) {
+                    is StateMover.Loaded.Done -> {
+                        saver.stateLoaded()
+                        // Where it was left, loaded from the menu: this play carries on from it.
+                        if (slot == SaveStates.RESUME) continuedThisPlay = true
+                        // The script forgets what it believed was on screen before its next frame.
+                        scriptStateLoaded = true
+                        "Loaded $name · saved ${clock(loaded.savedAt)}"
+                    }
+                    is StateMover.Loaded.Refused -> {
+                        if (loaded.back) scriptStateLoaded = true
+                        "Couldn't load $name: ${core.displayName} refused it"
+                    }
+                    is StateMover.Loaded.NotRead -> when (val read = loaded.read) {
+                        is SaveStates.Read.Unreadable -> "Couldn't load $name: ${read.reason}"
+                        else -> "Couldn't load $name"
+                    }
                 }
             }
         }
