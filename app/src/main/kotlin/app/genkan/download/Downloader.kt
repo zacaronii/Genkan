@@ -4,6 +4,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -11,12 +12,17 @@ import java.io.IOException
 /**
  * Streams one URL to a file, resuming from `<file>.part` with a Range request. The file only
  * gets its real name once the byte count matches, so a half-written game never looks installed.
+ *
+ * What a `.part` is the start of is kept beside it, in `<file>.from.part`: the server's own mark
+ * for that version of the file. It goes back as If-Range, so the server only sends the rest while
+ * it still has the same file, and the whole of it otherwise. A `.part` without one is started over.
  */
 class Downloader(private val client: OkHttpClient) {
 
     /**
      * [onBytes] gets the bytes written so far for this file, including bytes resumed from an
-     * earlier attempt. Throws on HTTP errors, short bodies and cancellation; the .part survives.
+     * earlier attempt. Throws on HTTP errors, short bodies and cancellation; the .part survives a
+     * body that was cut off, not one that ended at the wrong size.
      */
     suspend fun download(
         url: String,
@@ -29,58 +35,130 @@ class Downloader(private val client: OkHttpClient) {
             onBytes(target.length()); return
         }
         target.parentFile?.mkdirs()
-        val part = File(target.parentFile, target.name + PART_SUFFIX)
-        val resumeFrom = if (part.exists()) part.length() else 0L
-
-        val request = Request.Builder().url(url)
-            .header("Accept-Encoding", "identity")
-            .apply { if (token != null) header("Authorization", "Bearer $token") }
-            .apply { if (resumeFrom > 0) header("Range", "bytes=$resumeFrom-") }
-            .build()
-
-        client.newCall(request).execute().use { response ->
-            if (response.code == 416 && expectedBytes != null && resumeFrom == expectedBytes) {
-                finish(part, target); onBytes(resumeFrom); return
-            }
-            if (response.code == 401) throw app.genkan.romm.RomMUnauthorizedException()
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code} for ${target.name}")
-            // 206 continues the part file; a 200 means the server ignored the range, so start over.
-            val append = response.code == 206 && resumeFrom > 0
-            var written = if (append) resumeFrom else 0L
-            onBytes(written)
-            FileOutputStream(part, append).use { out ->
-                response.body.byteStream().use { input ->
-                    val buffer = ByteArray(BUFFER_BYTES)
-                    var sinceReport = 0L
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        out.write(buffer, 0, read)
-                        written += read
-                        sinceReport += read
-                        if (sinceReport >= REPORT_EVERY_BYTES) {
-                            onBytes(written); sinceReport = 0
-                        }
-                    }
-                }
-            }
-            if (expectedBytes != null && written != expectedBytes) {
-                throw IOException("${target.name}: got $written of $expectedBytes bytes")
-            }
-            finish(part, target)
-            onBytes(written)
+        val part = partOf(target)
+        val from = markOf(target)
+        val mark = from.takeIf { it.exists() }?.readText()?.takeIf { it.isNotBlank() }
+        val have = part.length()
+        val resumable = have > 0 && mark != null && (expectedBytes == null || have <= expectedBytes)
+        if (resumable && resume(url, token, target, expectedBytes, have, mark!!, onBytes)) return
+        part.delete()
+        from.delete()
+        client.newCall(request(url, token).build()).execute().use { response ->
+            requireSuccess(response, target)
+            receive(response, target, 0, expectedBytes, onBytes)
         }
     }
 
-    private fun finish(part: File, target: File) {
+    /** Asks for the rest of the .part. False when it can't be continued and has to start over. */
+    private suspend fun resume(
+        url: String,
+        token: String?,
+        target: File,
+        expectedBytes: Long?,
+        have: Long,
+        mark: String,
+        onBytes: suspend (Long) -> Unit,
+    ): Boolean {
+        val request = request(url, token).header("Range", "bytes=$have-").header("If-Range", mark).build()
+        client.newCall(request).execute().use { response ->
+            if (response.code == 416) {
+                // Nothing after what is here: either all of it is, or the file became smaller.
+                if (have != expectedBytes) return false
+                finish(target)
+                onBytes(have)
+                return true
+            }
+            requireSuccess(response, target)
+            if (response.code == 206 && !continues(response, have, expectedBytes)) return false
+            // Anything but a 206 is the whole file again: another version, or a server without ranges.
+            receive(response, target, if (response.code == 206) have else 0, expectedBytes, onBytes)
+            return true
+        }
+    }
+
+    /** Whether a 206 starts where the .part ends, in a file of the size expected. */
+    private fun continues(response: Response, have: Long, expectedBytes: Long?): Boolean {
+        val range = CONTENT_RANGE.find(response.header("Content-Range").orEmpty()) ?: return false
+        val (start, total) = range.destructured
+        return start.toLongOrNull() == have && (expectedBytes == null || total == "*" || total.toLongOrNull() == expectedBytes)
+    }
+
+    private suspend fun receive(
+        response: Response,
+        target: File,
+        startAt: Long,
+        expectedBytes: Long?,
+        onBytes: suspend (Long) -> Unit,
+    ) {
+        val part = partOf(target)
+        if (startAt == 0L) {
+            // The old bytes go before the new mark is written, so a mark never vouches for them.
+            part.delete()
+            markOf(target).delete()
+            markIn(response)?.let { markOf(target).writeText(it) }
+        }
+        var written = startAt
+        onBytes(written)
+        FileOutputStream(part, startAt > 0).use { out ->
+            response.body.byteStream().use { input ->
+                val buffer = ByteArray(BUFFER_BYTES)
+                var sinceReport = 0L
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    out.write(buffer, 0, read)
+                    written += read
+                    sinceReport += read
+                    if (sinceReport >= REPORT_EVERY_BYTES) {
+                        onBytes(written); sinceReport = 0
+                    }
+                }
+            }
+        }
+        if (expectedBytes != null && written != expectedBytes) {
+            // A body cut off halfway throws in read(). This one was whole and isn't the file.
+            discard(target)
+            throw IOException("${target.name}: got $written of $expectedBytes bytes")
+        }
+        finish(target)
+        onBytes(written)
+    }
+
+    private fun request(url: String, token: String?) = Request.Builder().url(url)
+        .header("Accept-Encoding", "identity")
+        .apply { if (token != null) header("Authorization", "Bearer $token") }
+
+    private fun requireSuccess(response: Response, target: File) {
+        if (response.code == 401) throw app.genkan.romm.RomMUnauthorizedException()
+        if (!response.isSuccessful) throw IOException("HTTP ${response.code} for ${target.name}")
+    }
+
+    /** What the server calls this version of the file. If-Range doesn't take a weak ETag. */
+    private fun markIn(response: Response): String? =
+        response.header("ETag")?.takeIf { it.startsWith('"') } ?: response.header("Last-Modified")
+
+    private fun finish(target: File) {
+        val part = partOf(target)
         if (target.exists()) target.delete()
         if (!part.renameTo(target)) throw IOException("Could not move ${part.name} into place")
+        markOf(target).delete()
     }
 
     companion object {
-        const val PART_SUFFIX = ".part"
+        private const val PART_SUFFIX = ".part"
+        private const val MARK_SUFFIX = ".from.part"
         private const val BUFFER_BYTES = 256 * 1024
         private const val REPORT_EVERY_BYTES = 4L * 1024 * 1024
+        private val CONTENT_RANGE = Regex("""^bytes (\d+)-\d+/(\d+|\*)$""")
+
+        private fun partOf(target: File) = File(target.parentFile, target.name + PART_SUFFIX)
+        private fun markOf(target: File) = File(target.parentFile, target.name + MARK_SUFFIX)
+
+        /** Removes what an unfinished download of [target] left. */
+        fun discard(target: File) {
+            partOf(target).delete()
+            markOf(target).delete()
+        }
     }
 }

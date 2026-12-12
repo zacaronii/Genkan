@@ -194,7 +194,7 @@ class DownloadQueue @Inject constructor(
     private suspend fun removeFiles(path: File, partsOnly: Boolean) = withContext(Dispatchers.IO) {
         coroutineScope {
             if (!partsOnly) path.deleteRecursively()
-            File(path.parentFile, path.name + Downloader.PART_SUFFIX).delete()
+            Downloader.discard(path)
         }
     }
 

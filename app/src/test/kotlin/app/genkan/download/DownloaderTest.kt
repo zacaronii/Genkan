@@ -3,6 +3,7 @@ package app.genkan.download
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.SocketEffect
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -28,6 +29,7 @@ class DownloaderTest {
 
     private fun target() = File(tmp.root, "ps1/Game (USA).chd")
     private fun part() = File(tmp.root, "ps1/Game (USA).chd.part")
+    private fun mark() = File(tmp.root, "ps1/Game (USA).chd.from.part")
 
     @Test
     fun `a fresh download lands under its real name with the token sent`() = runBlocking {
@@ -40,35 +42,154 @@ class DownloaderTest {
         assertNull(request.headers["Range"])
     }
 
-    @Test
-    fun `an interrupted download resumes from the part file`() = runBlocking {
+    /** Leaves what a download that stopped after [text] leaves, of the version [mark] names. */
+    private fun interrupted(text: String, mark: String?) {
         part().parentFile!!.mkdirs()
-        part().writeText(payload.take(400))
-        server.enqueue(MockResponse.Builder().code(206).body(payload.drop(400)).build())
+        part().writeText(text)
+        if (mark != null) mark().writeText(mark)
+    }
+
+    private fun whole(body: String, etag: String? = "\"v1\"") = MockResponse.Builder().code(200).body(body)
+        .apply { if (etag != null) setHeader("ETag", etag) }.build()
+
+    private fun rest(body: String, range: String) = MockResponse.Builder().code(206).body(body)
+        .setHeader("ETag", "\"v1\"").setHeader("Content-Range", range).build()
+
+    private fun download(onBytes: (Long) -> Unit = {}) = runBlocking {
+        runCatching { downloader.download(server.url("/f").toString(), null, target(), 1000) { onBytes(it) } }
+    }
+
+    private fun assertNothingLeft() {
+        assertFalse(part().exists())
+        assertFalse(mark().exists())
+    }
+
+    @Test
+    fun `an interrupted download resumes from the part file`() {
+        interrupted(payload.take(400), "\"v1\"")
+        server.enqueue(rest(payload.drop(400), "bytes 400-999/1000"))
         val reported = mutableListOf<Long>()
-        downloader.download(server.url("/f").toString(), null, target(), 1000) { reported += it }
-        assertEquals("bytes=400-", server.takeRequest().headers["Range"])
+        download { reported += it }.getOrThrow()
+        val request = server.takeRequest()
+        assertEquals("bytes=400-", request.headers["Range"])
+        assertEquals("\"v1\"", request.headers["If-Range"])
         assertEquals(payload, target().readText())
         assertEquals(400L, reported.first())
         assertEquals(1000L, reported.last())
+        assertNothingLeft()
     }
 
     @Test
-    fun `a server that ignores the range restarts the file from zero`() = runBlocking {
-        part().parentFile!!.mkdirs()
-        part().writeText("garbage!")
-        server.enqueue(MockResponse.Builder().code(200).body(payload).build())
-        downloader.download(server.url("/f").toString(), null, target(), 1000) {}
+    fun `a server that ignores the range restarts the file from zero`() {
+        interrupted("garbage!", "\"v1\"")
+        server.enqueue(whole(payload))
+        download().getOrThrow()
         assertEquals(payload, target().readText())
     }
 
     @Test
-    fun `a short body fails and keeps the part file for the next try`() = runBlocking {
-        server.enqueue(MockResponse.Builder().code(200).body(payload.take(600)).build())
-        val failure = runCatching { downloader.download(server.url("/f").toString(), null, target(), 1000) {} }
-        assertTrue(failure.exceptionOrNull() is IOException)
+    fun `a body cut off halfway keeps the part file, and the next try goes on from it`() {
+        server.enqueue(
+            MockResponse.Builder().code(200).body(payload.take(600)).setHeader("Content-Length", "1000")
+                .setHeader("ETag", "\"v1\"").onResponseEnd(SocketEffect.ShutdownConnection).build()
+        )
+        assertTrue(download().exceptionOrNull() is IOException)
         assertFalse(target().exists())
-        assertEquals(600L, part().length())
+        assertEquals(payload.take(600), part().readText())
+
+        server.enqueue(rest(payload.drop(600), "bytes 600-999/1000"))
+        download().getOrThrow()
+        server.takeRequest()
+        val second = server.takeRequest()
+        assertEquals("bytes=600-", second.headers["Range"])
+        assertEquals("\"v1\"", second.headers["If-Range"])
+        assertEquals(payload, target().readText())
+        assertNothingLeft()
+    }
+
+    @Test
+    fun `a whole answer of the wrong size, like a login page, leaves nothing to go on from`() {
+        server.enqueue(whole("<html>Sign in</html>"))
+        assertTrue(download().exceptionOrNull() is IOException)
+        assertFalse(target().exists())
+        assertNothingLeft()
+
+        server.enqueue(whole(payload))
+        download().getOrThrow()
+        server.takeRequest()
+        assertNull(server.takeRequest().headers["Range"])
+        assertEquals(payload, target().readText())
+    }
+
+    @Test
+    fun `a part file nobody can say the version of is started over`() {
+        interrupted("x".repeat(400), null)
+        server.enqueue(whole(payload))
+        download().getOrThrow()
+        assertNull(server.takeRequest().headers["Range"])
+        assertEquals(payload, target().readText())
+    }
+
+    @Test
+    fun `a file replaced since the interruption comes whole, under its new mark`() {
+        interrupted("x".repeat(400), "\"v0\"")
+        server.enqueue(
+            MockResponse.Builder().code(200).body(payload.take(300)).setHeader("Content-Length", "1000")
+                .setHeader("ETag", "\"v1\"").onResponseEnd(SocketEffect.ShutdownConnection).build()
+        )
+        assertTrue(download().isFailure)
+        assertEquals(payload.take(300), part().readText())
+        assertEquals("\"v1\"", mark().readText())
+    }
+
+    @Test
+    fun `a rest that starts elsewhere or belongs to a file of another size is not added`() {
+        for (range in listOf("bytes 300-999/1000", "bytes 400-999/2000", "")) {
+            target().delete()
+            interrupted(payload.take(400), "\"v1\"")
+            server.enqueue(rest("y".repeat(600), range))
+            server.enqueue(whole(payload))
+            download().getOrThrow()
+            assertEquals(range, payload, target().readText())
+            assertNothingLeft()
+        }
+    }
+
+    @Test
+    fun `a part file longer than the game is started over`() {
+        interrupted("x".repeat(1200), "\"v1\"")
+        server.enqueue(whole(payload))
+        download().getOrThrow()
+        assertNull(server.takeRequest().headers["Range"])
+        assertEquals(payload, target().readText())
+    }
+
+    @Test
+    fun `nothing left to send means done only when the size is right`() {
+        interrupted(payload, "\"v1\"")
+        server.enqueue(MockResponse.Builder().code(416).build())
+        download().getOrThrow()
+        assertEquals(payload, target().readText())
+        assertNothingLeft()
+
+        target().delete()
+        interrupted(payload.take(400), "\"v1\"")
+        server.enqueue(MockResponse.Builder().code(416).build())
+        server.enqueue(whole(payload))
+        download().getOrThrow()
+        assertEquals(payload, target().readText())
+        assertNothingLeft()
+    }
+
+    @Test
+    fun `a weak mark is not used, the date is`() {
+        server.enqueue(
+            MockResponse.Builder().code(200).body(payload.take(600)).setHeader("Content-Length", "1000")
+                .setHeader("ETag", "W/\"v1\"").setHeader("Last-Modified", "Sat, 12 Dec 2026 10:00:00 GMT")
+                .onResponseEnd(SocketEffect.ShutdownConnection).build()
+        )
+        assertTrue(download().isFailure)
+        assertEquals("Sat, 12 Dec 2026 10:00:00 GMT", mark().readText())
     }
 
     @Test
