@@ -43,4 +43,14 @@ class DownloadPathsTest {
         assertTrue(placed.path, placed.path.startsWith("/sdcard/ROMs/ps2/Game/"))
         assertFalse(placed.path.contains("/../"))
     }
+
+    @Test
+    fun `an archive's hash is not the archive's own`() {
+        fun md5(name: String, hash: String?) =
+            DownloadPaths.md5(RomMRomFile(id = 1, romId = 1, fileName = name, filePath = "", fileSizeBytes = 1, fullPath = name, md5Hash = hash))
+        assertEquals("ab", md5("Game.iso", "ab"))
+        assertEquals(null, md5("Game.ZIP", "ab"))
+        assertEquals(null, md5("Game.iso", ""))
+        assertEquals(null, md5("Game.iso", null))
+    }
 }
