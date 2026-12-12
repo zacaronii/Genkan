@@ -8,9 +8,11 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import app.genkan.ServerAddress
 import app.genkan.romm.KeystoreTokenCipher
 import app.genkan.romm.TokenCipher
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,6 +39,9 @@ import javax.inject.Singleton
 /** A Yomikata sample inbox (`yomikata serve`) and the token it expects. */
 data class InboxConfig(val address: String = "", val token: String = "") {
     val configured: Boolean get() = address.isNotBlank() && token.isNotBlank()
+
+    /** False for an address no request can be made to; an empty one is only not set. */
+    val usable: Boolean get() = address.isBlank() || ServerAddress.isUsable(endpoint)
 
     /** A bare host gets https; a full URL is used as written. */
     val endpoint: String get() = endpoint("samples")
@@ -103,13 +108,25 @@ class SampleInbox @Inject constructor(
 
     /**
      * Sends every file that grew since it was last sent; [all] sends them all again. Snapshots
-     * held for an inbox limit go only when [retryHeld] (the Yomikata page's send).
+     * held for an inbox limit go only when [retryHeld] (the Yomikata page's send). Whatever goes
+     * wrong, the files wait and the status says why: this runs on every return Home, so it never throws.
      */
     suspend fun send(all: Boolean = false, retryHeld: Boolean = false) = lock.withLock {
+        try {
+            sendWaiting(all, retryHeld)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.i(TAG, "Samples wait: $e")
+            _status.value = InboxStatus.Unreachable(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    private suspend fun sendWaiting(all: Boolean, retryHeld: Boolean) {
         val config = config.first()
         if (!config.configured) {
             _status.value = InboxStatus.NotSet
-            return@withLock
+            return
         }
         val sent = context.yomikataStore.data.first()
         var files = 0
@@ -118,12 +135,7 @@ class SampleInbox @Inject constructor(
         for ((file, count) in local()) {
             val key = sentKey(file)
             if (!all && (sent[key] ?: 0) >= count) continue
-            val answer = try {
-                post(config, file)
-            } catch (e: IOException) {
-                _status.value = InboxStatus.Unreachable(e.message ?: e.javaClass.simpleName)
-                return@withLock
-            }
+            val answer = post(config, file)
             when (answer.code) {
                 200 -> {
                     files++
@@ -132,7 +144,7 @@ class SampleInbox @Inject constructor(
                 }
                 401 -> {
                     _status.value = InboxStatus.Refused("the inbox didn't accept the token")
-                    return@withLock
+                    return
                 }
                 else -> {
                     // A file the inbox refuses (too large, malformed) is left for the next try; the others go.
@@ -143,12 +155,7 @@ class SampleInbox @Inject constructor(
                 }
             }
         }
-        val sentSnapshots = try {
-            sendSnapshots(config, retryHeld)
-        } catch (e: IOException) {
-            _status.value = InboxStatus.Unreachable(e.message ?: e.javaClass.simpleName)
-            return@withLock
-        } ?: return@withLock
+        val sentSnapshots = sendSnapshots(config, retryHeld) ?: return
         if (!refused && !snapshotHeld) _status.value = if (files > 0 || sentSnapshots > 0) InboxStatus.Sent(files, added, sentSnapshots) else InboxStatus.Idle
         if (files > 0) Log.i(TAG, "Sent $files sample files to the inbox, $added new samples")
     }

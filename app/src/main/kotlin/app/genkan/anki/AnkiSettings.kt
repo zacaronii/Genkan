@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import app.genkan.ServerAddress
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -30,6 +31,9 @@ data class AnkiConfig(
     val audioUrl: String = "",
 ) {
     val configured: Boolean get() = address.isNotBlank()
+
+    /** False for an address no request can be made to; an empty one is only not set. */
+    val usable: Boolean get() = !configured || ServerAddress.isUsable(url)
 
     /**
      * The address as AnkiConnect expects it. A bare host gets http and AnkiConnect's port 8765; a

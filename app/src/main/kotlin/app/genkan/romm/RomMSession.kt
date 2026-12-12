@@ -86,7 +86,7 @@ class RomMSession @Inject constructor(
         loginJob = scope.launch {
             _state.value = RomMState.Connecting
             val baseUrl = RomMApiFactory.normalizeBaseUrl(serverInput)
-            val anonymous = RomMApiFactory.create(baseUrl, null, httpClient)
+            val anonymous = anonymous(baseUrl, serverInput) ?: return@launch
             val capabilities = probe(anonymous) ?: return@launch
             if (!capabilities.supportsDeviceAuth) {
                 fail("RomM ${capabilities.serverVersion} has no device login; use a pairing code")
@@ -132,7 +132,7 @@ class RomMSession @Inject constructor(
         loginJob = scope.launch {
             _state.value = RomMState.Connecting
             val baseUrl = RomMApiFactory.normalizeBaseUrl(serverInput)
-            val anonymous = RomMApiFactory.create(baseUrl, null, httpClient)
+            val anonymous = anonymous(baseUrl, serverInput) ?: return@launch
             val capabilities = probe(anonymous) ?: return@launch
             val response = try {
                 anonymous.exchangePairingCode(RomMPairingExchangeRequest(pairingCode(code)))
@@ -175,6 +175,14 @@ class RomMSession @Inject constructor(
             activate(null)
             _signedOut.emit(Unit)
         }
+    }
+
+    /** RomM's API before sign-in, or null (and the sign-in failed) when [typed] isn't an address. */
+    private fun anonymous(baseUrl: String, typed: String): RomMApi? = try {
+        RomMApiFactory.create(baseUrl, null, httpClient)
+    } catch (e: IllegalArgumentException) {
+        fail("\"${typed.trim()}\" isn't an address Genkan can use")
+        null
     }
 
     private suspend fun probe(anonymous: RomMApi): RomMCapabilities? {

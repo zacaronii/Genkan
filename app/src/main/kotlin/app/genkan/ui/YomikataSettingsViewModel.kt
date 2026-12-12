@@ -2,6 +2,7 @@ package app.genkan.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.genkan.ServerAddress
 import app.genkan.core.PlayerSettings
 import app.genkan.memory.InboxConfig
 import app.genkan.memory.SampleInbox
@@ -62,6 +63,10 @@ class YomikataSettingsViewModel @Inject constructor(
     /** Saves the form, asks the inbox what it holds, then sends anything new. */
     fun saveAndTest() {
         val config = _form.value
+        if (!config.usable) {
+            _check.value = ServerAddress.refusal(config.address)
+            return
+        }
         viewModelScope.launch {
             inbox.save(config)
             if (!config.configured) {
