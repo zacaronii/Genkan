@@ -8,7 +8,11 @@ import okhttp3.Response
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.security.MessageDigest
+
+/** The storage filled up while a file was written; nothing of that file is left. */
+class StorageFull(cause: IOException) : IOException("Not enough free space", cause)
 
 /**
  * Streams one URL to a file, resuming from `<file>.part` with a Range request. The file only
@@ -19,12 +23,16 @@ import java.security.MessageDigest
  * it still has the same file, and the whole of it otherwise. A `.part` without one is started over.
  * A file put together from two tries is also held against its MD5, where that is known.
  */
-class Downloader(private val client: OkHttpClient) {
+class Downloader(
+    private val client: OkHttpClient,
+    private val open: (File, Boolean) -> OutputStream = { file, append -> FileOutputStream(file, append) },
+) {
 
     /**
      * [onBytes] gets the bytes written so far for this file, including bytes resumed from an
      * earlier attempt. Throws on HTTP errors, short bodies and cancellation; the .part survives a
-     * body that was cut off, not one that ended at the wrong size. [md5] only decides whether a
+     * body that was cut off, not one that ended at the wrong size, nor a full storage
+     * ([StorageFull]): what's left of that is needed by everything else. [md5] only decides whether a
      * resumed file is kept or fetched again whole; a file that came in one go is taken as it is,
      * so a server whose hash is out of date costs a second download and not the game.
      */
@@ -34,6 +42,21 @@ class Downloader(private val client: OkHttpClient) {
         target: File,
         expectedBytes: Long?,
         md5: String? = null,
+        onBytes: suspend (Long) -> Unit,
+    ) = try {
+        fetch(url, token, target, expectedBytes, md5, onBytes)
+    } catch (e: IOException) {
+        if (!isStorageFull(e)) throw e
+        discard(target)
+        throw StorageFull(e)
+    }
+
+    private suspend fun fetch(
+        url: String,
+        token: String?,
+        target: File,
+        expectedBytes: Long?,
+        md5: String?,
         onBytes: suspend (Long) -> Unit,
     ) {
         if (target.exists() && (expectedBytes == null || target.length() == expectedBytes)) {
@@ -109,7 +132,7 @@ class Downloader(private val client: OkHttpClient) {
         }
         var written = startAt
         onBytes(written)
-        FileOutputStream(part, startAt > 0).use { out ->
+        open(part, startAt > 0).use { out ->
             response.body.byteStream().use { input ->
                 val buffer = ByteArray(BUFFER_BYTES)
                 var sinceReport = 0L
@@ -178,6 +201,12 @@ class Downloader(private val client: OkHttpClient) {
 
         private fun partOf(target: File) = File(target.parentFile, target.name + PART_SUFFIX)
         private fun markOf(target: File) = File(target.parentFile, target.name + MARK_SUFFIX)
+
+        /** Android says ENOSPC, and the same in words. */
+        private fun isStorageFull(e: IOException) = e.message.orEmpty().let { "ENOSPC" in it || "No space left" in it }
+
+        /** What is here of [target] already, whole or in part. */
+        fun bytesHere(target: File): Long = if (target.exists()) target.length() else partOf(target).length()
 
         /** Removes what an unfinished download of [target] left. */
         fun discard(target: File) {

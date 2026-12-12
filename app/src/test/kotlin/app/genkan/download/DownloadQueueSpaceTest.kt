@@ -1,0 +1,134 @@
+package app.genkan.download
+
+import android.app.Application
+import android.database.sqlite.SQLiteFullException
+import app.genkan.library.GameEntity
+import app.genkan.romm.RomMAccount
+import app.genkan.romm.RomMApiFactory
+import app.genkan.romm.RomMSession
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+/** The queue on a storage with little or nothing left. */
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
+class DownloadQueueSpaceTest {
+    private val server = MockWebServer()
+    private val fetched = mutableListOf<String>()
+    /** The database of a full storage: every write fails while it's [full]. */
+    private var full = false
+    private val kept = FakeDownloadDao()
+    private val dao = object : DownloadDao by kept {
+        private fun write() { if (full) throw SQLiteFullException("database or disk is full") }
+        override suspend fun setState(romId: Long, state: DownloadState, error: String?) { write(); kept.setState(romId, state, error) }
+        override suspend fun progress(romId: Long, done: Long, total: Long) { write(); kept.progress(romId, done, total) }
+        override suspend fun requeueInterrupted() { write(); kept.requeueInterrupted() }
+    }
+    private lateinit var queue: DownloadQueue
+
+    @Before
+    fun start() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.url.encodedPath
+                if ("/content/" !in path) {
+                    val id = path.substringAfterLast('/')
+                    return MockResponse.Builder().body("""{"id":$id,"platform_id":3,"platform_slug":"psp","name":"Game $id","fs_name":"$id.iso","fs_size_bytes":3}""").build()
+                }
+                synchronized(fetched) { fetched += path }
+                return MockResponse.Builder().body("abc").build()
+            }
+        }
+        server.start()
+        val account = RomMAccount(server.url("/").toString(), "token", "device", 1, "tester", "4.0.0")
+        val api = RomMApiFactory.create(account.baseUrl, account.token, OkHttpClient())
+        val session = mockk<RomMSession> { every { currentAccount() } returns account; every { api() } returns api }
+        queue = DownloadQueue({}, dao, session, OkHttpClient(), app.genkan.core.UnpackedGames(File("build/unpacked-test")))
+        queue.root.deleteRecursively()
+    }
+
+    @After
+    fun stop() {
+        queue.root.deleteRecursively()
+        server.close()
+    }
+
+    private fun game(id: Long) = GameEntity(
+        id = id, platformId = 3, platformSlug = "psp", name = "Game $id", sortTitle = "game $id",
+        fsName = "$id.iso", fsSizeBytes = 3, coverPath = null, hasMultipleFiles = false,
+    )
+
+    private fun run() = runBlocking { withTimeout(10_000) { queue.runQueue {} } }
+
+    @Test
+    fun `a game there's no room for isn't begun, and says what it needs`() = runBlocking {
+        queue.freeSpace = { DownloadQueue.SPACE_MARGIN_BYTES + 2 }
+        queue.enqueue(game(1)).join()
+        run()
+        val row = dao.get(1)!!
+        assertEquals(DownloadState.FAILED, row.state)
+        assertEquals("Not enough free space: needs 256 MB, 256 MB free", row.error)
+        assertTrue(fetched.isEmpty())
+        // One byte more and it fits.
+        queue.freeSpace = { DownloadQueue.SPACE_MARGIN_BYTES + 3 }
+        queue.enqueue(game(1)).join()
+        run()
+        assertEquals(DownloadState.INSTALLED, dao.get(1)!!.state)
+    }
+
+    @Test
+    fun `what is here of a game needs no room again`() = runBlocking {
+        queue.enqueue(game(1)).join()
+        File(dao.get(1)!!.path).apply { parentFile!!.mkdirs() }.writeText("abc")
+        queue.freeSpace = { 0 }
+        run()
+        assertEquals(DownloadState.INSTALLED, dao.get(1)!!.state)
+    }
+
+    @Test
+    fun `a database that can't be written to stops the queue, not Genkan, until it's asked again`() = runBlocking {
+        queue.enqueue(game(1)).join()
+        queue.enqueue(game(2)).join()
+        full = true
+        run()
+        assertFalse("the service may stop", queue.hasWork())
+        assertEquals(DownloadState.QUEUED, dao.get(1)!!.state)
+        // Space again, and Genkan comes to the front.
+        full = false
+        queue.resume().join()
+        assertTrue(queue.hasWork())
+        run()
+        assertEquals(listOf(DownloadState.INSTALLED, DownloadState.INSTALLED), listOf(dao.get(1)!!.state, dao.get(2)!!.state))
+    }
+
+    @Test
+    fun `nor does one that fills up in the middle of a download`() = runBlocking {
+        queue.enqueue(game(1)).join()
+        queue.freeSpace = { full = true; Long.MAX_VALUE }
+        run()
+        assertFalse(queue.hasWork())
+        assertEquals(DownloadState.RUNNING, dao.get(1)!!.state)
+        full = false
+        queue.freeSpace = { Long.MAX_VALUE }
+        queue.resume().join()
+        run()
+        assertEquals(DownloadState.INSTALLED, dao.get(1)!!.state)
+    }
+}

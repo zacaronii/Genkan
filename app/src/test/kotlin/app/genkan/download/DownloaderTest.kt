@@ -254,4 +254,23 @@ class DownloaderTest {
         downloader.download(server.url("/f").toString(), null, target(), 1000) {}
         assertEquals(0, server.requestCount)
     }
+
+    @Test
+    fun `a storage that fills up leaves nothing of the file`() {
+        for (message in listOf("write failed: ENOSPC (No space left on device)", "No space left on device")) {
+            val full = Downloader(OkHttpClient()) { file, append ->
+                object : java.io.FileOutputStream(file, append) {
+                    override fun write(b: ByteArray, off: Int, len: Int) {
+                        super.write(b, off, len / 2)
+                        throw IOException(message)
+                    }
+                }
+            }
+            server.enqueue(whole(payload))
+            val failure = runBlocking { runCatching { full.download(server.url("/f").toString(), null, target(), 1000) {} } }
+            assertTrue("$failure", failure.exceptionOrNull() is StorageFull)
+            assertFalse(target().exists())
+            assertNothingLeft()
+        }
+    }
 }
