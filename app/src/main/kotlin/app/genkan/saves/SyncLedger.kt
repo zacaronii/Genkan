@@ -44,7 +44,8 @@ class SyncLedger(private val file: File) {
         if (old.length() > 0 && old.optInt(VERSION) < 2) edit { it.remove(CONFLICTS) }
     }
 
-    data class StateMark(val serverUpdatedAt: Long, val localModified: Long)
+    /** [own]: the id of the state of this device's in RomM beside the game's own, after both were kept; null while there's one line. */
+    data class StateMark(val serverUpdatedAt: Long, val localModified: Long, val own: Long? = null)
 
     @Synchronized fun pending(): Set<Long> = read().optJSONArray(PENDING).longs()
 
@@ -93,7 +94,8 @@ class SyncLedger(private val file: File) {
     @Synchronized fun setInStep(romId: Long, place: String, now: InStep) = edit {
         val key = key(romId, place)
         it.put(IN_STEP, (it.optJSONObject(IN_STEP) ?: JSONObject()).put(key, JSONArray(listOf(now.mine, now.romm))))
-        it.optJSONObject(STARTED_FROM)?.remove(key)
+        for (notes in listOf(STARTED_FROM, SENT)) it.optJSONObject(notes)?.remove(key)
+        it.optJSONObject(PLAYED_FROM)?.let { from -> if (from.optString(key) != now.mine) from.remove(key) }
         for (list in listOf(STARTED_WITHOUT, PLAYED_BY_ANOTHER)) it.put(list, JSONArray(it.optJSONArray(list).strings() - key))
     }
 
@@ -144,6 +146,24 @@ class SyncLedger(private val file: File) {
         it.put(PLAYED_BY_ANOTHER, JSONArray((it.optJSONArray(PLAYED_BY_ANOTHER).strings() + key(romId, place)).distinct()))
     }
 
+    /** The hash of the save [romId] was last started from at [place]: one that differs from it since was made by playing. */
+    @Synchronized fun playedFrom(romId: Long, place: String): String? =
+        read().optJSONObject(PLAYED_FROM)?.optString(key(romId, place))?.takeIf { it.isNotEmpty() }
+
+    @Synchronized fun setPlayedFrom(romId: Long, place: String, hash: String) = edit {
+        it.put(PLAYED_FROM, (it.optJSONObject(PLAYED_FROM) ?: JSONObject()).put(key(romId, place), hash))
+    }
+
+    /** Whether [hash] was on its way up from [place] since the two were last in step, whatever came of it: RomM may have taken it. */
+    @Synchronized fun sent(romId: Long, place: String, hash: String): Boolean =
+        hash in read().optJSONObject(SENT)?.optJSONArray(key(romId, place)).strings()
+
+    @Synchronized fun addSent(romId: Long, place: String, hash: String) = edit {
+        val all = it.optJSONObject(SENT) ?: JSONObject()
+        val key = key(romId, place)
+        it.put(SENT, all.put(key, JSONArray((all.optJSONArray(key).strings() - hash + hash).takeLast(KEPT_SENT))))
+    }
+
     private fun key(romId: Long, place: String) = "$romId|$place"
 
     /** The hash of the device's save last archived in RomM for [romId]'s open conflict at [place], or null. */
@@ -154,12 +174,12 @@ class SyncLedger(private val file: File) {
     }
 
     @Synchronized fun stateMark(romId: Long): StateMark? =
-        read().optJSONObject(STATES)?.optJSONObject(romId.toString())?.let { StateMark(it.optLong("server"), it.optLong("local")) }
+        read().optJSONObject(STATES)?.optJSONObject(romId.toString())?.let { StateMark(it.optLong("server"), it.optLong("local"), it.optLong("own").takeIf { id -> id != 0L }) }
 
     @Synchronized fun setStateMark(romId: Long, mark: StateMark?) = edit {
         val all = it.optJSONObject(STATES) ?: JSONObject()
         if (mark == null) all.remove(romId.toString())
-        else all.put(romId.toString(), JSONObject().put("server", mark.serverUpdatedAt).put("local", mark.localModified))
+        else all.put(romId.toString(), JSONObject().put("server", mark.serverUpdatedAt).put("local", mark.localModified).putOpt("own", mark.own))
         it.put(STATES, all)
     }
 
@@ -190,6 +210,9 @@ class SyncLedger(private val file: File) {
         private const val STARTED_FROM = "startedFrom"
         private const val OWNERS = "owners"
         private const val PLAYED_BY_ANOTHER = "playedByAnother"
+        private const val PLAYED_FROM = "playedFrom"
+        private const val SENT = "sent"
+        private const val KEPT_SENT = 10
         private const val VERSION = "version"
     }
 }
@@ -198,9 +221,10 @@ class SyncLedger(private val file: File) {
  * What to do with a game's resume state against RomM's copy. Never an older copy over a newer one:
  * a side that changed since the last sync ([mark]) goes to the other; both changed (or never synced
  * and both there) keeps both: the device's stays, and is uploaded beside RomM's under its own name.
+ * What's played on from there goes to that one, until the device takes RomM's.
  */
 object StateSync {
-    enum class Action { NOTHING, UPLOAD_NEW, UPLOAD_REPLACE, DOWNLOAD, KEEP_BOTH }
+    enum class Action { NOTHING, UPLOAD_NEW, UPLOAD_REPLACE, UPLOAD_OWN, DOWNLOAD, KEEP_BOTH }
 
     /** [local]: the device's state's modified time (null: none); [server]: RomM's updated time (null: none). */
     fun decide(local: Long?, server: Long?, mark: SyncLedger.StateMark?, sameSize: Boolean = false): Action = when {
@@ -217,7 +241,8 @@ object StateSync {
             val serverChanged = server != mark.serverUpdatedAt
             when {
                 !localChanged && !serverChanged -> Action.NOTHING
-                localChanged && !serverChanged -> Action.UPLOAD_REPLACE
+                // RomM's is another device's, which this one's was never played on from: only its own is replaced.
+                localChanged && !serverChanged -> if (mark.own != null) Action.UPLOAD_OWN else Action.UPLOAD_REPLACE
                 !localChanged && serverChanged -> if (server > local) Action.DOWNLOAD else Action.NOTHING
                 else -> Action.KEEP_BOTH
             }

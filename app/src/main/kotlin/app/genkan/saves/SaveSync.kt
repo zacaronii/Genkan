@@ -283,6 +283,13 @@ class SaveSync @Inject constructor(
             Log.i(TAG, "$what: ${response.code()}")
             return body
         }
+        // This device's own beside RomM's, after both were kept: the one it has, or where that's gone or none yet, a new one.
+        suspend fun uploadOwn(): Long {
+            mark?.own?.takeIf { id -> states.any { it.id == id } }?.let { return checked("This device's own resume state", api.updateState(it, part(RESUME_NAME))).id }
+            val stamp = java.time.LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
+            return checked("Resume state kept beside RomM's", api.uploadState(romId, emulator, part("resume-$stamp.state.gz"))).id
+        }
+        var own: Long? = null
         val synced: app.genkan.romm.RomMSaveState? = when (action) {
             StateSync.Action.NOTHING -> null
             StateSync.Action.UPLOAD_NEW -> checked("Resume state upload", api.uploadState(romId, emulator, part(RESUME_NAME)))
@@ -301,15 +308,18 @@ class SaveSync @Inject constructor(
             StateSync.Action.KEEP_BOTH -> {
                 // Both changed: RomM's stays as it is, the device's keeps its place here and is
                 // uploaded beside it under a name of its own.
-                val stamp = java.time.LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
-                checked("Resume state kept beside RomM's", api.uploadState(romId, emulator, part("resume-$stamp.state.gz")))
+                own = uploadOwn()
+                server
+            }
+            StateSync.Action.UPLOAD_OWN -> {
+                own = uploadOwn()
                 server
             }
         }
         // Recorded after any step, and when the same state is found on both sides with none yet.
         if (action != StateSync.Action.NOTHING || (mark == null && serverAt != null && localAt != null)) {
             val nowServer = synced?.let { StateSync.millis(it.updatedAt) } ?: serverAt ?: 0
-            ledger.setStateMark(romId, SyncLedger.StateMark(nowServer, local.takeIf { it.isFile }?.lastModified() ?: 0))
+            ledger.setStateMark(romId, SyncLedger.StateMark(nowServer, local.takeIf { it.isFile }?.lastModified() ?: 0, own))
         }
     }
 
@@ -504,7 +514,7 @@ class SaveSync @Inject constructor(
     /**
      * Notes what [romId] starts from, in the folder of the player that runs it: no save of its (its
      * other player may have it), so that what the play makes is a new save and not that one played
-     * on; or, where it was never known to be in step, which save, and from when.
+     * on; or which save, and where it was never known to be in step, from when.
      */
     private suspend fun noteStart(romId: Long, platformSlug: String) {
         val rom = romOf(romId) ?: return
@@ -513,9 +523,11 @@ class SaveSync @Inject constructor(
         sharedWith(romId, io)?.let { return ledger.setPlayedByAnother(it.id, io.place) }
         if (io.ownFile && ledger.owner(io.place) != romId) ledger.setOwner(io.place, romId)
         if (!io.present()) return ledger.setStartedWithout(romId, io.place)
-        if (ledger.inStep(romId, io.place) != null || ledger.startedFrom(romId, io.place) != null) return
         val local = io.read() ?: return
-        ledger.setStartedFrom(romId, io.place, SyncLedger.StartedFrom(local.hash, local.updatedAt))
+        ledger.setPlayedFrom(romId, io.place, local.hash)
+        if (ledger.inStep(romId, io.place) == null && ledger.startedFrom(romId, io.place) == null) {
+            ledger.setStartedFrom(romId, io.place, SyncLedger.StartedFrom(local.hash, local.updatedAt))
+        }
         local.discard()
     }
 
@@ -659,6 +671,12 @@ class SaveSync @Inject constructor(
                 ledger.setConflict(ledgerId, io.place, null)
             }
         }
+        // RomM took a save of this place's without its answer arriving: they were in step at that one.
+        ops.firstNotNullOfOrNull { it.serverContentHash }?.let { theirs ->
+            if (local != null && theirs != local.hash && ledger.sent(ledgerId, io.place, theirs) &&
+                !ledger.startedWithout(ledgerId, io.place) && !ledger.playedByAnother(ledgerId, io.place)
+            ) ledger.setInStep(ledgerId, io.place, SyncLedger.InStep(theirs, theirs))
+        }
         val conflictAt = ledger.conflict(ledgerId, io.place)
         if (conflictAt != null) status = SaveStatus.Conflict(conflictAt)
         val unsettled = local != null && conflictAt != null
@@ -684,6 +702,20 @@ class SaveSync @Inject constructor(
         for (op in ops) {
             val theirs = op.serverContentHash
             val inStep = ledger.inStep(ledgerId, io.place)
+            // A play made it, from the save both had, and RomM's is still that one: it goes up, whatever
+            // RomM makes of it, going by a wrong clock or not told that its save had come down.
+            val playedOn = local != null && inStep != null && inStep.romm == theirs && inStep.mine != local.hash &&
+                ledger.playedFrom(ledgerId, io.place) == inStep.mine
+            suspend fun send(mine: LocalSave): String? {
+                suspend fun up() = upload(api, deviceId, romId, io, mine, negotiated.sessionId, scope.slot, emulator)
+                return try {
+                    up()
+                } catch (e: Newer) {
+                    if (!playedOn || op.saveId == null || theirs == null) throw e
+                    val told = api.confirmSaveDownloaded(op.saveId, RomMDownloadedPayload(deviceId, theirs))
+                    if (told.isSuccessful) up() else null
+                }
+            }
             val ok = when {
                 // A server-side delete never removes a save from the device.
                 op.action !in setOf("upload", "download", "conflict", "no_op") -> true
@@ -691,10 +723,10 @@ class SaveSync @Inject constructor(
                 local != null && unsettled -> keepBoth(local)
                 // Neither side changed since they were in step: they differ in what is no save.
                 local != null && theirs != null && inStep == SyncLedger.InStep(local.hash, theirs) -> true
-                op.action == "conflict" -> local != null && ask(local, op, "both sides changed")
-                op.action == "upload" -> local != null && when (val why = if (op.saveId == null) null else whyNotNewest(api, romId, io, op, inStep, scope)) {
+                op.action == "conflict" && !playedOn -> local != null && ask(local, op, "both sides changed")
+                op.action == "upload" || playedOn -> local != null && when (val why = if (op.saveId == null) null else whyNotNewest(api, romId, io, op, inStep, scope)) {
                     null -> try {
-                        upload(api, deviceId, romId, io, local, negotiated.sessionId, scope.slot, emulator)?.let { sent ->
+                        send(local)?.let { sent ->
                             status = SaveStatus.Synced(System.currentTimeMillis(), "uploaded")
                             // RomM's newest now: what it lacked or began without is no longer a question.
                             io.settled()
@@ -800,6 +832,7 @@ class SaveSync @Inject constructor(
         api: RomMApi, deviceId: String, romId: Long, io: SaveIo, local: LocalSave, sessionId: Long?, slot: String?,
         emulator: String = io.emulator, overwrite: Boolean? = null, name: String = io.name,
     ): String? {
+        if (slot != null) ledger.addSent(if (slot == SyncScope.TEST) -romId else romId, io.place, local.hash)
         val part = MultipartBody.Part.createFormData("saveFile", name, local.upload.asRequestBody(OCTET))
         val response = api.uploadSave(romId, emulator, slot, deviceId, local.hash, sessionId, part, overwrite)
         Log.i(TAG, "Uploaded $name (${local.size} bytes, slot $slot): ${response.code()}")
@@ -845,6 +878,8 @@ class SaveSync @Inject constructor(
                 }
                 runCatching { io.read() }.getOrNull()?.let {
                     ledger.setInStep(scope.ledgerId(romId), io.place, SyncLedger.InStep(it.hash, hash))
+                    // Put there for the start that comes now: that is what's played from.
+                    if (!chosen) ledger.setPlayedFrom(scope.ledgerId(romId), io.place, it.hash)
                     it.discard()
                 }
                 val told = withTimeoutOrNull(CONFIRM_TIMEOUT_MS) { api.confirmSaveDownloaded(saveId, RomMDownloadedPayload(deviceId, hash)) }

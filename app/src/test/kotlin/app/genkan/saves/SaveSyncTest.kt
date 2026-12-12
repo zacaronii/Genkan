@@ -102,6 +102,8 @@ class SaveSyncTest {
         var cutDownload = false
         /** The next word that a save came down doesn't arrive. */
         var loseConfirm = false
+        /** RomM takes the next upload, but its answer doesn't arrive. */
+        var loseAnswer = false
         /** Runs while the next upload is on its way. */
         var during: (() -> Unit)? = null
         /** Runs while the next download is on its way. */
@@ -199,6 +201,10 @@ class SaveSyncTest {
             uploads += Upload(slot, bytes, overwrite)
             val save = add(slot, name, bytes)
             syncs[save.id] = Sync(save.at, save.hash, save.hash)
+            if (loseAnswer) {
+                loseAnswer = false
+                throw java.net.SocketTimeoutException("timeout")
+            }
             return Response.success(save.dto())
         }
 
@@ -1484,6 +1490,120 @@ class SaveSyncTest {
         assertTrue(uploads.isEmpty())
         // Its resume state still goes up and down.
         io.mockk.coVerify { api.getStates(7) }
+    }
+
+    private val srm = File(storage, "Genkan/saves/pcsx_rearmed/Game.srm")
+
+    /** A play of the built-in player's, its one save file holding [text] afterwards. */
+    private suspend fun playSrm(sync: SaveSync, text: String, at: Long? = null) {
+        sync.beforeLaunch(7, platform)
+        sync.sync(7, atStart = true)
+        write(srm, text)
+        at?.let { srm.setLastModified(it) }
+        sync.sync(7, atStart = false)
+    }
+
+    @Test
+    fun `an upload RomM took though its answer was lost, then played on, asks nothing`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val sync = sync()
+        playSrm(sync, "v1")
+        romm.loseAnswer = true
+        playSrm(sync, "v2")
+        assertEquals("v2", romm.newest()!!.bytes.decodeToString())
+        assertTrue(sync.status.value[7] is SaveStatus.Failed)
+        // The next play starts offline, before anything was tried again.
+        startOffline(sync)
+        write(srm, "v3")
+        sync.sync(7, atStart = false)
+        assertNull(sync.conflictAt(7))
+        assertEquals("v3", romm.newest()!!.bytes.decodeToString())
+        // Another device's on top of a lost answer is a question all the same.
+        romm.loseAnswer = true
+        playSrm(sync, "v4")
+        romm.put("another device's".toByteArray(), "Game.srm")
+        startOffline(sync)
+        write(srm, "v5")
+        sync.sync(7, atStart = false)
+        assertNotNull(sync.conflictAt(7))
+        assertEquals("another device's", romm.newest()!!.bytes.decodeToString())
+    }
+
+    @Test
+    fun `a save that came down without RomM being told, then played on, asks nothing`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val sync = sync()
+        playSrm(sync, "v1")
+        romm.put("v2".toByteArray(), "Game.srm")
+        romm.loseConfirm = true
+        playSrm(sync, "v2, played on", at = tick().toEpochMilli())
+        assertNull(sync.conflictAt(7))
+        assertEquals("v2, played on", romm.newest()!!.bytes.decodeToString())
+        assertEquals(0, sync.counts.value.waiting)
+    }
+
+    @Test
+    fun `a device whose clock is behind asks nothing after a play`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val sync = sync()
+        val longAgo = clock.minusSeconds(400L * 86_400).toEpochMilli()
+        playSrm(sync, "v1", at = longAgo)
+        playSrm(sync, "v2", at = longAgo + 60_000)
+        playSrm(sync, "v3", at = longAgo + 120_000)
+        assertNull(sync.conflictAt(7))
+        assertEquals("v3", romm.newest()!!.bytes.decodeToString())
+    }
+
+    /** The game's states in RomM: id, name and contents, with the time each last changed. */
+    private class State(val id: Long, val name: String, var text: String, var at: Instant)
+
+    @Test
+    fun `after both resume states were kept, playing on never replaces the other device's`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val states = mutableListOf<State>()
+        fun dto(s: State) = app.genkan.romm.RomMSaveState(s.id, 7, s.name, s.text.length.toLong(), s.at.toString(), "genkan-pcsx_rearmed")
+        coEvery { api.getStates(any()) } answers { Response.success(states.map(::dto)) }
+        coEvery { api.uploadState(any(), any(), any()) } answers {
+            Response.success(dto(State(200L + states.size, nameOf(thirdArg()), bytesOf(thirdArg()).decodeToString(), tick()).also { states += it }))
+        }
+        coEvery { api.updateState(any(), any()) } answers {
+            Response.success(dto(states.first { it.id == firstArg<Long>() }.also { it.text = bytesOf(secondArg()).decodeToString(); it.at = tick() }))
+        }
+        coEvery { api.downloadState(any()) } answers { Response.success(states.first { it.id == firstArg<Long>() }.text.toResponseBody()) }
+        val local = app.genkan.core.SaveStates(
+            app.genkan.core.SaveStates.dirFor(File(context.filesDir, app.genkan.core.SaveStates.FOLDER), "pcsx_rearmed", app.genkan.core.GameFile.keyFor(7, rom)), "pcsx_rearmed",
+        ).file(app.genkan.core.SaveStates.RESUME)
+        val sync = sync()
+        write(local, "here 1")
+        sync.sync(7, atStart = false)
+        assertEquals(listOf("here 1"), states.map { it.text })
+        // Both played on.
+        states.single().apply { text = "the other's"; at = tick() }
+        write(local, "here, longer 2")
+        sync.sync(7, atStart = false)
+        assertEquals(listOf("the other's", "here, longer 2"), states.map { it.text })
+        for (text in listOf("here, longer 3", "here, longer 4")) {
+            write(local, text)
+            sync.sync(7, atStart = false)
+            assertEquals("one state for each line", listOf("the other's", text), states.map { it.text })
+        }
+        // The other played on again, and so did this one.
+        states.first().apply { text = "the other's 2"; at = tick() }
+        write(local, "here, longer 5")
+        sync.sync(7, atStart = false)
+        assertEquals(listOf("the other's 2", "here, longer 5"), states.map { it.text })
+        // Only the other: its state comes down, and from there it's one line again.
+        states.first().apply { text = "the other's 3"; at = tick() }
+        sync.sync(7, atStart = true)
+        assertEquals("the other's 3", local.readText())
+        write(local, "played on from the other's")
+        sync.sync(7, atStart = false)
+        assertEquals("played on from the other's", states.first().text)
+        assertEquals("here, longer 5", states.last().text)
     }
 
     private fun nameOf(part: MultipartBody.Part): String =
