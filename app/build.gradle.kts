@@ -296,26 +296,6 @@ abstract class BuildLibretroCore : DefaultTask() {
 }
 
 /**
- * bsnes-mercury (GPL-3.0), the Super Famicom core, built from libretro's repository at this commit,
- * balanced profile. See NOTICE. (Plain bsnes's libretro side gives no save RAM or memory map, which
- * the player's saves and the reader need.)
- */
-val bsnesMercuryCommit = "79d7f9de218b6ffa65a80bbdc5828532bc239232"
-
-val buildBsnes = tasks.register<BuildLibretroCore>("buildBsnes") {
-    commit.set(bsnesMercuryCommit)
-    submoduleDir.set(rootProject.layout.projectDirectory.dir("third_party/bsnes-mercury"))
-    projectDir.set(rootProject.layout.projectDirectory.dir("third_party/bsnes-mercury/target-libretro"))
-    libraryName.set("libbsnes_mercury_libretro_android.so")
-    abi.set("arm64-v8a")
-    variables.set(listOf("PROFILE=balanced"))
-    flags.set(emptyList())
-    ndkDir.set(androidComponents.sdkComponents.ndkDirectory)
-    cacheDir.set(rootProject.layout.projectDirectory.dir(".gradle/cores"))
-    outputDir.set(layout.buildDirectory.dir("generated/bsnes"))
-}
-
-/**
  * Beetle Saturn (GPL-2.0), Mednafen's Saturn core, built from libretro's repository at this commit.
  * Picked on the Thor over YabaSanshiro, the other candidate: full speed with half the CPU spare and
  * a right picture. See NOTICE.
@@ -693,6 +673,8 @@ val downloadCores = tasks.register<DownloadPinnedFiles>("downloadCores") {
             "$lemuroidCores/lemuroid_core_mednafen_pce_fast/src/main/jniLibs/arm64-v8a/libmednafen_pce_fast_libretro_android.so 6487d7828b48d1f63d2233e45f5aa909f91543114355bf326364f430a37a32e9 libmednafen_pce_fast_libretro_android.so",
             "$lemuroidCores/lemuroid_core_mupen64plus_next_gles3/src/main/jniLibs/arm64-v8a/libmupen64plus_next_gles3_libretro_android.so c7e44a9f6bfc67411a76d0253e12b546cd36746cc5adf2fffe68146544fe8d7a libmupen64plus_next_gles3_libretro_android.so",
             "$lemuroidCores/lemuroid_core_fceumm/src/main/jniLibs/arm64-v8a/libfceumm_libretro_android.so a47b7abf60d5cf964e320b7db164379eef0201f05319a248f3f7591308aa2778 libfceumm_libretro_android.so",
+            // Snes9x 1.63, the Super Famicom core (it took over from bsnes-mercury).
+            "$lemuroidCores/lemuroid_core_snes9x/src/main/jniLibs/arm64-v8a/libsnes9x_libretro_android.so 4e5dc9199967f23bca5a8f56142f737ecd110b75afd05b2b90df6bf622b2806b libsnes9x_libretro_android.so",
         ),
     )
     cacheDir.set(rootProject.layout.projectDirectory.dir(".gradle/cores"))
@@ -917,7 +899,6 @@ androidComponents {
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(downloadMeikiModels, DownloadPinnedFiles::outputDir)
         variant.sources.jniLibs?.addGeneratedSourceDirectory(downloadCores, DownloadPinnedFiles::outputDir)
-        variant.sources.jniLibs?.addGeneratedSourceDirectory(buildBsnes, BuildLibretroCore::outputDir)
         variant.sources.jniLibs?.addGeneratedSourceDirectory(buildLrps2, BuildCmakeCore::libsDir)
         variant.sources.jniLibs?.addGeneratedSourceDirectory(buildBeetleSaturn, BuildLibretroCore::outputDir)
         variant.sources.jniLibs?.addGeneratedSourceDirectory(buildGenesisPlusGx, BuildLibretroCore::outputDir)

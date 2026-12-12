@@ -146,6 +146,9 @@ public class LibretroDroid {
 
     public static native byte[] serializeSRAM();
     public static native boolean unserializeSRAM(byte[] sram);
+    // Genkan: a cartridge's clock (RETRO_MEMORY_RTC); empty when the core or game has none.
+    public static native byte[] serializeRTC();
+    public static native boolean unserializeRTC(byte[] rtc);
 
     public static native void updateVariable(Variable variable);
     public static native Variable[] getVariables();

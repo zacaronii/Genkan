@@ -63,7 +63,7 @@ data class MainRam(val range: LongRange, val baseAddress: Long) {
             "psx" -> MainRam(0x0L until 0x200000L, 0x80000000L)
             // User RAM, the 32 MB from 0x08000000.
             "psp" -> MainRam(0x08000000L until 0x0A000000L, 0x08000000L)
-            // Work RAM, the 128 KB at 0x7E0000 (bsnes-mercury's memory map gives the bus's addresses).
+            // Work RAM, the 128 KB at 0x7E0000 (Snes9x's system RAM, which Genkan reads at that base).
             "snes", "sfam" -> MainRam(0x7E0000L until 0x800000L, 0x7E0000L)
             // The 256 KB of external work RAM at 0x02000000, as mGBA maps it.
             "gba" -> MainRam(0x02000000L until 0x02040000L, 0x02000000L)

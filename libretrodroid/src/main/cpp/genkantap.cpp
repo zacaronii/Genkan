@@ -75,6 +75,7 @@ void GenkanTap::clear() {
         std::lock_guard<std::mutex> lock(memoryLock);
         memory.clear();
         cartridge.clear();
+        cartridgePieces.clear();
         systemRamData = nullptr;
         systemRamSize = nullptr;
     }
@@ -89,19 +90,32 @@ void GenkanTap::clear() {
 
 bool GenkanTap::hasCartridgeImage() {
     std::lock_guard<std::mutex> lock(memoryLock);
-    return !cartridge.empty();
+    return std::any_of(cartridgePieces.begin(), cartridgePieces.end(), [](const CartridgePiece &p) {
+        return p.start == CARTRIDGE_IMAGE_AT;
+    });
+}
+
+void GenkanTap::setCartridge(std::vector<uint8_t> image, std::vector<CartridgePiece> pieces) {
+    std::lock_guard<std::mutex> lock(memoryLock);
+    cartridge = std::move(image);
+    cartridgePieces.clear();
+    for (const auto &p : pieces) {
+        if (p.offset >= cartridge.size() || p.length == 0) continue;
+        cartridgePieces.push_back(CartridgePiece { p.start, p.offset, std::min<uint64_t>(p.length, cartridge.size() - p.offset) });
+    }
 }
 
 void GenkanTap::setCartridgeImage(std::vector<uint8_t> image) {
-    std::lock_guard<std::mutex> lock(memoryLock);
-    cartridge = std::move(image);
+    size_t size = image.size();
+    setCartridge(std::move(image), { CartridgePiece { CARTRIDGE_IMAGE_AT, 0, size } });
 }
 
 std::vector<GenkanTap::Region> GenkanTap::regions() {
     std::lock_guard<std::mutex> lock(memoryLock);
     std::vector<Region> out = coreRegions();
-    // The cartridge's image, whole, at an address of its own past what the console has (Yomikata's).
-    if (!cartridge.empty()) out.push_back(Region { CARTRIDGE_IMAGE_AT, cartridge.size(), cartridge.data(), false });
+    // The cartridge's pieces, after the core's own: at an address of its own past what the console
+    // has, or a Super Famicom's at its bus addresses where the core gives no map (Yomikata's).
+    for (const auto &p : cartridgePieces) out.push_back(Region { p.start, p.length, cartridge.data() + p.offset, false });
     return out;
 }
 

@@ -166,7 +166,7 @@ class GameFileTest {
         assertTrue(GameFile.takes(CoreCatalog.forPlatform("psx")!!, File(temp.root, "game.chd").apply { writeBytes(bytes(64, 18)) }))
         // The Super Famicom has its core: its cartridges, and zips holding one.
         val snes = CoreCatalog.forPlatform("snes")!!
-        assertEquals("bsnes_mercury", snes.id)
+        assertEquals("snes9x", snes.id)
         assertTrue(GameFile.takes(snes, zip("sfc.zip", "game.sfc" to bytes(64, 23))))
         assertFalse(GameFile.takes(snes, zip("gb.zip", "game.gb" to bytes(64, 24))))
         // The GameCube's discs, as Dolphin's own types; big-endian memory.

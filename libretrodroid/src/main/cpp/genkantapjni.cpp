@@ -136,13 +136,21 @@ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_GenkanTap_setKeepPointer
     GenkanTap::getInstance().setKeepPointer(keep == JNI_TRUE);
 }
 
-JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_GenkanTap_setCartridgeImage(JNIEnv *env, jclass, jbyteArray image) {
+/** `pieces` as (console address, offset in the image, length) triples. */
+JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_GenkanTap_setCartridge(JNIEnv *env, jclass, jbyteArray image, jlongArray pieces) {
     std::vector<uint8_t> out;
-    if (image != nullptr) {
+    std::vector<GenkanTap::CartridgePiece> placed;
+    if (image != nullptr && pieces != nullptr) {
         out.resize(static_cast<size_t>(env->GetArrayLength(image)));
         env->GetByteArrayRegion(image, 0, static_cast<jsize>(out.size()), reinterpret_cast<jbyte *>(out.data()));
+        std::vector<jlong> values(static_cast<size_t>(env->GetArrayLength(pieces)));
+        env->GetLongArrayRegion(pieces, 0, static_cast<jsize>(values.size()), values.data());
+        for (size_t i = 0; i + 2 < values.size(); i += 3) {
+            placed.push_back(GenkanTap::CartridgePiece {
+                static_cast<uint64_t>(values[i]), static_cast<uint64_t>(values[i + 1]), static_cast<uint64_t>(values[i + 2]) });
+        }
     }
-    GenkanTap::getInstance().setCartridgeImage(std::move(out));
+    GenkanTap::getInstance().setCartridge(std::move(out), std::move(placed));
 }
 
 /** `stretches` as (console address, offset in the system RAM, length) triples. */

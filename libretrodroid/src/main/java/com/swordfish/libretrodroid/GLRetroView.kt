@@ -213,6 +213,14 @@ class GLRetroView(
         }
     }
 
+    // Genkan: a cartridge's clock (RETRO_MEMORY_RTC), kept beside its battery save; empty without one.
+    @androidx.annotation.AnyThread
+    fun serializeRTC(useEmulationThread: Boolean = true): ByteArray {
+        return runOnEmulationThread(useEmulationThread) {
+            LibretroDroid.serializeRTC()
+        }
+    }
+
     fun unserializeSRAM(data: ByteArray, useEmulationThread: Boolean = true): Boolean {
         return runOnEmulationThread(useEmulationThread) {
             LibretroDroid.unserializeSRAM(data)
@@ -476,6 +484,11 @@ class GLRetroView(
         data.saveRAMState?.let {
             LibretroDroid.unserializeSRAM(data.saveRAMState)
             data.saveRAMState = null
+        }
+        // Genkan: the cartridge's clock, as RetroArch loads it, after the battery save.
+        data.rtcState?.let {
+            LibretroDroid.unserializeRTC(it)
+            data.rtcState = null
         }
         // Genkan: after the load and before the first frame, on this thread, as RetroArch does.
         data.portDevices.forEachIndexed { port, device -> LibretroDroid.setControllerType(port, device) }

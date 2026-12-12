@@ -77,13 +77,24 @@ public:
      * Set before the game loads.
      */
     void setVideoRamWordSize(unsigned wordSize);
+    /** A stretch of the cartridge's image: [length] bytes from [offset] in it, read at [start]. */
+    struct CartridgePiece {
+        uint64_t start;
+        uint64_t offset;
+        uint64_t length;
+    };
     /**
-     * A cartridge's image as Yomikata's harness gives it (a Game Boy's file whole, a Famicom's past
-     * its header), read at [CARTRIDGE_IMAGE_AT] on, where the console has nothing: a script checks its
-     * build against it. Set before the game loads; empty, none.
+     * A cartridge's bytes as Yomikata's harness gives them: a Game Boy's file whole, a Famicom's past
+     * its header, at [CARTRIDGE_IMAGE_AT] on, where the console has nothing; a Super Famicom's at its
+     * own bus addresses, for a core with no map of it (snes9x). A script checks its build against
+     * them, and may read text a game draws straight from the cartridge. Each piece is read after the
+     * core's own regions, so a core that maps an address answers it. Pieces past the image are cut
+     * to it. Set before the game loads; empty, none.
      */
+    void setCartridge(std::vector<uint8_t> image, std::vector<CartridgePiece> pieces);
+    /** setCartridge with [image] whole at [CARTRIDGE_IMAGE_AT]. */
     void setCartridgeImage(std::vector<uint8_t> image);
-    /** Whether a cartridge's image is served (setCartridgeImage). */
+    /** Whether a cartridge's image is served at [CARTRIDGE_IMAGE_AT] (setCartridge). */
     bool hasCartridgeImage();
     static constexpr uint64_t CARTRIDGE_IMAGE_AT = 0x01000000;
     void clear();
@@ -161,8 +172,9 @@ private:
     unsigned wordSize = 0;
     // The video RAM's word size (setVideoRamWordSize).
     unsigned videoRamWordSize = 0;
-    // The cartridge's image (setCartridgeImage).
+    // The cartridge's image and where its pieces are read (setCartridge).
     std::vector<uint8_t> cartridge;
+    std::vector<CartridgePiece> cartridgePieces;
     // The core's own regions (its map, or its system RAM), under memoryLock.
     std::vector<Region> coreRegions();
 

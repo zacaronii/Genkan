@@ -97,10 +97,12 @@ object GenkanTap {
     @JvmStatic external fun setSystemRamStretches(stretches: LongArray, wordSize: Int)
 
     /**
-     * A cartridge's image as Yomikata's harness gives it, read at 0x01000000 on (genkantap.h), for a
-     * script's build check; null, none. Set before the game loads.
+     * A cartridge's bytes as Yomikata's harness gives them (genkantap.h), for a script's build check
+     * and the text a game draws straight from it: [image], read at each of [pieces]' addresses, as
+     * (console address, offset in the image, length) triples (an image whole at 0x01000000; a Super
+     * Famicom's at its bus addresses). Null, none. Set before the game loads.
      */
-    @JvmStatic external fun setCartridgeImage(image: ByteArray?)
+    @JvmStatic external fun setCartridge(image: ByteArray?, pieces: LongArray?)
 
     /**
      * The game the core named, "serial crc" (a PS2 core's disc serial and its ELF's CRC, as PINE

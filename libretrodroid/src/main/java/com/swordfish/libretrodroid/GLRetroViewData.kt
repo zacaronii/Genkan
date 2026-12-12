@@ -28,6 +28,8 @@ class GLRetroViewData(context: Context) {
     var savesDirectory: String = context.filesDir.absolutePath
     var variables: Array<Variable> = arrayOf()
     var saveRAMState: ByteArray? = null
+    // Genkan: a cartridge's clock (RETRO_MEMORY_RTC), loaded after the battery save.
+    var rtcState: ByteArray? = null
     var shader: ShaderConfig = ShaderConfig.Default
     var viewportAlignment = ViewportAlignment.CENTER
     var rumbleEventsEnabled: Boolean = true

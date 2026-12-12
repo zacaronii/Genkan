@@ -47,6 +47,9 @@ object TestSaves {
             if (!dir.mkdirs()) return false
         }
         if (real.saveFile.isFile) copyKeepingTime(real.saveFile, scratch.saveFile)
+        // The cartridge's clock beside it, where it has one.
+        val clock = CoreSaves.clockFor(real.saveFile)
+        if (clock.isFile) copyKeepingTime(clock, CoreSaves.clockFor(scratch.saveFile))
         if (real.statesDirectory.isDirectory) {
             // Their times too: a state's time is when it was saved, as the player shows it.
             real.statesDirectory.listFiles()?.filter { it.isFile }?.forEach { copyKeepingTime(it, File(scratch.statesDirectory, it.name)) }

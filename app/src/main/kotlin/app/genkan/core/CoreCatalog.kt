@@ -97,6 +97,11 @@ data class CoreDef(
      */
     val savesFolder: String? = null,
     /**
+     * The name its battery saves in Genkan's own folder (Genkan/saves/<name>) are kept and filed in
+     * RomM under: its id, or the core's it took over from, so the saves stay where they were.
+     */
+    val ownSaves: String = id,
+    /**
      * Its ladder (TuningLadders) and the catalog's key for its tuning: a console played by another's
      * core (a Wii by the GameCube's Dolphin) shares that core's.
      */
@@ -206,13 +211,19 @@ object CoreCatalog {
             extensions = setOf("nds", "ids", "dsi"),
         ),
         CoreDef(
-            id = "bsnes_mercury", displayName = "bsnes-mercury", library = "libbsnes_mercury_libretro_android.so",
+            // Snes9x, Lemuroid's build (1.63): Super Famicom cartridges. It took over from bsnes-mercury.
+            id = "snes9x", displayName = "Snes9x", library = "libsnes9x_libretro_android.so",
             dpadOnly = true,
             platforms = setOf("snes", "sfam"),
-            // Pointers are 24-bit. The core's memory map gives the bus's own addresses (work RAM at
-            // 0x7E0000, mirrored low in banks 00-3F), so no base is added to them.
+            // Pointers are 24-bit. No memory map: its system RAM is the 128 KB of work RAM, read at
+            // 0x7E0000 as Yomikata's harness does. The cartridge is served from the game's file at its
+            // bus addresses (CartridgeImage.served); its video RAM (64 KB) is the core's own.
             pointerMask = 0xFFFFFFL,
-            extensions = setOf("sfc", "smc", "bml"),
+            ramStretches = listOf(RamStretch(0x7E0000L, 0L, 0x20000L)),
+            // A battery save kept in Genkan's own folder (a Super Famicom game RetroArch's folder
+            // doesn't take) stays in bsnes-mercury's, filed in RomM as it was.
+            ownSaves = "bsnes_mercury",
+            extensions = setOf("sfc", "smc", "swc", "fig"),
         ),
         CoreDef(
             id = "beetle_pce_fast", displayName = "Beetle PCE Fast", library = "libmednafen_pce_fast_libretro_android.so",

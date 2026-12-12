@@ -48,20 +48,10 @@ jobs:
           key: cores-${{ hashFiles('app/build.gradle.kts') }}
           restore-keys: cores-
 
-      # bsnes-mercury, the Super Famicom core, is built from its submodule (third_party/bsnes-mercury):
-      # once per pinned commit, kept here so later runs only copy it.
-      - name: Note the bsnes-mercury commit
-        run: echo "BSNES_COMMIT=$(git rev-parse HEAD:third_party/bsnes-mercury)" >> "$GITHUB_ENV"
-
-      - name: Cache the built bsnes-mercury
-        uses: actions/cache@v4
-        with:
-          path: .gradle/cores/libbsnes_mercury_libretro_android-${{ env.BSNES_COMMIT }}
-          key: bsnes-mercury-${{ env.BSNES_COMMIT }}
-
-      # Genesis Plus GX, the Mega Drive core, likewise, with Genkan's patch: the build's folder is
-      # named for the patches too (BuildLibretroCore), so the commit's folders are cached under a
-      # key that changes with them.
+      # Genesis Plus GX, the Mega Drive core, is built from its submodule (third_party/genesis-plus-gx)
+      # once per pinned commit and kept here, with Genkan's patch: the build's folder is named for the
+      # patches too (BuildLibretroCore), so the commit's folders are cached under a key that changes
+      # with them.
       - name: Note the Genesis Plus GX commit
         run: echo "GPGX_COMMIT=$(git rev-parse HEAD:third_party/genesis-plus-gx)" >> "$GITHUB_ENV"
 

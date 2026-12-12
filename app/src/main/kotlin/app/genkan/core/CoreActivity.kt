@@ -68,6 +68,8 @@ class CoreActivity : ComponentActivity() {
     /** The core is offered Vulkan: its ladder step asks for it, and it hasn't failed this game. */
     private var vulkan = false
     private lateinit var saver: SramSaver
+    /** The cartridge's clock beside its battery save (CoreSaves.clockFor), for a game that has one. */
+    private lateinit var clockSaver: SramSaver
     /** The line of text over the game: unpacking, a failed load, no sound. */
     private lateinit var notice: TextView
     private lateinit var root: FrameLayout
@@ -285,7 +287,8 @@ class CoreActivity : ComponentActivity() {
         // A Disk System game's sides, which FCEUmm changes by its own buttons, not libretro's disk control.
         fdsSides = if (intent.getStringExtra(EXTRA_PLATFORM) == "fds") FdsDisk.sides(game) else 0
         cartridge?.let { Log.i(TAG, "Game id from its file: ${it.id}, build ${it.build ?: it.headerCrc32}") }
-        GenkanTap.setCartridgeImage(CartridgeImage.of(intent.getStringExtra(EXTRA_PLATFORM).orEmpty(), game))
+        val served = CartridgeImage.served(intent.getStringExtra(EXTRA_PLATFORM).orEmpty(), game)
+        GenkanTap.setCartridge(served?.image, served?.pieces?.flatMap { listOf(it.address, it.offset.toLong(), it.length.toLong()) }?.toLongArray())
         // The process may have played a game before this one: its sound problem isn't this one's.
         GenkanTap.clearAudioProblem()
         val system = File(filesDir, "system").apply { mkdirs() }
@@ -313,6 +316,7 @@ class CoreActivity : ComponentActivity() {
             sticksOnly = def.sticksOnly
             stickAsDpad = intent.getBooleanExtra(EXTRA_STICK_DPAD, def.dpadOnly)
             saveRAMState = saveFile.takeIf { it.isFile }?.readBytes()
+            rtcState = CoreSaves.clockFor(saveFile).takeIf { it.isFile }?.readBytes()
             shader = look.shader(::readAsset)
             // Per console (Settings > Playing): low latency unless it was switched off there, or the
             // core's sound comes in lumps too big for it (CoreDef.lowLatencySound).
@@ -322,6 +326,8 @@ class CoreActivity : ComponentActivity() {
             vulkanFailure = if (this@CoreActivity.vulkan) switches.vulkanFailure else 0
         }
         saver = SramSaver(saveFile, loaded = ::gameLoaded, read = { retroView.serializeSRAM(useEmulationThread = false) }, last = data.saveRAMState)
+        // A game without a clock gives none, and nothing is written.
+        clockSaver = SramSaver(CoreSaves.clockFor(saveFile), loaded = ::gameLoaded, read = { retroView.serializeRTC(useEmulationThread = false) }, last = data.rtcState)
         retroView = GLRetroView(this, data).apply {
             isFocusable = true
             // Touch mode (the bottom screen was tapped last) must not leave it without focus.
@@ -904,6 +910,7 @@ class CoreActivity : ComponentActivity() {
     /** Writes the game's battery save when it changed since the last write; not before a game has loaded. */
     private fun save() {
         if (::saver.isInitialized) saver.save()
+        if (::clockSaver.isInitialized) clockSaver.save()
     }
 
     private fun quit() {

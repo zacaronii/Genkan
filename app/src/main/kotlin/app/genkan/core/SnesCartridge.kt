@@ -30,12 +30,7 @@ object SnesCartridge {
 
     /** The id from the start of a file of [size] bytes ([head]: its first bytes, at least up to the header). */
     fun of(head: ByteArray, size: Long): CartridgeId? {
-        // A copier's 512-byte header in front of the game.
-        val skip = if (size % 0x8000 == COPIER.toLong()) COPIER else 0
-        val header = listOf(LOROM to false, HIROM to true)
-            .mapNotNull { (at, hi) -> head.slice(skip + at, HEADER)?.let { it to score(it, hi) } }
-            // The better score; LoROM on a tie, as it comes first.
-            .maxByOrNull { it.second }?.first ?: return null
+        val header = pick(head, size)?.header ?: return null
         val crc = CRC32().apply { update(header) }.value
         val code = String(header, 2, 4, Charsets.ISO_8859_1).trimEnd(' ')
         val id = if ((header[0x2A].toInt() and 0xFF) == 0x33 && GAME_CODE.matches(code)) {
@@ -44,6 +39,27 @@ object SnesCartridge {
             "SFC-%08X".format(crc)
         }
         return CartridgeId(id, "%08x".format(crc))
+    }
+
+    /**
+     * How a file lays its game out: [skip] bytes of a copier's header first, then the game, HiROM
+     * ([hiRom]: its header at 0xFFB0 in the game) or LoROM (at 0x7FB0). Yomikata's sfc_layout.
+     */
+    data class Layout(val skip: Int, val hiRom: Boolean)
+
+    /** [file]'s layout ([Layout]) from its bytes; null when it's too short to hold a header. */
+    fun layout(bytes: ByteArray): Layout? = pick(bytes, bytes.size.toLong())?.let { Layout(it.skip, it.hiRom) }
+
+    private class Picked(val header: ByteArray, val skip: Int, val hiRom: Boolean)
+
+    /** The header from the start of a file of [size] bytes, and where the game starts and how it's laid out. */
+    private fun pick(head: ByteArray, size: Long): Picked? {
+        // A copier's 512-byte header in front of the game.
+        val skip = if (size % 0x8000 == COPIER.toLong()) COPIER else 0
+        return listOf(LOROM to false, HIROM to true)
+            .mapNotNull { (at, hi) -> head.slice(skip + at, HEADER)?.let { Picked(it, skip, hi) to score(it, hi) } }
+            // The better score; LoROM on a tie, as it comes first.
+            .maxByOrNull { it.second }?.first
     }
 
     /** A game code: 2 to 4 letters and digits, once trailing spaces are dropped. */
