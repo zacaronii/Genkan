@@ -123,7 +123,7 @@ class ButtonMapTest {
         assertFalse(StickDpad.on(dpadOnly = false, flipped = false))
         assertTrue(StickDpad.on(dpadOnly = false, flipped = true))
         val dpadOnly = CoreCatalog.cores.filter { it.dpadOnly }.map { it.id }.toSet()
-        assertEquals(setOf("mgba", "fceumm", "bsnes_mercury", "beetle_pce_fast", "genesis_plus_gx", "beetle_saturn", "melonds"), dpadOnly)
+        assertEquals(setOf("mgba", "fceumm", "snes9x", "beetle_pce_fast", "genesis_plus_gx", "beetle_saturn", "melonds"), dpadOnly)
         assertTrue(CoreCatalog.cores.none { it.dpadOnly && it.sticksOnly })
     }
 }

@@ -20,6 +20,22 @@ class CoreSavesTest {
     }
 
     @Test
+    fun `a Super Famicom game's save stays where it was under Snes9x`() {
+        val core = CoreCatalog.forPlatform("snes")!!
+        assertEquals("snes9x", core.id)
+        // RetroArch's Snes9x folder, as before.
+        assertEquals(
+            File("/storage/RetroArch/saves/Snes9x/Game (Japan).srm"),
+            CoreSaves.fileFor("snes", core, File("/storage/ROMs/snes/Game (Japan).sfc"), storage),
+        )
+        assertNull(CoreSaves.ownTarget("snes", core, File("/storage/ROMs/snes/Game (Japan).sfc"), storage))
+        // One RetroArch's folder doesn't take stays in bsnes-mercury's folder, filed in RomM as it was.
+        val sfam = CoreSaves.ownTarget("sfam", CoreCatalog.forPlatform("sfam")!!, File("/storage/ROMs/sfam/Game (Japan).sfc"), storage)!!
+        assertEquals("bsnes_mercury", sfam.emulator)
+        assertEquals(File("/storage/Genkan/saves/bsnes_mercury/Game (Japan).srm"), sfam.path)
+    }
+
+    @Test
     fun `a PS1 game saves in Genkan's own folder`() {
         val core = CoreCatalog.forPlatform("psx")!!
         assertEquals(

@@ -65,6 +65,19 @@ class TestSavesTest {
     }
 
     @Test
+    fun `a cartridge's clock beside the battery save is copied in too, and never back`() {
+        val real = realPaths()
+        File(real.saveFile.parentFile, "Game.rtc").writeBytes(byteArrayOf(4, 4))
+        val scratch = TestSaves.pathsFor(true, root, "core", "42-game", real)
+        assertTrue(TestSaves.prepare(real, scratch))
+        val clock = CoreSaves.clockFor(scratch.saveFile)
+        assertEquals(File(scratch.saveFile.parentFile, "Game.rtc"), clock)
+        assertArrayEquals(byteArrayOf(4, 4), clock.readBytes())
+        clock.writeBytes(byteArrayOf(0))
+        assertArrayEquals(byteArrayOf(4, 4), File(real.saveFile.parentFile, "Game.rtc").readBytes())
+    }
+
+    @Test
     fun `each test start is fresh, what the last one wrote gone`() {
         val real = realPaths()
         val scratch = TestSaves.pathsFor(true, root, "core", "42-game", real)

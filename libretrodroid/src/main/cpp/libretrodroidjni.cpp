@@ -276,10 +276,10 @@ JNIEXPORT jbyteArray JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_seri
     jclass obj
 ) {
     try {
-        auto [data, size] = LibretroDroid::getInstance().serializeSRAM();
+        auto data = LibretroDroid::getInstance().serializeSRAM();
 
-        jbyteArray result = env->NewByteArray(size);
-        env->SetByteArrayRegion(result, 0, size, (jbyte *) data);
+        jbyteArray result = env->NewByteArray(static_cast<jsize>(data.size()));
+        env->SetByteArrayRegion(result, 0, static_cast<jsize>(data.size()), (jbyte *) data.data());
 
         return result;
 
@@ -289,6 +289,42 @@ JNIEXPORT jbyteArray JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_seri
     }
 
     return nullptr;
+}
+
+// Genkan: a cartridge's clock (RETRO_MEMORY_RTC: a Super Famicom game's S-RTC or SPC7110's), kept
+// beside its battery save as RetroArch keeps it; empty for a core or game without one.
+JNIEXPORT jbyteArray JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_serializeRTC(
+    JNIEnv* env,
+    jclass obj
+) {
+    try {
+        auto data = LibretroDroid::getInstance().serializeMemory(RETRO_MEMORY_RTC);
+        jbyteArray result = env->NewByteArray(static_cast<jsize>(data.size()));
+        env->SetByteArrayRegion(result, 0, static_cast<jsize>(data.size()), (jbyte *) data.data());
+        return result;
+    } catch (std::exception &exception) {
+        LOGE("Error in serializeRTC: %s", exception.what());
+        JavaUtils::throwRetroException(env, ERROR_SERIALIZATION);
+    }
+    return nullptr;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_unserializeRTC(
+    JNIEnv* env,
+    jclass obj,
+    jbyteArray rtc
+) {
+    try {
+        jbyte* data = env->GetByteArrayElements(rtc, nullptr);
+        jsize size = env->GetArrayLength(rtc);
+        bool ok = LibretroDroid::getInstance().unserializeMemory(RETRO_MEMORY_RTC, data, size);
+        env->ReleaseByteArrayElements(rtc, data, JNI_ABORT);
+        return ok ? JNI_TRUE : JNI_FALSE;
+    } catch (std::exception &exception) {
+        LOGE("Error in unserializeRTC: %s", exception.what());
+        JavaUtils::throwRetroException(env, ERROR_SERIALIZATION);
+        return JNI_FALSE;
+    }
 }
 
 JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_reset(

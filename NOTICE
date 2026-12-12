@@ -153,12 +153,16 @@ Pinned commit: fee2e824525daa22bcf318f96127fe43fa8a15ad
   libmupen64plus_next_gles3_libretro_android.so (Mupen64Plus-Next, GPL-2.0,
   https://github.com/libretro/mupen64plus-libretro-nx),
   libfceumm_libretro_android.so (FCEUmm, GPL-2.0,
-  https://github.com/libretro/libretro-fceumm), arm64-v8a,
+  https://github.com/libretro/libretro-fceumm),
+  libsnes9x_libretro_android.so (Snes9x 1.63, the Snes9x licence,
+  https://github.com/libretro/snes9x), arm64-v8a,
   unmodified, bundled as native libraries; and assets/ppsspp.zip (PPSSPP's
   fonts, shaders and flash0 files, unmodified) as assets/cores/ppsspp.zip.
   They are downloaded at build time by the downloadCores and
   downloadCoreAssets tasks in app/build.gradle.kts and are not committed
-  here; their sources are at the links above.
+  here; their sources are at the links above. Snes9x's licence allows
+  redistribution for non-commercial use only; Genkan is not sold, and the
+  core is bundled as Lemuroid bundles it.
 
 --------------------------------------------------------------------------
 Genesis Plus GX, the Mega Drive core, built from source (submodule
@@ -172,18 +176,6 @@ third_party/genesis-plus-gx):
   buildGenesisPlusGx task in app/build.gradle.kts.
   Genesis Plus GX's licence allows redistribution for non-commercial use
   only; Genkan is not sold, and the core is bundled as Lemuroid bundles it.
-
---------------------------------------------------------------------------
-bsnes-mercury (GPL-3.0), the Super Famicom core
-https://github.com/libretro/bsnes-mercury
-Pinned commit: 79d7f9de218b6ffa65a80bbdc5828532bc239232
-License: GPL-3.0 (LICENSE at that commit; sfc/sfc.hpp states GPLv3)
-
-  A submodule at third_party/bsnes-mercury, unmodified. Built for arm64-v8a by
-  the buildBsnes task in app/build.gradle.kts with the NDK's ndk-build
-  (target-libretro/jni, PROFILE=balanced) and bundled as
-  libbsnes_mercury_libretro_android.so. The binary is not committed; the
-  source it is built from is the submodule at that commit.
 
 -----------------------------------------------------------------------------------------------------------------------------------------------
 Yomikata's reader runtime (GPL-3.0-or-later)

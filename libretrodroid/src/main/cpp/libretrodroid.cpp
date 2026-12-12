@@ -171,34 +171,44 @@ bool LibretroDroid::unserializeState(int8_t *data, size_t size) {
 }
 
 JNIEXPORT jboolean JNICALL LibretroDroid::unserializeSRAM(int8_t* data, size_t size) {
+    return unserializeMemory(RETRO_MEMORY_SAVE_RAM, data, size);
+}
+
+std::vector<int8_t> LibretroDroid::serializeSRAM() {
+    return serializeMemory(RETRO_MEMORY_SAVE_RAM);
+}
+
+// Genkan: a core's memory by its id (save RAM, a cartridge's clock), as RetroArch keeps it. A file
+// larger than the core's memory loads as far as it fits, as RetroArch loads it (another core judged
+// the cartridge's RAM larger); SramSaver keeps the file as it was before writing over it.
+bool LibretroDroid::unserializeMemory(unsigned id, int8_t* data, size_t size) {
     std::lock_guard<std::mutex> lock(coreLock);
 
-    size_t sramSize = core->retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
-    void *sramState = core->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
+    size_t memorySize = core->retro_get_memory_size(id);
+    void *memory = core->retro_get_memory_data(id);
 
-    if (sramState == nullptr) {
-        LOGE("Cannot load SRAM: nullptr in retro_get_memory_data");
+    if (memory == nullptr || memorySize == 0) {
+        LOGE("Cannot load memory %u: the core has none", id);
         return false;
     }
 
-    if (size > sramSize) {
-        LOGE("Cannot load SRAM: size mismatch");
-        return false;
+    if (size > memorySize) {
+        LOGW("Memory %u: the file's %zu bytes are more than the core's %zu; loading the first %zu", id, size, memorySize, memorySize);
+        size = memorySize;
     }
 
-    memcpy(sramState, data, size);
+    memcpy(memory, data, size);
 
     return true;
 }
 
-std::pair<int8_t*, size_t> LibretroDroid::serializeSRAM() {
+std::vector<int8_t> LibretroDroid::serializeMemory(unsigned id) {
     std::lock_guard<std::mutex> lock(coreLock);
 
-    size_t size = core->retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
-    auto* data = new int8_t[size];
-    memcpy(data, (int8_t*) core->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM), size);
-
-    return std::pair(data, size);
+    size_t size = core->retro_get_memory_size(id);
+    auto *memory = static_cast<int8_t *>(core->retro_get_memory_data(id));
+    if (memory == nullptr || size == 0) return {};
+    return std::vector<int8_t>(memory, memory + size);
 }
 
 void LibretroDroid::onSurfaceChanged(unsigned int width, unsigned int height) {

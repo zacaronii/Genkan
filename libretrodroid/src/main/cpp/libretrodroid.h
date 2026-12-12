@@ -73,8 +73,10 @@ public:
     std::pair<int8_t*, size_t> serializeState();
     bool unserializeState(int8_t *data, size_t size);
 
-    std::pair<int8_t *, size_t> serializeSRAM();
+    std::vector<int8_t> serializeSRAM();
     jboolean unserializeSRAM(int8_t *data, size_t size);
+    std::vector<int8_t> serializeMemory(unsigned id);
+    bool unserializeMemory(unsigned id, int8_t *data, size_t size);
 
     void onSurfaceCreated();
     void onSurfaceChanged(unsigned int width, unsigned int height);

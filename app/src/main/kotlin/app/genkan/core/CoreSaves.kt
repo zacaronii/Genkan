@@ -28,8 +28,14 @@ object CoreSaves {
     fun ownTarget(platformSlug: String, core: CoreDef, rom: File, storage: File = Environment.getExternalStorageDirectory()): SaveTarget? {
         if (core.sharedSaves.isNotEmpty() || core.savesFolder != null || SaveLocator(storage).locate(platformSlug, rom)?.folder == false) return null
         val file = ownFile(core, rom, storage)
-        return SaveTarget(core.id, file, folder = false, name = file.name)
+        return SaveTarget(core.ownSaves, file, folder = false, name = file.name)
     }
 
-    private fun ownFile(core: CoreDef, rom: File, storage: File) = File(storage, "Genkan/saves/${core.id}/${rom.nameWithoutExtension}.srm")
+    /**
+     * A cartridge's clock (a Super Famicom game's S-RTC or SPC7110 clock: libretro's RTC memory),
+     * beside its battery [save] as RetroArch keeps it: <name>.rtc.
+     */
+    fun clockFor(save: File): File = File(save.parentFile, save.nameWithoutExtension + ".rtc")
+
+    private fun ownFile(core: CoreDef, rom: File, storage: File) = File(storage, "Genkan/saves/${core.ownSaves}/${rom.nameWithoutExtension}.srm")
 }

@@ -117,12 +117,16 @@ class CoreCatalogTest {
         assertEquals(0x06001234L, 0x26001234L and saturn.pointerMask)
         assertEquals(0x00201234L, 0x20201234L and saturn.pointerMask)
         assertEquals(0L, saturn.ramBase)
-        // No other core but the N64's, the Mega Drive's and the 3DS's (its FCRAM whole) cuts its RAM
-        // up or keeps it in words; only the 3DS's is read over its map.
+        // No other core but the N64's, the Mega Drive's, the Super Famicom's (its work RAM at 0x7E0000)
+        // and the 3DS's (its FCRAM whole) cuts its RAM up or keeps it in words; only the 3DS's is read
+        // over its map.
         val n64 = CoreCatalog.forPlatform("n64")!!
         val md = CoreCatalog.forPlatform("genesis")!!
+        val sfc = CoreCatalog.forPlatform("snes")!!
+        assertEquals(listOf(RamStretch(0x7E0000L, 0L, 0x20000L)), sfc.ramStretches)
+        assertEquals(0, sfc.ramWordSize)
         val azahar = CoreCatalog.cores.single { it.id == "azahar_libretro" }
-        CoreCatalog.cores.filter { it !== saturn && it !== n64 && it !== md && it !== azahar }.forEach { assertTrue(it.id, it.ramStretches.isEmpty() && it.ramWordSize == 0) }
+        CoreCatalog.cores.filter { it !== saturn && it !== n64 && it !== md && it !== sfc && it !== azahar }.forEach { assertTrue(it.id, it.ramStretches.isEmpty() && it.ramWordSize == 0) }
         assertEquals(listOf(azahar), CoreCatalog.cores.filter { it.ramOverMap })
         assertTrue(n64.ramStretches.isEmpty())
     }
