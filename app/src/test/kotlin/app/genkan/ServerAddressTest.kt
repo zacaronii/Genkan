@@ -32,6 +32,7 @@ import io.mockk.mockkConstructor
 import io.mockk.unmockkConstructor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -71,7 +72,13 @@ class ServerAddressTest {
         val link = HachidoriLink(context, OkHttpClient(), mockk(relaxed = true), mockk(relaxed = true))
         link.save(HachidoriConfig("my host", enabled = true))
         link.start()
-        withTimeout(10_000) { link.status.first { it is HachidoriStatus.Unreachable } }
+        try {
+            withTimeout(10_000) { link.status.first { it is HachidoriStatus.Unreachable } }
+        } finally {
+            // The store outlives this test, and so would the link.
+            link.save(HachidoriConfig())
+            link.scope.cancel()
+        }
     }
 
     private val card = OutboxCard(id = 1, expression = "猫", fieldsJson = "{}", pictureFile = null, createdAt = 0, audioFile = null)

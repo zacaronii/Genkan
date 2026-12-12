@@ -17,12 +17,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
@@ -102,14 +104,18 @@ class HachidoriLink @Inject constructor(
     private val counts: LookupCounts,
 ) {
     private val client = okHttp.newBuilder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS).build()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /** Everything the link runs; a test ends it. */
+    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sendLock = Mutex()
     private var started = false
 
     private val _status = MutableStateFlow<HachidoriStatus>(HachidoriStatus.Off)
     val status: StateFlow<HachidoriStatus> = _status.asStateFlow()
 
-    val config: Flow<HachidoriConfig> = context.hachidoriStore.data.map { HachidoriConfig(it[ADDRESS].orEmpty(), it[ENABLED] == true) }
+    /** Only when it changes: the same store keeps the host's options, which the host sends while linked. */
+    val config: Flow<HachidoriConfig> = context.hachidoriStore.data
+        .map { HachidoriConfig(it[ADDRESS].orEmpty(), it[ENABLED] == true) }
+        .distinctUntilChanged()
 
     /**
      * The host's reader options as it last sent them (popup settings), while linked; never its
@@ -127,17 +133,20 @@ class HachidoriLink @Inject constructor(
     /** Saves the address and switch; switching on queues every local mark for the host. */
     suspend fun save(config: HachidoriConfig) {
         val was = this.config.first()
+        if (config.enabled && !was.enabled) {
+            // Before the link opens: the host's lists replace every mark that isn't waiting to reach it.
+            words.linked = true
+            counts.linked = true
+            words.queueAllForHost()
+        } else if (!config.enabled) {
+            words.linked = false
+            counts.linked = false
+        }
         context.hachidoriStore.edit {
             it[ADDRESS] = config.address.trim()
             it[ENABLED] = config.enabled
         }
-        if (config.enabled && !was.enabled) {
-            words.linked = true
-            counts.linked = true
-            words.queueAllForHost()
-        } else if (!config.enabled && was.enabled) {
-            words.linked = false
-            counts.linked = false
+        if (!config.enabled && was.enabled) {
             words.dropPending()
             counts.dropPending()
         }
@@ -181,8 +190,11 @@ class HachidoriLink @Inject constructor(
         }
     }
 
-    /** One connection, until it closes; why it ended. */
-    private suspend fun session(url: String): String {
+    /**
+     * One connection, until it closes; why it ended. Cancelled (unlinked, or another address), it
+     * takes the connection and everything reading from it along before it returns.
+     */
+    private suspend fun session(url: String): String = coroutineScope {
         val events = Channel<JSONObject>(Channel.UNLIMITED)
         val closed = CompletableDeferred<String>()
         val replies = ConcurrentHashMap<Int, CompletableDeferred<JSONObject>>()
@@ -216,7 +228,7 @@ class HachidoriLink @Inject constructor(
         })
         var linked = false
         val link = Link(socket, replies, ids)
-        val work = scope.launch {
+        val work = launch {
             for (frame in events) {
                 when (frame.optString("kind")) {
                     "hello" -> {
@@ -240,16 +252,21 @@ class HachidoriLink @Inject constructor(
                 }
             }
         }
-        val reason = closed.await()
-        work.cancel()
-        replies.values.forEach { it.cancel() }
-        socket.cancel()
-        return if (linked) LINKED_THEN_CLOSED else reason
+        val reason = try {
+            closed.await()
+        } finally {
+            socket.cancel()
+            work.cancel()
+            replies.values.forEach { it.cancel() }
+        }
+        if (linked) LINKED_THEN_CLOSED else reason
     }
 
     private var hostVersion = ""
 
     private suspend fun adopt(overrides: JSONObject) {
+        // Unlinked a moment ago: the marks here are no longer the host's to replace.
+        if (!words.linked) return
         val known = overrides.optJSONArray("known").strings()
         val ignored = overrides.optJSONArray("ignored").strings()
         words.adoptHost(known, ignored)
