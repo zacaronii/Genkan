@@ -35,6 +35,14 @@ data class SyncScope(val test: Boolean) {
  * ([stateMark]). Written whole, as Genkan's other small stores.
  */
 class SyncLedger(private val file: File) {
+    init {
+        // Conflicts kept before they held a game's save back (version 2) are dropped once: a watched
+        // console's could never be settled, and a test play's was the real game's. One that still
+        // stands comes back with RomM's next answer.
+        val old = read()
+        if (old.length() > 0 && old.optInt(VERSION) < 2) edit { it.remove(CONFLICTS) }
+    }
+
     data class StateMark(val serverUpdatedAt: Long, val localModified: Long)
 
     @Synchronized fun pending(): Set<Long> = read().optJSONArray(PENDING).longs()
@@ -53,6 +61,17 @@ class SyncLedger(private val file: File) {
         it.put(CONFLICTS, all)
         // Settled: the next conflict archives afresh.
         if (at == null) it.optJSONObject(ARCHIVED)?.remove(romId.toString())
+        if (at == null) it.put(LOST, JSONArray((it.optJSONArray(LOST).longs() - romId).sorted()))
+    }
+
+    /**
+     * Whether [romId] was started with none of the files its save is known to have: what it made
+     * then began from nothing, and isn't the later self of the save RomM holds. Until settled.
+     */
+    @Synchronized fun startedWithout(romId: Long): Boolean = romId in read().optJSONArray(LOST).longs()
+
+    @Synchronized fun setStartedWithout(romId: Long) = edit {
+        it.put(LOST, JSONArray((it.optJSONArray(LOST).longs() + romId).sorted()))
     }
 
     /** The hash of the device's save last archived in RomM for [romId]'s open conflict, or null. */
@@ -77,6 +96,7 @@ class SyncLedger(private val file: File) {
     private fun edit(change: (JSONObject) -> Unit) {
         val all = read()
         change(all)
+        all.put(VERSION, 2)
         file.parentFile?.mkdirs()
         val part = File(file.path + ".part")
         part.writeText(all.toString())
@@ -95,6 +115,8 @@ class SyncLedger(private val file: File) {
         private const val CONFLICTS = "conflicts"
         private const val STATES = "states"
         private const val ARCHIVED = "archived"
+        private const val LOST = "startedWithout"
+        private const val VERSION = "version"
     }
 }
 
