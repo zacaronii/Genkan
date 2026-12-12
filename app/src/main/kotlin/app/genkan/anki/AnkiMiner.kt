@@ -10,6 +10,7 @@ import androidx.core.graphics.scale
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,7 +27,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -140,12 +140,26 @@ class AnkiMiner @Inject constructor(
         }
     }
 
-    /** Sends what's queued; stops at the first sign Anki can't be reached. */
+    /**
+     * Sends what's queued; stops at the first sign Anki can't be reached. Whatever goes wrong, the
+     * cards wait and the status says why: this runs at every start, so it never throws.
+     */
     suspend fun send() = sendLock.withLock {
+        try {
+            sendQueued()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.i(TAG, "Cards wait: $e")
+            _status.value = AnkiStatus.Unreachable(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    private suspend fun sendQueued() {
         val config = settings.current()
         if (!config.configured) {
             _status.value = AnkiStatus.NotSet
-            return@withLock
+            return
         }
         var sent = 0
         while (true) {
@@ -169,9 +183,6 @@ class AnkiMiner @Inject constructor(
                         dao.refuse(card.id, e.message.orEmpty())
                         Log.w(TAG, "Anki refused the card for ${card.expression}: ${e.message}")
                     }
-                } catch (e: IOException) {
-                    _status.value = AnkiStatus.Unreachable(e.message ?: e.javaClass.simpleName)
-                    return@withLock
                 } finally {
                     // The word's recording is fetched for each try: it's only kept until sent.
                     mediaDir.listFiles { f -> f.name.startsWith(WORD_AUDIO_PREFIX) }?.forEach { it.delete() }

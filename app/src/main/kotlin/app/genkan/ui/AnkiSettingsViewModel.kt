@@ -2,6 +2,7 @@ package app.genkan.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.genkan.ServerAddress
 import app.genkan.anki.AnkiConfig
 import app.genkan.anki.AnkiConnect
 import app.genkan.anki.AnkiMiner
@@ -70,6 +71,10 @@ class AnkiSettingsViewModel @Inject constructor(
     /** Saves the form, then asks AnkiConnect whether the deck and note type exist. */
     fun saveAndTest() {
         val config = _form.value
+        if (!config.usable) {
+            _check.value = ServerAddress.refusal(config.address)
+            return
+        }
         viewModelScope.launch {
             settings.save(config)
             if (!config.configured) {

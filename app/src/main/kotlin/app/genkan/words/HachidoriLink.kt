@@ -9,7 +9,9 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.genkan.BuildConfig
+import app.genkan.ServerAddress
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +53,9 @@ data class HachidoriConfig(val address: String = "", val enabled: Boolean = fals
             if (a.startsWith("ws://") || a.startsWith("wss://")) return if (a.endsWith("/link")) a else "$a/link"
             return if (':' in a) "ws://$a/link" else "ws://$a:$PORT/link"
         }
+
+    /** False for an address no connection can be tried to; an empty one is only not set. */
+    val usable: Boolean get() = url?.let(ServerAddress::isUsable) ?: true
 
     /** The host's Yomitan-style API (port 19633), where it serves its dictionaries. */
     val apiBase: String?
@@ -150,10 +155,23 @@ class HachidoriLink @Inject constructor(
                     _status.value = HachidoriStatus.Off
                     return@collectLatest
                 }
+                if (!config.usable) {
+                    // Stored by a Genkan that didn't check it: shown until it's corrected.
+                    _status.value = HachidoriStatus.Unreachable("\"${config.address}\" isn't an address")
+                    return@collectLatest
+                }
                 var attempt = 0
                 while (isActive) {
                     _status.value = HachidoriStatus.Connecting
-                    val reason = session(url)
+                    val reason = try {
+                        session(url)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // Nothing here may end the process: this runs again at every start.
+                        Log.w(TAG, "The link failed", e)
+                        e.message ?: e.javaClass.simpleName
+                    }
                     _status.value = HachidoriStatus.Unreachable(reason)
                     // Hachidori's own backoff: min(10 s, 500 ms·2^n).
                     delay(minOf(MAX_BACKOFF_MS, 500L shl minOf(attempt++, 5)))

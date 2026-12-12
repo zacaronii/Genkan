@@ -2,6 +2,7 @@ package app.genkan.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.genkan.ServerAddress
 import app.genkan.words.HachidoriConfig
 import app.genkan.words.HachidoriImports
 import app.genkan.words.HachidoriLink
@@ -92,6 +93,10 @@ class WordsSettingsViewModel @Inject constructor(
     /** Saves the address and links (or unlinks, when it's switched off). */
     fun saveLink(enabled: Boolean) {
         val config = _link.value.copy(enabled = enabled)
+        if (enabled && !config.usable) {
+            _message.value = ServerAddress.refusal(config.address)
+            return
+        }
         _link.value = config
         viewModelScope.launch {
             hachidori.save(config)
