@@ -93,12 +93,18 @@ class SyncLedger(private val file: File) {
         it.put(STARTED_WITHOUT, JSONArray((it.optJSONArray(STARTED_WITHOUT).strings() + key(romId, place)).distinct()))
     }
 
-    /** The hash of the save [romId] was first started from at [place], while it was never known to be in step there. */
-    @Synchronized fun startedFrom(romId: Long, place: String): String? =
-        read().optJSONObject(STARTED_FROM)?.optString(key(romId, place))?.takeIf { it.isNotEmpty() }
+    /** A save a game was started from: its [hash], and its file's time ([at]). */
+    data class StartedFrom(val hash: String, val at: Long) {
+        /** Whether it was there before RomM's save of [serverIso] was. */
+        fun olderThan(serverIso: String?): Boolean = StateSync.millis(serverIso)?.let { at < it } ?: false
+    }
 
-    @Synchronized fun setStartedFrom(romId: Long, place: String, hash: String) = edit {
-        it.put(STARTED_FROM, (it.optJSONObject(STARTED_FROM) ?: JSONObject()).put(key(romId, place), hash))
+    /** The save [romId] was first started from at [place], while it was never known to be in step there. */
+    @Synchronized fun startedFrom(romId: Long, place: String): StartedFrom? =
+        read().optJSONObject(STARTED_FROM)?.optJSONArray(key(romId, place))?.let { StartedFrom(it.optString(0), it.optLong(1)) }
+
+    @Synchronized fun setStartedFrom(romId: Long, place: String, save: StartedFrom) = edit {
+        it.put(STARTED_FROM, (it.optJSONObject(STARTED_FROM) ?: JSONObject()).put(key(romId, place), JSONArray(listOf(save.hash, save.at))))
     }
 
     private fun key(romId: Long, place: String) = "$romId|$place"

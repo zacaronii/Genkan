@@ -43,7 +43,9 @@ import java.time.format.DateTimeFormatter
 import java.util.zip.ZipFile
 import app.genkan.core.BuiltInPlayer
 import app.genkan.core.CoreCatalog
+import app.genkan.core.CoreDef
 import app.genkan.core.CoreSaves
+import app.genkan.core.GamePlayers
 import app.genkan.core.PlayerSettings
 import app.genkan.play.PlaySessionDao
 import javax.inject.Inject
@@ -77,6 +79,7 @@ class SaveSync @Inject constructor(
     private val testMode: app.genkan.play.TestMode,
     private val builtIn: BuiltInPlayer,
     private val plays: PlaySessionDao,
+    private val players: GamePlayers,
 ) {
     private val storage = Environment.getExternalStorageDirectory().path
     /** What a watched emulator's save folders held when a game started: kept on disk, as the launcher may be ended under a heavy game. */
@@ -238,7 +241,7 @@ class SaveSync @Inject constructor(
      * states for the game, filed under genkan-<core> (genkan-test for a test play's scratch copy).
      */
     private suspend fun syncResume(api: RomMApi, romId: Long, platformSlug: String, rom: File, scope: SyncScope, atStart: Boolean, dryRun: Boolean = false) {
-        val core = CoreCatalog.forPlatform(platformSlug) ?: return
+        val core = builtInFor(romId, platformSlug) ?: return
         val key = app.genkan.core.GameFile.keyFor(romId, rom)
         val dir = if (scope.test) {
             app.genkan.core.TestSaves.redirect(
@@ -335,7 +338,7 @@ class SaveSync @Inject constructor(
                     return@withLock false
                 }
                 run(api, deviceId, romId, io, dryRun, scope, atStart)
-                if (builtInTarget(game.platformSlug, rom) != null) syncResume(api, romId, game.platformSlug, rom, scope, atStart, dryRun)
+                if (builtInTarget(romId, game.platformSlug, rom) != null) syncResume(api, romId, game.platformSlug, rom, scope, atStart, dryRun)
                 ledger.markPending(romId, waiting = false)
                 refreshCounts()
             } catch (e: Taken) {
@@ -356,7 +359,13 @@ class SaveSync @Inject constructor(
                 Log.w(TAG, "Save sync of rom $romId failed; tried again when the network is back", e)
                 // Tried again later: at the next start, and when the network comes back.
                 ledger.markPending(romId, waiting = true)
-                report(romId, SaveStatus.Failed(System.currentTimeMillis(), (e.message ?: e.javaClass.simpleName) + "; will try again"))
+                // A conflict stays one to settle, whatever else failed: only as one can it be chosen in.
+                val conflict = ledger.conflicts()[scope.ledgerId(romId)]
+                report(
+                    romId,
+                    if (conflict != null) SaveStatus.Conflict(conflict)
+                    else SaveStatus.Failed(System.currentTimeMillis(), (e.message ?: e.javaClass.simpleName) + "; will try again"),
+                )
                 refreshCounts()
             }
             true
@@ -369,10 +378,10 @@ class SaveSync @Inject constructor(
      * when there's none to sync; in test mode only the built-in player's scratch copy counts.
      */
     private suspend fun ioFor(romId: Long, platformSlug: String, rom: File, scope: SyncScope): SaveIo? {
-        val own = builtInTarget(platformSlug, rom)
+        val own = builtInTarget(romId, platformSlug, rom)
         if (own != null) return DirectIo(if (scope.test) scratchTarget(romId, own, rom) else own)
         if (scope.test) return null
-        val watched = watchedFor(platformSlug) ?: return locator.locate(platformSlug, rom)?.let(::DirectIo)
+        val watched = watchedFor(romId, platformSlug) ?: return locator.locate(platformSlug, rom)?.let(::DirectIo)
         val files = filesFor(watched) ?: throw Unreachable("Shizuku isn't running, so ${watched.emulator} saves can't be reached")
         return WatchedIo(romId, watched, files, saveFiles.paths(romId, watched.emulator), rom.nameWithoutExtension)
     }
@@ -417,7 +426,7 @@ class SaveSync @Inject constructor(
             if (romId in noted) learn(romId, platformSlug)
             noted -= romId
             snapshots.forget(romId)
-            val watched = watchedFor(platformSlug)
+            val watched = watchedFor(romId, platformSlug)
             val files = watched?.let { filesFor(it) }
             if (watched != null && files != null) {
                 snapshots.put(romId, SnapshotStore.Snapshot(filesDir(watched), snapshot(watched, files)))
@@ -433,7 +442,7 @@ class SaveSync @Inject constructor(
     /**
      * Notes what [romId] starts from, in the folder of the player that runs it: no save of its (its
      * other player may have it), so that what the play makes is a new save and not that one played
-     * on; or, where it was never known to be in step, which save.
+     * on; or, where it was never known to be in step, which save, and from when.
      */
     private suspend fun noteStart(romId: Long, platformSlug: String) {
         val installed = downloads.get(romId)?.takeIf { it.state == DownloadState.INSTALLED }?.let { File(it.path) } ?: return
@@ -442,17 +451,21 @@ class SaveSync @Inject constructor(
         if (!io.present()) return ledger.setStartedWithout(romId, io.place)
         if (ledger.inStep(romId, io.place) != null || ledger.startedFrom(romId, io.place) != null) return
         val local = io.read() ?: return
-        ledger.setStartedFrom(romId, io.place, local.hash)
+        ledger.setStartedFrom(romId, io.place, SyncLedger.StartedFrom(local.hash, local.updatedAt))
         local.discard()
     }
 
+    /** The built-in player's core that runs [romId], by its own choice or else its console's, as the launcher decides; null when its app does. */
+    private suspend fun builtInFor(romId: Long, platformSlug: String): CoreDef? =
+        CoreCatalog.forGame(platformSlug, players.choice(romId))?.takeIf { player.isEnabled() }
+
     /**
-     * The shared save folders of the player that runs [platformSlug]'s games: the built-in
+     * The shared save folders of the player that runs [romId], a game of [platformSlug]: the built-in
      * player's own when it keeps them in a folder of its own, none when it keeps one file per game,
      * else the emulator app's (which the built-in PPSSPP shares).
      */
-    private suspend fun watchedFor(platformSlug: String): WatchedEmulator? {
-        val core = CoreCatalog.forPlatform(platformSlug)?.takeIf { player.isEnabled() }
+    private suspend fun watchedFor(romId: Long, platformSlug: String): WatchedEmulator? {
+        val core = builtInFor(romId, platformSlug)
         if (core != null) {
             WatchedEmulator.BUILT_IN[platformSlug]?.let { return it }
             if (core.sharedSaves.isEmpty()) return null
@@ -461,9 +474,8 @@ class SaveSync @Inject constructor(
     }
 
     /** The built-in player's own save for the game, when it runs the game (as the launcher decides). */
-    private suspend fun builtInTarget(platformSlug: String, rom: File): SaveTarget? {
-        if (!player.isEnabled()) return null
-        val core = CoreCatalog.forPlatform(platformSlug) ?: return null
+    private suspend fun builtInTarget(romId: Long, platformSlug: String, rom: File): SaveTarget? {
+        val core = builtInFor(romId, platformSlug) ?: return null
         return CoreSaves.ownTarget(platformSlug, core, rom, File(storage))
     }
 
@@ -474,7 +486,7 @@ class SaveSync @Inject constructor(
 
     private suspend fun learn(romId: Long, platformSlug: String) {
         val before = snapshots.get(romId) ?: return
-        val watched = watchedFor(platformSlug)
+        val watched = watchedFor(romId, platformSlug)
         val files = if (watched == null) null else filesFor(watched) ?: return
         snapshots.forget(romId)
         if (watched == null || files == null) return
@@ -586,12 +598,13 @@ class SaveSync @Inject constructor(
             status = SaveStatus.Conflict(System.currentTimeMillis())
             if (ledgerId !in ledger.conflicts()) ledger.setConflict(ledgerId, System.currentTimeMillis())
             if (mine == null || ledger.archived(ledgerId) == mine.hash) return true
-            return (upload(api, deviceId, romId, io, mine, negotiated.sessionId, slot = null, emulator = emulator) != null)
+            val name = archiveName(io.name, ledger.conflicts()[ledgerId] ?: System.currentTimeMillis(), mine.hash)
+            return (upload(api, deviceId, romId, io, mine, negotiated.sessionId, slot = null, emulator = emulator, name = name) != null)
                 .also { if (it) ledger.setArchived(ledgerId, mine.hash) }
         }
         // A question only when there's one: RomM's may differ in the emulator's own files alone.
         suspend fun ask(mine: LocalSave, op: RomMSyncOperation, why: String): Boolean {
-            if (ledgerId !in ledger.conflicts() && sameButOwnFiles(api, io, mine, op)) {
+            if (ledgerId !in ledger.conflicts() && sameButOwnFiles(api, io, mine.hash, op)) {
                 ledger.setInStep(ledgerId, io.place, SyncLedger.InStep(mine.hash, op.serverContentHash.orEmpty()))
                 return true
             }
@@ -684,9 +697,11 @@ class SaveSync @Inject constructor(
             ledger.startedWithout(ledgerId, io.place) -> "this device's save was begun from nothing"
             inStep != null -> "RomM's save changed too".takeIf { op.serverContentHash != null && inStep.romm != op.serverContentHash }
             ledger.inStepElsewhere(ledgerId, io.place) -> "the game's other player was the last in step"
-            // Played since before Genkan kept note: from a version older than RomM's newest?
-            startedFrom != null && startedFrom != op.serverContentHash && versionsIn(api, romId, scope.slot).any { it.contentHash == startedFrom } ->
-                "this device's save was played on from an older one"
+            // Played since before Genkan kept note: from a save older than RomM's newest? By its
+            // time too, as RomM keeps only so many versions and may never have had this one.
+            startedFrom != null && startedFrom.hash != op.serverContentHash &&
+                (startedFrom.olderThan(op.serverUpdatedAt) || versionsIn(api, romId, scope.slot).any { it.contentHash == startedFrom.hash }) &&
+                !sameButOwnFiles(api, io, startedFrom.hash, op) -> "this device's save was played on from an older one"
             else -> null
         }
     }
@@ -695,8 +710,8 @@ class SaveSync @Inject constructor(
     private suspend fun isOldCopy(api: RomMApi, romId: Long, local: LocalSave, inStep: SyncLedger.InStep?, scope: SyncScope): Boolean =
         if (inStep != null) inStep.mine == local.hash else versionsIn(api, romId, scope.slot).any { it.contentHash == local.hash }
 
-    /** Whether RomM's save is the device's but for files that are the emulator's own (sent before those were told apart). */
-    private suspend fun sameButOwnFiles(api: RomMApi, io: SaveIo, mine: LocalSave, op: RomMSyncOperation): Boolean {
+    /** Whether RomM's save is the device's ([mine], its hash) but for files that are the emulator's own (sent before those were told apart). */
+    private suspend fun sameButOwnFiles(api: RomMApi, io: SaveIo, mine: String, op: RomMSyncOperation): Boolean {
         if (!io.mayHoldOwnFiles || !op.fileName.endsWith(".zip")) return false
         val body = api.downloadSave(op.saveId ?: return false, deviceId = null, sessionId = null).body() ?: error("save ${op.saveId} answered no content")
         val theirs = File(context.cacheDir, "save-${op.saveId}.compare")
@@ -711,13 +726,26 @@ class SaveSync @Inject constructor(
     /** Sends [local]; the hash RomM has it under, or null when it wasn't taken. */
     private suspend fun upload(
         api: RomMApi, deviceId: String, romId: Long, io: SaveIo, local: LocalSave, sessionId: Long?, slot: String?,
-        emulator: String = io.emulator, overwrite: Boolean? = null,
+        emulator: String = io.emulator, overwrite: Boolean? = null, name: String = io.name,
     ): String? {
-        val part = MultipartBody.Part.createFormData("saveFile", io.name, local.upload.asRequestBody(OCTET))
+        val part = MultipartBody.Part.createFormData("saveFile", name, local.upload.asRequestBody(OCTET))
         val response = api.uploadSave(romId, emulator, slot, deviceId, local.hash, sessionId, part, overwrite)
-        Log.i(TAG, "Uploaded ${io.name} (${local.size} bytes, slot $slot): ${response.code()}")
+        Log.i(TAG, "Uploaded $name (${local.size} bytes, slot $slot): ${response.code()}")
         if (response.code() == 409 && slot != null) throw Newer()
         return if (response.isSuccessful) response.body()?.contentHash ?: local.hash else null
+    }
+
+    /**
+     * What a conflict's save is called in RomM's archive. RomM keeps a save outside a slot by its
+     * name alone, so each has its own: when the conflict was found ([at]) and which save it is
+     * ([hash]). Tried again, it's the same name, and no second copy.
+     */
+    private fun archiveName(name: String, at: Long, hash: String): String {
+        val stamp = LocalDateTime.ofInstant(Instant.ofEpochMilli(at), java.time.ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
+        val ending = "-$stamp-${hash.take(8)}" + name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
+        var stem = name.substringBeforeLast('.')
+        while ((stem + ending).toByteArray().size > MAX_NAME_BYTES) stem = stem.dropLast(1)
+        return stem + ending
     }
 
     /** Puts RomM's save in place of the one here, if that is still the [expected] one (its hash; null: none), or the player has [chosen]. */
@@ -800,8 +828,8 @@ class SaveSync @Inject constructor(
         fun read(): LocalSave?
         /** Whether a save in RomM may hold files of the emulator's own, from before they were told apart. */
         val mayHoldOwnFiles: Boolean get() = false
-        /** Whether [theirs], a zip of RomM's, holds [mine]'s files and, but for the emulator's own, no others. */
-        fun sameAs(theirs: File, mine: LocalSave): Boolean = false
+        /** Whether [theirs], a zip of RomM's, holds the files of the save hashed [mine] and, but for the emulator's own, no others. */
+        fun sameAs(theirs: File, mine: String): Boolean = false
         /**
          * Backs up what is there, then puts [incoming] (called [fileName] in RomM) in its place.
          * Throws [Occupied], with nothing changed, when a different save Genkan didn't know of is in
@@ -863,12 +891,12 @@ class SaveSync @Inject constructor(
         override val mayHoldOwnFiles get() = watched.notSaves.isNotEmpty()
         override fun present() = existing().let { there -> paths.any { it in there } }
 
-        override fun sameAs(theirs: File, mine: LocalSave): Boolean {
+        override fun sameAs(theirs: File, mine: String): Boolean {
             val stage = staging("compare")
             try {
                 unzipInto(theirs, stage)
                 SaveHash.filesOf(stage).filterNot { watched.isSave(it.first) }.forEach { it.second.delete() }
-                return SaveHash.ofFolder(stage) == mine.hash
+                return SaveHash.ofFolder(stage) == mine
             } finally {
                 stage.deleteRecursively()
             }
@@ -1003,6 +1031,8 @@ class SaveSync @Inject constructor(
         private const val WAITS = "RomM has a newer save; it comes down at the next start"
         /** The resume state's file name in RomM's states. */
         const val RESUME_NAME = "resume.state.gz"
+        /** What a file name may be long, here and in RomM. */
+        private const val MAX_NAME_BYTES = 255
         private const val CONFIRM_TIMEOUT_MS = 5_000L
         private val OCTET = "application/octet-stream".toMediaType()
     }

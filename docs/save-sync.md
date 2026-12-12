@@ -6,6 +6,9 @@ A game's save can be in more than one place on the device: the GameCube's, for o
 and in the built-in player. Each place is a copy of its own. For each, Genkan notes which save was
 there and which was RomM's newest when the two were last **in step**.
 
+A game's place is that of the player that runs it: the game's own choice of player, else its
+console's, as the launcher decides.
+
 ## When RomM's save may come down
 
 1. Only in the launch's own sync, just before the game starts, or when the player picks RomM's save
@@ -27,19 +30,27 @@ RomM has none for the game, or all of these hold:
 1. RomM finds it newer than its own newest, and takes it (it refuses with 409 when this device never
    had that newest one).
 2. RomM's newest is still the one this place was last in step with. Where that was never noted: the
-   game's other player has no note either, and the save wasn't started from a version older than
-   RomM's newest.
+   game's other player has no note either, and the save the game was started from was RomM's newest,
+   or is neither older than it by its file's time nor one of the older versions RomM keeps.
 3. All the files the save is known to have are here.
 4. It wasn't begun from nothing: the game had a save here when it started.
 
 ## What makes a conflict
 
 Any other difference. Both saves stay where they are, this device's is also archived in RomM
-(outside the slot, the same contents once), and nothing goes either way until the player chooses or
-both sides hold the same save. Two cases are not conflicts:
+(outside the slot, under a name of its own with the time, the same contents once), and nothing goes either way until the player chooses or
+both sides hold the same save. The status stays "Conflict" until then, also when the archiving or
+the rest of a sync failed, so the choice is always there. Two cases are not conflicts:
 
 - Neither side changed since they were in step, or they differ only in the emulator's own files.
 - RomM's save would go over another game's file. Nothing is replaced, and the status says whose it is.
+
+## The one limit
+
+The notes began with the version that brought these rules. An old copy played on offline with the
+version before it, and never sent, looks exactly like an ordinary play not sent yet: it goes up at
+the first sync after the upgrade, also over a newer save in RomM. RomM keeps that one among the
+slot's older versions.
 
 ## Deleting
 
