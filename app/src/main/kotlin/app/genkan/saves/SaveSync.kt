@@ -573,9 +573,11 @@ class SaveSync @Inject constructor(
         private val romId: Long,
         private val watched: WatchedEmulator,
         private val files: IFileService,
-        private var paths: List<String>,
+        learned: List<String>,
         private val romStem: String,
     ) : SaveIo {
+        /** The game's files. One an earlier version put under RomM's dated name is none: the emulator never read it. */
+        private var paths = learned.filter { SaveHash.undated(it) == it }
         private val single get() = paths.singleOrNull()?.takeIf { it.count { c -> c == '/' } == 1 }
         override val name get() = single?.substringAfter('/') ?: "$romStem.zip"
         override val emulator = watched.emulator
@@ -635,7 +637,7 @@ class SaveSync @Inject constructor(
         override suspend fun adopt(paths: List<String>): LocalSave? {
             saveFiles.claim(paths.map { SaveFileEntity(watched.emulator, it, romId) })
             // A file that is another game's stays that one's.
-            this.paths = saveFiles.paths(romId, watched.emulator)
+            this.paths = saveFiles.paths(romId, watched.emulator).filter { SaveHash.undated(it) == it }
             return read()
         }
 

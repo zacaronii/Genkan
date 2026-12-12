@@ -271,6 +271,67 @@ class SaveSyncTest {
         assertFalse(File(storage, "Genkan/saves/flycast/$serverName").exists())
     }
 
+    private val tag = " [2026-01-02_03-04-05]"
+
+    /** A download under the name RomM gives a save in a slot, for a game with [learned] files: where it must land. */
+    private fun dated(slug: String, name: String, bytes: ByteArray, learned: List<String>, lands: String, text: String) = runBlocking {
+        platform = slug
+        builtIn = slug != "psp"
+        val emulator = mapOf("dc" to "flycast", "psp" to "ppsspp").getOrDefault(slug, "dolphin")
+        rows.claim(learned.map { SaveFileEntity(emulator, it, 7) })
+        serverSave = bytes
+        serverName = name
+        sync().sync(7)
+        assertEquals(text, File(storage, lands).readText())
+        assertTrue(storage.walkTopDown().none { tag in it.name })
+        assertTrue(rows.paths(7, emulator).none { tag in it })
+    }
+
+    @Test
+    fun `a learned VMU's dated save goes over the VMU`() {
+        write(File(storage, "Genkan/saves/flycast/Game.A1.bin"), "here")
+        dated("dc", "Game.A1$tag.bin", "there".toByteArray(), listOf("flycast/Game.A1.bin"), "Genkan/saves/flycast/Game.A1.bin", "there")
+        assertEquals(listOf("here"), backups())
+    }
+
+    @Test
+    fun `a GameCube, a Wii and a PSP save's dated zip puts its files where they belong`() {
+        val gci = "GC/JAP/Card A/01-ABCJ-save.gci"
+        dated("ngc", "Game$tag.zip", zip(gci to "cube"), listOf(gci), "Genkan/saves/dolphin/User/$gci", "cube")
+        clean()
+        val wii = "Wii/title/00010000/41424344/data/save.bin"
+        dated("wii", "Game$tag.zip", zip(wii to "wii"), emptyList(), "Genkan/saves/dolphin/User/$wii", "wii")
+        clean()
+        dated("psp", "Game$tag.zip", zip(path to "psp"), emptyList(), "ppsspp/$path", "psp")
+    }
+
+    @Test
+    fun `RomM's dated save, chosen for a conflict, goes over the VMU`() = runBlocking {
+        platform = "dc"
+        builtIn = true
+        val vmu = File(storage, "Genkan/saves/flycast/Game.A1.bin")
+        write(vmu, "here")
+        serverSave = "there".toByteArray()
+        serverName = "Game.A1$tag.bin"
+        val sync = sync()
+        sync.sync(7)
+        assertEquals("here", vmu.readText())
+        assertTrue(sync.resolve(7, keepDevice = false))
+        assertEquals("there", vmu.readText())
+    }
+
+    @Test
+    fun `a file an earlier version put under RomM's dated name isn't taken for the game's save`() = runBlocking {
+        platform = "dc"
+        builtIn = true
+        answer = { "upload" }
+        rows.claim(listOf(SaveFileEntity("flycast", "flycast/Game.A1$tag.bin", 7), SaveFileEntity("flycast", "flycast/Game.A1.bin", 7)))
+        write(File(storage, "Genkan/saves/flycast/Game.A1$tag.bin"), "never read by the emulator")
+        write(File(storage, "Genkan/saves/flycast/Game.A1.bin"), "the game's")
+        sync().sync(7)
+        assertEquals("the game's", uploads.single().bytes.decodeToString())
+    }
+
     private class FakeSaveFileDao : SaveFileDao {
         private val rows = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, Long>()
         override suspend fun paths(romId: Long, emulator: String) =

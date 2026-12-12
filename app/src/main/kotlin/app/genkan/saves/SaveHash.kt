@@ -46,7 +46,7 @@ object SaveHash {
      */
     fun undated(fileName: String): String = fileName.replace(DATED, "")
 
-    private val DATED = Regex(""" \[\d{4}-\d{2}-\d{2}[ _T]\d{2}-\d{2}-\d{2}(-\d+)?]""")
+    private val DATED = Regex(""" \[\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d+)?]""")
 
     fun filesOf(folder: File): List<Pair<String, File>> =
         folder.walkTopDown().filter { it.isFile }
