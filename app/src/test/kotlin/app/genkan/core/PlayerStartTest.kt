@@ -70,6 +70,12 @@ class PlayerStartTest {
     /** The player's screen made again from [old], its process having ended. */
     private fun ended(old: Intent) = player(old).create(Bundle()).start()
 
+    /** Does [step], at which the player starts: the rest of the start, which would load a core, is stopped. */
+    private fun ActivityController<CoreActivity>.opened(step: ActivityController<CoreActivity>.() -> Unit): ActivityController<CoreActivity> = also {
+        step()
+        get().lifecycleScope.coroutineContext.cancelChildren()
+    }
+
     private fun scratches() = File(app.filesDir, TestSaves.FOLDER).walkTopDown().count { it.name == "battery" }
 
     private fun <T> CoreActivity.field(name: String): T {
@@ -84,8 +90,6 @@ class PlayerStartTest {
 
     /** A game loaded in [player]: its core gives [save] and [state]. */
     private fun loaded(player: CoreActivity, save: ByteArray, state: ByteArray) {
-        // The start's own work would go on to load a core.
-        player.lifecycleScope.coroutineContext.cancelChildren()
         val view = mockk<GLRetroView>(relaxed = true)
         every { view.gameLoaded } returns true
         every { view.serializeState(any()) } returns state
@@ -114,7 +118,7 @@ class PlayerStartTest {
     @Test
     fun `an ended player opens the game it is started with now`() {
         val player = ended(start(first, test = true, NewerSave.COPIED))
-        player.newIntent(start(second, test = true)).resume()
+        player.opened { newIntent(start(second, test = true)) }.resume()
         assertEquals(second, player.get().field<File?>("startedRom"))
         assertEquals(1, scratches())
         assertFalse(player.get().isFinishing)
@@ -124,7 +128,7 @@ class PlayerStartTest {
     @Test
     fun `a test play after an ended real one writes to scratch`() {
         val player = ended(start(first, test = false))
-        player.newIntent(start(first, test = true)).resume()
+        player.opened { newIntent(start(first, test = true)) }.resume()
         val root = File(app.filesDir, TestSaves.FOLDER).path
         assertTrue(player.get().savesTo().path.startsWith(root))
         assertTrue(player.get().statesTo().file(SaveStates.RESUME).path.startsWith(root))
@@ -133,7 +137,7 @@ class PlayerStartTest {
     @Test
     fun `a real play after an ended test play writes to the real saves`() {
         val player = ended(start(first, test = true))
-        player.newIntent(start(first, test = false)).resume()
+        player.opened { newIntent(start(first, test = false)) }.resume()
         assertEquals(CoreSaves.fileFor("gb", CoreCatalog.forPlatform("gb")!!, first), player.get().savesTo())
         assertTrue(player.get().statesTo().file(SaveStates.RESUME).path.startsWith(File(app.filesDir, SaveStates.FOLDER).path))
         assertEquals(0, scratches())
@@ -150,7 +154,7 @@ class PlayerStartTest {
 
     @Test
     fun `another game is started once the open one is kept and closed under its own name`() {
-        val player = player(start(first, test = true)).create().start().resume()
+        val player = player(start(first, test = true)).opened { create() }.start().resume()
         val game = player.get()
         val (save, states) = game.savesTo() to game.statesTo()
         loaded(game, byteArrayOf(1, 2, 3), byteArrayOf(4, 5, 6))
@@ -168,7 +172,7 @@ class PlayerStartTest {
 
     @Test
     fun `the same game goes on when it is started again`() {
-        val player = player(start(first, test = true)).create().start().resume()
+        val player = player(start(first, test = true)).opened { create() }.start().resume()
         loaded(player.get(), byteArrayOf(1), byteArrayOf(2))
         player.newIntent(start(first, test = true, NewerSave.COPIED))
         shadowOf(Looper.getMainLooper()).idle()
@@ -184,7 +188,7 @@ class PlayerStartTest {
     fun `a real play of the game that is open as a test play closes it first`() = otherSaves(openAsTest = true)
 
     private fun otherSaves(openAsTest: Boolean) {
-        val player = player(start(first, openAsTest)).create().start().resume()
+        val player = player(start(first, openAsTest)).opened { create() }.start().resume()
         val game = player.get()
         val save = game.savesTo()
         loaded(game, byteArrayOf(7, 8), byteArrayOf(9))
@@ -199,7 +203,7 @@ class PlayerStartTest {
 
     @Test
     fun `the process ends with the screen even when Android only takes it away`() {
-        val player = player(start(first, test = true)).create().start().resume()
+        val player = player(start(first, test = true)).opened { create() }.start().resume()
         loaded(player.get(), byteArrayOf(1), byteArrayOf(2))
         ShadowProcess.reset()
         player.pause().stop().destroy()
@@ -208,7 +212,7 @@ class PlayerStartTest {
 
     @Test
     fun `with the launcher out of reach the open game stays and says so`() {
-        val player = player(start(first, test = true)).create().start().resume()
+        val player = player(start(first, test = true)).opened { create() }.start().resume()
         loaded(player.get(), byteArrayOf(1), byteArrayOf(2))
         player.get().host = null
         player.newIntent(start(second, test = true))
