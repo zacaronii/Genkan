@@ -45,25 +45,42 @@ class TableText(private val table: CharTable, private val unit: Int = 2) {
         }
     }
 
-    /** [bytes] as codes from [from] (any alignment: a game's buffer can start at an odd address). */
+    /**
+     * [bytes] as codes from [from] (any alignment: a game's buffer can start at an odd address). A
+     * table may mix widths (the catalog's docs/format.md, "Codes of two widths"): at each place the
+     * longest code it lists; where it lists none but longer ones begin with the byte there, one it
+     * lacks, as long as those; else one of [unit] bytes.
+     */
     fun tokens(bytes: ByteArray, from: Int, until: Int): List<Token> {
         val out = mutableListOf<Token>()
         var i = from
-        while (i + unit <= until) {
-            val code = buildString { for (k in 0 until unit) append("%02X".format(bytes[i + k].toInt() and 0xFF)) }
+        while (i < until) {
+            val width = table.widthAt(bytes, i, until, unit)
+            if (i + width > until) break
+            val code = buildString { for (k in 0 until width) append("%02X".format(bytes[i + k].toInt() and 0xFF)) }
             val text = table.char(code)
             // The code's value, for telling controls apart: Human's are 0x8000 up (0xFFF9, 0x8100).
             val value = (if (table.littleEndian) code.chunked(2).reversed().joinToString("") else code).toLong(16)
-            val high = 1L shl (unit * 8 - 1)
+            val high = 1L shl (width * 8 - 1)
             out += when {
                 text != null -> Token.Known(text)
+                // Longer than the table's shortest: its first byte says it's a character (a kanji).
+                width > unit && !table.isBreak(code) -> Token.Unknown(code)
                 table.isBreak(code) || value >= high || value == 0L -> Token.Control(code)
                 else -> Token.Unknown(code)
             }
-            i += unit
+            i += width
         }
         return out
     }
+
+    /**
+     * The codes around [hit], where one is known to begin, from at most [before] bytes back to [until].
+     * Where widths are mixed, the first place back there can be in the middle of a code: the codes
+     * fall into step after a few, and from [hit] on they're cut from there whatever came before.
+     */
+    fun tokensAround(bytes: ByteArray, hit: Int, before: Int, until: Int): List<Token> =
+        tokens(bytes, hit - minOf(hit, before) / unit * unit, hit) + tokens(bytes, hit, until)
 
     /**
      * [ocr] as the game wrote it, from the codes around where its kana were found ([tokens]),
