@@ -49,6 +49,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -417,7 +418,14 @@ private fun BusyDetailsButton(label: String, style: ButtonStyle, progress: Float
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (isBusy) BusyRing(progress, text)
-            Text(label, style = MaterialTheme.typography.labelLarge, color = text, maxLines = 1)
+            // A label too long for one line takes two, close enough together for the button.
+            var wrapped by remember(label) { mutableStateOf(false) }
+            val line = MaterialTheme.typography.labelLarge
+            Text(
+                label, Modifier.padding(horizontal = 6.dp), color = text, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                style = if (wrapped) line.copy(lineHeight = line.fontSize * 1.15f) else line,
+                onTextLayout = { if (it.lineCount > 1) wrapped = true },
+            )
         }
     }
 }

@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
@@ -194,6 +195,12 @@ class GameDetailsViewModel @Inject constructor(
 
     init {
         viewModelScope.launch { launcher.inFront.drop(1).collect { readerPinned.value = false } }
+        // The save line is about the save of what plays the game: chosen on its sheet, in the player's
+        // menu (as home comes back) or for its whole console.
+        viewModelScope.launch {
+            combine(focusedGame.focus, gamePlayers.changes, launcher.inFront, playerSettings.enabled) { focus, _, _, _ -> focus?.game }
+                .collectLatest { game -> if (game != null && !LocalShelves.isLocal(game)) saveSyncRef.checkPlayer(game.id) }
+        }
         // A message about one game means nothing once another is focused.
         viewModelScope.launch {
             focusedGame.focus.map { it?.game?.id }.drop(1).collect {
@@ -249,8 +256,9 @@ class GameDetailsViewModel @Inject constructor(
     /** Deletes the focused game's download; the screen asks for a second tap first. */
     fun deleteDownload() {
         val game = details.value?.focus?.game ?: return
-        downloadQueue.delete(game.id)
+        val stayed = downloadQueue.delete(game.id)
         show("Deleted ${game.name} from this device")
+        viewModelScope.launch { if (runCatching { stayed.await() }.getOrDefault(false)) show(GameDetailsFormat.deletedButState(game.name)) }
     }
 
     /**
@@ -456,6 +464,7 @@ class GameDetailsViewModel @Inject constructor(
                         (saveSyncRef.status.value[game.id] as? SaveStatus.Conflict)?.let(GameDetailsFormat::newerLine) ?: "Another player's save here is newer; press again"
                     SaveSync.Settled.GAME_OPEN -> "Close the game first, then choose again"
                     SaveSync.Settled.ANOTHER_GAMES -> "Another game uses the same save file, so it stays as it is"
+                    SaveSync.Settled.NONE_HERE -> "There's no save here for this player to keep; RomM's can be kept"
                     SaveSync.Settled.FAILED ->
                         "Couldn't settle the save: " + ((saveSyncRef.status.value[game.id] as? SaveStatus.Conflict)?.why ?: "is RomM reachable?")
                 },

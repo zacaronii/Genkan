@@ -93,10 +93,39 @@ class SaveStatesTest {
         states(core = "snes9x", game = "7").write(1, byteArrayOf(1))
         states(core = "mgba", game = "7").write(1, byteArrayOf(1))
         states(core = "mgba", game = "8").write(1, byteArrayOf(1))
-        UnpackedGames(File(temp.root, "unpacked"), root).forget(7)
+        UnpackedGames(File(temp.root, "unpacked"), root).forget(UnpackedGames.Game(7, "Game.zip"))
         assertFalse(SaveStates.dirFor(root, "snes9x", "7").exists())
         assertFalse(SaveStates.dirFor(root, "mgba", "7").exists())
         assertTrue(SaveStates.dirFor(root, "mgba", "8").exists())
+    }
+
+    @Test
+    fun `a state that stays when its game is removed is that game's alone`() {
+        val games = UnpackedGames(File(temp.root, "unpacked"), root, comesBack = { _, _ -> false })
+        val game = UnpackedGames.Game(7, "Game.zip")
+        states(game = "7").write(1, byteArrayOf(1))
+        assertFalse("a slot goes", games.forget(game))
+        states(game = "7").write(SaveStates.RESUME, byteArrayOf(5))
+        val at = states(game = "7").savedAt(SaveStates.RESUME)
+        assertTrue(games.forget(game))
+        // The id is another game's: it has none, and removing that one takes nothing of the first's.
+        for (name in listOf("Other.zip", "game.zip", "Game.zip.zip")) {
+            games.bringBack(game.copy(fileName = name))
+            assertEquals(SaveStates.Read.Empty, states(game = "7").peek(SaveStates.RESUME))
+            states(game = "7").write(SaveStates.RESUME, byteArrayOf(9))
+            assertTrue(games.forget(game.copy(fileName = name)))
+        }
+        games.bringBack(game)
+        assertEquals(at, states(game = "7").savedAt(SaveStates.RESUME))
+        // Never over one that is there.
+        assertTrue(games.forget(game))
+        states(game = "7").write(SaveStates.RESUME, byteArrayOf(6))
+        games.bringBack(game)
+        assertArrayEquals(byteArrayOf(6), (states(game = "7").read(SaveStates.RESUME) as SaveStates.Read.State).bytes)
+        // Removed again: the later one stays.
+        assertTrue(games.forget(game))
+        games.bringBack(game)
+        assertArrayEquals(byteArrayOf(6), (states(game = "7").read(SaveStates.RESUME) as SaveStates.Read.State).bytes)
     }
 
     @Test

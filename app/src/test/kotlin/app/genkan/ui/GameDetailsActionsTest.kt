@@ -2,6 +2,7 @@ package app.genkan.ui
 
 import android.app.Application
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -13,9 +14,11 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.genkan.core.ScreenLook
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -108,6 +111,21 @@ class GameDetailsActionsTest {
         assertEquals(listOf("pcsx2_upscale_multiplier"), pressed)
         // Something set for this game alone: Reset is there.
         compose.onNodeWithText("Reset").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a long label is whole on its button`() {
+        fun row(value: String) = app.genkan.core.SettingRow(app.genkan.core.GameSettings.PLAYS_WITH, "Plays with", value, app.genkan.core.SettingSource.GAME)
+        var value by mutableStateOf("GL")
+        compose.setContent { GameDetailsContent(details = FakeData.fullDetails.copy(settings = GameSettingsNote(listOf(row(value)))), onShowReader = {}) }
+        for ((own, lines) in listOf("GL" to 1, "DuckStation" to 2, "PCSX ReARMed (built in)" to 2)) {
+            value = own
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText("Game settings ($own)", useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val text = layouts.single()
+            assertEquals(own, lines, text.lineCount)
+            assertFalse(own, text.hasVisualOverflow || (0 until text.lineCount).any(text::isLineEllipsized))
+        }
     }
 
     private fun fiveButtons() = FakeData.fullDetails.copy(look = GameLook(null, ScreenLook.SHARP))

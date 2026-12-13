@@ -854,8 +854,9 @@ class LibraryViewModel @Inject constructor(
                 if (menu.deleteArmed) {
                     feedback.play(Cue.SELECT)
                     closeQuickMenu()
-                    downloadQueue.delete(game.id)
+                    val stayed = downloadQueue.delete(game.id)
                     show("Deleted ${game.name}")
+                    viewModelScope.launch { if (runCatching { stayed.await() }.getOrDefault(false)) show(GameDetailsFormat.deletedButState(game.name)) }
                 } else {
                     feedback.play(Cue.ERROR)
                     _quickMenu.value = menu.copy(deleteArmed = true)

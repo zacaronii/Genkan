@@ -88,6 +88,18 @@ class TestSavesTest {
     }
 
     @Test
+    fun `the last test play's resume state comes along with its own time`() {
+        val real = realPaths()
+        val scratch = TestSaves.pathsFor(true, root, "core", "42-game", real)
+        assertTrue(TestSaves.prepare(real, scratch))
+        val resume = File(scratch.statesDirectory, "resume.state.gz").apply { writeBytes(byteArrayOf(7)) }
+        assertTrue("the case", resume.setLastModified(1_700_000_000_000))
+        assertTrue(TestSaves.prepare(real, scratch))
+        assertEquals(listOf<Byte>(7), resume.readBytes().toList())
+        assertEquals(1_700_000_000_000, resume.lastModified())
+    }
+
+    @Test
     fun `a game with no save or states yet starts with empty scratch`() {
         val real = TestSaves.Paths(File(folder.root, "none/Game.srm"), File(folder.root, "none/saves"), File(folder.root, "none/states"))
         val scratch = TestSaves.pathsFor(true, root, "core", "1-new", real)

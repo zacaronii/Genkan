@@ -654,6 +654,20 @@ class ScreenshotTest {
         )
     }
 
+    /** A game with a player of its own whose name is too long for one line of the button. */
+    @Test
+    @Config(qualifiers = BOTTOM_SCREEN)
+    fun gameDetailsOwnPlayer() = shoot("game_details_own_player", BOTTOM_PIXELS) {
+        GameDetailsContent(
+            details = FakeData.fullDetails.copy(
+                look = GameLook(null, app.genkan.core.ScreenLook.SHARP),
+                settings = GameSettingsNote(listOf(app.genkan.core.SettingRow(app.genkan.core.GameSettings.PLAYS_WITH, "Plays with", "DuckStation", app.genkan.core.SettingSource.GAME))),
+            ),
+            onShowReader = {},
+            actionsScroll = rememberScrollState(Int.MAX_VALUE),
+        )
+    }
+
     /** A game's settings sheet: each value with where it comes from, the game's own marked, Reset there. */
     @Test
     @Config(qualifiers = BOTTOM_SCREEN)

@@ -25,6 +25,9 @@ object GameDetailsFormat {
 
     private const val SEPARATOR = "$NBSP$NBSP·  "
 
+    /** A game deleted whose last state is nowhere else, so that it stays ([app.genkan.core.UnpackedGames.forget]). */
+    fun deletedButState(name: String) = "Deleted $name. Where you left off isn't the game's in RomM, so it stays here for the next download"
+
     /** "42 min" under an hour, "5 h 42 min" from there, held together on one line. */
     fun duration(ms: Long): String {
         val minutes = ms.coerceAtLeast(0) / 60_000

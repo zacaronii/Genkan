@@ -18,6 +18,7 @@ import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -44,6 +45,8 @@ class DownloadQueueSpaceTest {
         override suspend fun requeueInterrupted() { write(); kept.requeueInterrupted() }
     }
     private lateinit var queue: DownloadQueue
+    private lateinit var account: RomMAccount
+    private val states = File("build/states-test")
 
     @Before
     fun start() {
@@ -59,16 +62,17 @@ class DownloadQueueSpaceTest {
             }
         }
         server.start()
-        val account = RomMAccount(server.url("/").toString(), "token", "device", 1, "tester", "4.0.0")
+        account = RomMAccount(server.url("/").toString(), "token", "device", 1, "tester", "4.0.0")
         val api = RomMApiFactory.create(account.baseUrl, account.token, OkHttpClient())
-        val session = mockk<RomMSession> { every { currentAccount() } returns account; every { api() } returns api }
-        queue = DownloadQueue({}, dao, session, OkHttpClient(), app.genkan.core.UnpackedGames(File("build/unpacked-test")))
+        val session = mockk<RomMSession> { every { currentAccount() } answers { account }; every { api() } returns api }
+        queue = DownloadQueue({}, dao, session, OkHttpClient(), app.genkan.core.UnpackedGames(File("build/unpacked-test"), states) { _, _ -> false })
         queue.root.deleteRecursively()
     }
 
     @After
     fun stop() {
         queue.root.deleteRecursively()
+        states.deleteRecursively()
         server.close()
     }
 
@@ -118,6 +122,37 @@ class DownloadQueueSpaceTest {
         assertTrue(queue.hasWork())
         run()
         assertEquals(listOf(DownloadState.INSTALLED, DownloadState.INSTALLED), listOf(dao.get(1)!!.state, dao.get(2)!!.state))
+    }
+
+    @Test
+    fun `where a deleted game was left stays here, and is there before the next download can be started`() = runBlocking {
+        fun state(id: Long) = File(states, "core/$id/resume.state.gz")
+        queue.enqueue(game(1)).join()
+        run()
+        assertFalse(queue.delete(1).await())
+        queue.enqueue(game(1)).join()
+        run()
+        state(1).apply { parentFile!!.mkdirs() }.writeText("left here")
+        assertTrue(queue.delete(1).await())
+        assertFalse(state(1).exists())
+        queue.enqueue(game(1)).join()
+        // A download taken back takes nothing with it.
+        queue.cancel(1).join()
+        // The same RomM at another of its addresses.
+        account = account.copy(baseUrl = account.baseUrl.replace("localhost", "127.0.0.1").also { assertNotEquals("the case", account.baseUrl, it) })
+        queue.enqueue(game(1)).join()
+        run()
+        assertEquals("left here", state(1).readText())
+        // Another game under the same id, in another RomM: it gets none, and the first's stays for it.
+        assertTrue(queue.delete(1).await())
+        queue.enqueue(game(1).copy(fsName = "Other.iso")).join()
+        run()
+        assertEquals(DownloadState.INSTALLED, dao.get(1)!!.state)
+        assertFalse(state(1).exists())
+        queue.delete(1).join()
+        queue.enqueue(game(1)).join()
+        run()
+        assertEquals("left here", state(1).readText())
     }
 
     /** What ends Genkan: an exception nothing caught. */
