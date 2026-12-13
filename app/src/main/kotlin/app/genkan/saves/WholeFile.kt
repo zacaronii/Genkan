@@ -39,17 +39,29 @@ object WholeFile {
     fun copy(from: File, to: File, keepTime: Boolean = false) =
         write(to, from.lastModified().takeIf { keepTime }) { out -> from.inputStream().use { it.copyTo(out) } }
 
+    /** Held for the whole of a folder's swap, and to put one right: [recover] would take a folder still being filled for one left behind. */
+    private val swapping = Any()
+
+    /** The empty folder a replacement is put in, before the swap. */
+    class Filling internal constructor(val root: File) {
+        /** Writes the file [path]. Fails when the folder has gone: made again, it would lack the files before this one. */
+        fun write(path: String, write: (OutputStream) -> Unit) {
+            if (!root.isDirectory) throw IOException("${root.name} went away while it was filled")
+            WholeFile.write(File(root, path), write = write)
+        }
+    }
+
     /**
      * Replaces [folder]'s contents with what [fill] puts in the empty folder it's given: filled
      * beside it, then swapped. A swap cut short is undone or finished by [recover].
      */
-    fun replaceFolder(folder: File, fill: (File) -> Unit) {
+    fun replaceFolder(folder: File, fill: (Filling) -> Unit) = synchronized(swapping) {
         recover(folder)
         val new = File(folder.path + NEW)
         val old = File(folder.path + OLD)
         try {
             if (!new.mkdirs()) throw IOException("couldn't make ${new.name}")
-            fill(new)
+            fill(Filling(new))
             if (folder.exists() && !folder.renameTo(old)) throw IOException("couldn't move ${folder.name} aside")
             if (!new.renameTo(folder)) throw IOException("couldn't put ${folder.name} in place")
         } catch (e: Throwable) {
@@ -57,14 +69,19 @@ object WholeFile {
             throw e
         }
         old.deleteRecursively()
+        Unit
     }
 
-    /** Puts [folder] right after a swap that was cut short: the one before goes back, unless the new one is in place. */
-    fun recover(folder: File) {
+    /**
+     * Puts [folder] right after a swap that was cut short: the one before goes back, unless the new
+     * one is in place. Waits for a swap still going on.
+     */
+    fun recover(folder: File): Unit = synchronized(swapping) {
         val old = File(folder.path + OLD)
         if (!folder.exists() && old.exists()) old.renameTo(folder)
         // Only once the folder is there is the one kept aside let go.
         if (folder.exists()) old.deleteRecursively()
         File(folder.path + NEW).deleteRecursively()
+        Unit
     }
 }

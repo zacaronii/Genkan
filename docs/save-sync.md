@@ -65,7 +65,8 @@ come from its start, and are fixed there.
    file goes (or the reverse), never is. A resume state has to be whole and the core's own.
 7. It goes in whole or not at all. Each file is written beside its place, flushed to storage and then
    renamed over it; a folder is filled beside and swapped. A save of several files is noted while it
-   goes in. Cut short, it goes back to what it was when Genkan starts again or at the next sync.
+   goes in. Cut short, it goes back to what it was when Genkan starts again, at the game's next start
+   or at the next sync; what is there by then is copied aside first, and if it can't be, it stays.
    Until it could be put back nothing is sent, also not by a choice in a conflict, and the status says so.
 8. RomM is told only once the save is in place. If that fails, the sync failed, and is tried again.
 

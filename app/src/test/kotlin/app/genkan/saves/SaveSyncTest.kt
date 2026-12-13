@@ -2984,8 +2984,9 @@ class SaveSyncTest {
         romm.sent = page
         assertEquals(SaveSync.Settled.FAILED, sync.resolve(7, keepDevice = false))
         assertEquals("here", card.readText())
+        var noHash: String? = null
         coEvery { api.negotiateSync(any()) } answers {
-            Response.success(romm.negotiate(firstArg()).let { n -> n.copy(operations = n.operations.map { it.copy(action = "download", serverContentHash = null) }) })
+            Response.success(romm.negotiate(firstArg()).let { n -> n.copy(operations = n.operations.map { it.copy(action = "download", serverContentHash = noHash) }) })
         }
         card.delete()
         romm.sent = ByteArray(0)
@@ -2994,6 +2995,10 @@ class SaveSyncTest {
         romm.sent = null
         sync.sync(7, atStart = true)
         assertEquals("the case: it comes down without a hash", "there", card.readText())
+        noHash = ""
+        card.delete()
+        sync.sync(7, atStart = true)
+        assertEquals("an empty one is none", "there", card.readText())
     }
 
     @Test
@@ -3118,6 +3123,180 @@ class SaveSyncTest {
         assertEquals("here", File(folder, "main").readText())
         assertFalse(ledger().startedWithout(7, folder.path))
         assertEquals(listOf(folder.name), folder.parentFile!!.list()!!.toList())
+    }
+
+    private val placings get() = PlacementLog(File(context.filesDir, PlacementLog.FOLDER))
+    private val dolphinApp = File(storage, "Android/data/org.dolphinemu.dolphinemu/files")
+    private val moreGci = "GC/JAP/Card A/01-ABCJ-more.gci"
+
+    /** The app's save folder, reached by a helper whose copies and deletions [mayCopy] and [mayDelete] may refuse (false) or watch. */
+    private fun inTheApp(mayCopy: (String, String) -> Boolean = { _, _ -> true }, mayDelete: (String) -> Boolean = { true }) {
+        platform = "ngc"
+        builtIn = true
+        ownChoice = CoreCatalog.EXTERNAL
+        dolphinApp.mkdirs()
+        val real = FileService()
+        shizuku = mockk {
+            coEvery { files() } returns mockk<FileService> {
+                every { list(any()) } answers { real.list(firstArg()) }
+                every { deleteRecursively(any()) } answers { mayDelete(firstArg()) && real.deleteRecursively(firstArg()) }
+                every { copy(any(), any()) } answers { mayCopy(firstArg(), secondArg()) && real.copy(firstArg(), secondArg()) }
+            }
+        }
+    }
+
+    /** A placement cut short: [gci] is half RomM's and was "here", [moreGci] is RomM's and wasn't there. */
+    private fun cutShort(): File {
+        write(File(dolphinApp, gci), "there, half")
+        write(File(dolphinApp, moreGci), "there's")
+        val backup = File(storage, "Genkan/save-backups/dolphin/rom-7/earlier")
+        write(File(backup, gci), "here")
+        rows.claim(gci, moreGci)
+        placings.begin(7, PlacementLog.Placement("dolphin", dolphinApp.path, true, backup.path, listOf(gci), listOf(moreGci)))
+        return backup
+    }
+
+    private fun FakeSaveFileDao.claim(vararg paths: String) = runBlocking { claim(paths.map { SaveFileEntity("dolphin", it, 7) }) }
+
+    @Test
+    fun `a mix that can't be copied aside stays as it is, noted, until it can`() = runBlocking {
+        for (refused in listOf(gci, moreGci)) {
+            var full = true
+            inTheApp(mayCopy = { from, _ -> !(full && from == File(dolphinApp, refused).path) })
+            cutShort()
+            signedIn = false
+            val sync = sync()
+            sync.sync(7, atStart = true)
+            assertEquals("there, half", File(dolphinApp, gci).readText())
+            assertEquals("there's", File(dolphinApp, moreGci).readText())
+            assertEquals(listOf(7L), placings.pending())
+            assertEquals("part of a copy is no copy", listOf("here"), backups())
+            full = false
+            sync.sync(7, atStart = true)
+            assertEquals("here", File(dolphinApp, gci).readText())
+            assertFalse(File(dolphinApp, moreGci).exists())
+            assertTrue(placings.pending().isEmpty())
+            assertEquals(setOf("here", "there, half", "there's"), backups().toSet())
+            File(storage, "Genkan/save-backups").deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a mix whose new file can't be taken away stays noted`() = runBlocking {
+        var stuck = true
+        inTheApp(mayDelete = { !stuck })
+        cutShort()
+        signedIn = false
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertEquals(listOf(7L), placings.pending())
+        stuck = false
+        sync.sync(7, atStart = true)
+        assertFalse(File(dolphinApp, moreGci).exists())
+        assertTrue(placings.pending().isEmpty())
+    }
+
+    @Test
+    fun `a failed replacement whose new file can't be taken away stays noted`() = runBlocking {
+        // The second file in the app's folder fails, and the first, which wasn't there before, stays.
+        var written = 0
+        inTheApp(mayCopy = { _, to -> !(to.startsWith(dolphinApp.path) && ++written > 1) }, mayDelete = { false })
+        romm.put(zip(gci to "there", moreGci to "there too"))
+        sync().sync(7, atStart = true)
+        assertEquals(2, written)
+        assertEquals(listOf(7L), placings.pending())
+    }
+
+    @Test
+    fun `a game that starts waits for its save to be put back`() = runBlocking {
+        lateinit var sync: SaveSync
+        var started: kotlinx.coroutines.Job? = null
+        var early = false
+        inTheApp(mayCopy = { _, to ->
+            if (to == File(dolphinApp, gci).path) {
+                started = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { sync.gameStarting(7) }
+                Thread.sleep(200)
+                early = started.isCompleted
+            }
+            true
+        })
+        cutShort()
+        signedIn = false
+        sync = sync()
+        sync.sync(7, atStart = true)
+        assertFalse("started in the middle of it", early)
+        withTimeout(5_000) { started!!.join() }
+        assertEquals("here", File(dolphinApp, gci).readText())
+    }
+
+    @Test
+    fun `what a game starts from is the save put back, not the mix`() = runBlocking {
+        inTheApp()
+        val backup = cutShort()
+        sync().beforeLaunch(7, platform)
+        assertEquals("here", File(dolphinApp, gci).readText())
+        assertTrue(placings.pending().isEmpty())
+        assertEquals(SaveHash.ofFolder(backup), ledger().playedFrom(7, dolphinApp.path))
+    }
+
+    @Test
+    fun `a start in the middle of RomM's save going in reads it once it's all there`() = runBlocking {
+        lateinit var sync: SaveSync
+        var note: kotlinx.coroutines.Job? = null
+        val readWhilePlacing = mutableListOf<String>()
+        var placing = false
+        inTheApp(mayCopy = { from, to ->
+            if (placing && from.startsWith(dolphinApp.path)) readWhilePlacing += from
+            if (to == File(dolphinApp, moreGci).path) {
+                placing = true
+                note = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { sync.beforeLaunch(7, platform) }
+                Thread.sleep(300)
+                placing = false
+            }
+            true
+        })
+        rows.claim(gci)
+        // In step with RomM's, until another device sends a newer one.
+        write(File(dolphinApp, gci), "here")
+        sync = sync()
+        sync.sync(7, atStart = false)
+        romm.put(zip(gci to "there", moreGci to "there too"))
+        sync.sync(7, atStart = true)
+        withTimeout(5_000) { note!!.join() }
+        assertTrue("read while it went in: $readWhilePlacing", readWhilePlacing.isEmpty())
+        assertEquals(mapOf(gci to "there", moreGci to "there too"), listOf(gci, moreGci).associateWith { File(dolphinApp, it).readText() })
+    }
+
+    @Test
+    fun `a start that reads the save while a sync does takes nothing from what is sent`() = runBlocking {
+        lateinit var sync: SaveSync
+        var once = false
+        inTheApp(mayCopy = { from, to ->
+            // The sync has the first file out; the start reads both, and is done, before the second.
+            if (!once && "/.staging/" in to && File(to).parentFile!!.walkTopDown().any { it.isFile }) {
+                once = true
+                runBlocking { sync.beforeLaunch(7, platform) }
+            }
+            from.isNotEmpty()
+        })
+        write(File(dolphinApp, gci), "one")
+        write(File(dolphinApp, moreGci), "two")
+        rows.claim(gci, moreGci)
+        sync = sync()
+        sync.sync(7, atStart = false)
+        assertTrue("the case", once)
+        assertEquals(mapOf(gci to "one", moreGci to "two"), newest())
+        assertEquals("nothing left behind", emptyList<String>(), File(storage, "Genkan/.staging").list()!!.toList())
+    }
+
+    @Test
+    fun `copies a Genkan that was ended left staged are gone at its next start, and nothing else there`() = runBlocking {
+        val staging = File(storage, "Genkan/.staging")
+        for (name in listOf("7-out", "7-in-3", "12-compare-1")) write(File(staging, "$name/a"), "left")
+        write(File(staging, "bios/a"), "another's")
+        sync().start()
+        withTimeout(5_000) { while (staging.list()!!.size > 1) delay(10) }
+        assertEquals(listOf("bios"), staging.list()!!.toList())
     }
 
     private class FakeSaveFileDao : SaveFileDao {
