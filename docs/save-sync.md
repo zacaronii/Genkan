@@ -99,9 +99,10 @@ the state counts as another. For a state another device sent, RomM's times decid
 RomM's newest save, it counts as from before that save. If RomM can't say when that was, the state
 stays there until the next start.
 
-A state known to be from before the save here isn't sent under the game's own name, as another
-device would take it for a newer one. It goes up once the game is left with its save again. (When
-both states changed, it's still kept beside RomM's.)
+A state known to be from before the save here isn't sent as the game's own, as another device would
+take it for a newer one. It goes up beside RomM's as `resume-before-save-<time>`, the same file each
+time, and no device takes it by itself. Once the game is left with its save again, its state is the
+game's own again, and that file stays in RomM as it is.
 
 There's no question in any other case, nor where the saves aren't synced (3DS, PS2). The pause menu's
 "Where you left off" doesn't ask.
@@ -138,3 +139,7 @@ then replaces the newer save, with no copy on that device; it's among the slot's
 
 A save deleted in RomM is never deleted here. One deleted only here comes down again at the next
 start, as it may just be with the game's other player: delete it in RomM too.
+
+Deleting a download deletes its save states here. But where the game was left last stays on the device
+if it isn't the game's own state in RomM: never sent, or only kept beside it. It's there again once
+the game is downloaded again.

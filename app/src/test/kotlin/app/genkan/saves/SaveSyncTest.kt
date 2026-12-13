@@ -2218,7 +2218,13 @@ class SaveSyncTest {
             ended.emit(SessionTracker.Ended(7, "app.genkan"))
             withTimeout(5_000) { while (ledger().resumeNote(7, "pcsx_rearmed")?.stateAt != pcsx.lastModified()) delay(10) }
             sync.sync(7, atStart = false)
-            assertEquals("another device would take it as newer than v2", listOf("left with v1"), states.map { it.text })
+            assertEquals("another device would take it as newer than v2", "left with v1", states.first().text)
+            assertEquals("one file beside RomM's", listOf("left with v1", "v1, seen and left $again"), states.map { it.text })
+            assertTrue(states.last().name, states.last().name.startsWith("resume-before-save-"))
+            // Again with nothing new: nothing goes up.
+            val at = states.last().at
+            sync().sync(7, atStart = false)
+            assertEquals(at, states.last().at)
             assertEquals(NewerSave.COPIED, sync().newerThanResume(7, platform))
         }
         // Left within ten seconds: no play, so nothing is noted. Nor where Genkan didn't see the end.
@@ -2226,7 +2232,7 @@ class SaveSyncTest {
         sync.notPlayed(7)
         srm.setLastModified(pcsx.lastModified() - 5_000)
         sync().sync(7, atStart = true)
-        assertEquals(listOf("left with v1"), states.map { it.text })
+        assertEquals(listOf("left with v1", "v1, a glance"), states.map { it.text })
         assertEquals(NewerSave.COPIED, sync().newerThanResume(7, platform))
         assertEquals("copied once", 1, backups().count { it == "v2, ten hours" })
         // The save from where it was left put back: the two belong together.
@@ -2235,11 +2241,92 @@ class SaveSyncTest {
         assertNull(sync().newerThanResume(7, platform))
         srm.writeText("v2, ten hours")
         srm.setLastModified(v2)
-        // Saved in the game: they do again, and the state goes up.
-        leave(sync, srm, "v1, saved")
-        assertNull(sync().newerThanResume(7, platform))
+        // Saved in the game: they do again, and the states are the game's own again, not this device's.
+        for (text in listOf("v1, saved", "v1, saved again")) {
+            leave(sync, srm, text)
+            assertNull(sync().newerThanResume(7, platform))
+            sync.sync(7, atStart = false)
+            assertEquals(listOf("left with $text", "v1, a glance"), states.map { it.text })
+        }
+        // From before another newer save: in a file of its own.
+        romm.put("v5".toByteArray(), "Game.srm")
+        sync.sync(7, atStart = true)
+        assertEquals(NewerSave.COPIED, sync.newerThanResume(7, platform))
+        write(pcsx, "gone on again")
         sync.sync(7, atStart = false)
-        assertEquals(listOf("left with v1, saved"), states.map { it.text })
+        assertEquals(listOf("left with v1, saved again", "v1, a glance", "gone on again"), states.map { it.text })
+        // The state here gone, RomM's comes down: what's beside it isn't written over by what follows from that one.
+        pcsx.delete()
+        sync.sync(7, atStart = true)
+        assertEquals("left with v1, saved again", pcsx.readText())
+        assertEquals(NewerSave.COPIED, sync.newerThanResume(7, platform))
+        write(pcsx, "gone on from RomM's")
+        sync.sync(7, atStart = false)
+        assertEquals(listOf("left with v1, saved again", "v1, a glance", "gone on again", "gone on from RomM's"), states.map { it.text })
+    }
+
+    /** What "Delete download" does to the states. */
+    private fun deleteDownload() = app.genkan.core.UnpackedGames(context).forget(7)
+
+    @Test
+    fun `progress that only lives in states is never lost with the download`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val states = statesInRomM()
+        val sync = sync()
+        val pcsx = resumeOf("pcsx_rearmed")
+        leave(sync, srm, "v1")
+        sync.sync(7, atStart = false)
+        write(srm, "v2, a minute from Start")
+        sync.sync(7, atStart = false)
+        for (hours in listOf(40, 50, 60)) {
+            sync.sync(7, atStart = true)
+            assertEquals(NewerSave.COPIED, sync.newerThanResume(7, platform))
+            write(pcsx, "$hours hours")
+            sync.sync(7, atStart = false)
+            assertEquals("up to date", (sync.status.value[7] as SaveStatus.Synced).what)
+        }
+        assertEquals(listOf("left with v1", "60 hours"), states.map { it.text })
+        // Deleted, and downloaded again: where it was left, with its question. RomM has it as well.
+        write(File(pcsx.parentFile, "slot1.state.gz"), "a slot")
+        deleteDownload()
+        assertEquals(listOf(pcsx.name), pcsx.parentFile!!.list()!!.toList())
+        assertEquals(listOf("left with v1", "60 hours"), states.map { it.text })
+        sync().sync(7, atStart = true)
+        assertEquals("60 hours", pcsx.readText())
+        assertEquals(NewerSave.COPIED, sync().newerThanResume(7, platform))
+        // Offline, or RomM refuses it: the status says so, and it stays here through the same.
+        write(pcsx, "70 hours")
+        coEvery { api.updateState(any(), any()) } returns Response.error(500, "".toResponseBody())
+        sync.sync(7, atStart = false)
+        assertTrue("${sync.status.value[7]}", sync.status.value[7] is SaveStatus.Failed)
+        assertEquals(setOf(7L), ledger().pending())
+        deleteDownload()
+        assertEquals("70 hours", pcsx.readText())
+    }
+
+    @Test
+    fun `the game's own state in RomM goes with the download and comes back, one kept beside it stays`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val states = statesInRomM()
+        val sync = sync()
+        val pcsx = resumeOf("pcsx_rearmed")
+        leave(sync, srm, "v1")
+        deleteDownload()
+        assertTrue("never sent", pcsx.isFile)
+        sync.sync(7, atStart = false)
+        deleteDownload()
+        assertFalse(pcsx.exists())
+        sync().sync(7, atStart = true)
+        assertEquals("left with v1", pcsx.readText())
+        // Both changed: this device's is beside RomM's.
+        states.single().apply { text = "the other's"; at = tick() }
+        leave(sync, srm, "v2")
+        sync.sync(7, atStart = false)
+        assertEquals(listOf("the other's", "left with v2"), states.map { it.text })
+        deleteDownload()
+        assertEquals("left with v2", pcsx.readText())
     }
 
     @Test
@@ -2278,7 +2365,7 @@ class SaveSyncTest {
     }
 
     @Test
-    fun `a state from before a save sent with it stays here`() = runBlocking {
+    fun `a state from before a save sent with it goes beside RomM's`() = runBlocking {
         platform = "psx"
         builtIn = true
         val states = statesInRomM()
@@ -2290,10 +2377,11 @@ class SaveSyncTest {
         write(srm, "v3")
         sync.sync(7, atStart = false)
         assertEquals("v3", romm.newest()!!.bytes.decodeToString())
-        assertEquals("older than v3, so another device asks", listOf("left with v1"), states.map { it.text })
+        assertEquals("older than v3, so another device asks", listOf("left with v1", "left with v2"), states.map { it.text })
+        assertTrue(states.last().name.startsWith("resume-before-save-"))
         leave(sync, srm, "v4")
         sync.sync(7, atStart = false)
-        assertEquals(listOf("left with v4"), states.map { it.text })
+        assertEquals(listOf("left with v4", "left with v2"), states.map { it.text })
     }
 
     @Test
