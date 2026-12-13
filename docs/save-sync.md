@@ -11,11 +11,17 @@ console's, as the launcher decides. A file the built-in core can't play runs in 
 so its place is the app's.
 
 Where a place is one file named after the game, two games with the same file name have one between
-them. It syncs as the save of the game first started or synced there, for as long as that one is in
-the library. The other game isn't synced, and its status says why.
+them. It syncs as the save of the game first started or synced there, for as long as that one is on
+the device and its player keeps its save in that file. The other game isn't synced, and its status
+says why.
+
+Once the first game is deleted, renamed or played elsewhere, the file is the other one's. What it
+holds then is still the first one's save, so it never goes up as the other's unasked: it's a question
+if RomM has a save of that game, and otherwise nothing goes up until that game has saved itself.
 
 The built-in player keeps 3DS saves as folders in Azahar's own data, which Genkan can't sync yet:
-nothing goes either way, and the status says so. The resume state still syncs.
+nothing goes either way, and the status says so, as a plain fact and not as a failure. The resume
+state still syncs.
 
 ## When RomM's save may come down
 
@@ -44,7 +50,8 @@ RomM has none for the game, or all of these hold:
    or is neither older than it by its file's time nor one of the older versions RomM keeps.
 3. All the files the save is known to have are here.
 4. It wasn't begun from nothing: the game had a save here when it started.
-5. No other game with the same save file was played since the two were last in step.
+5. No other game with the same save file was played since the two were last in step, and the save
+   here isn't the one another game was last in step with.
 
 When an upload's answer never arrives, RomM may have taken the save. Genkan remembers what it sent:
 if RomM's newest is one of those, the two were in step at that save.
@@ -52,7 +59,13 @@ if RomM's newest is one of those, the two were in step at that save.
 ## What makes a conflict
 
 A conflict is about one place. The game's other player syncs on, but the status stays "Conflict"
-while any of its places has one, and the choice is about the save in that place.
+while any of its places has one. The status and the buttons name the player whose save it is, and the
+choice is about that save only. Where both have a conflict, that of the player that runs the game
+comes first.
+
+Keeping that save makes it RomM's newest, which then goes over the other player's at its next start.
+So if the other player's save here is newer than the one the conflict began with, or can't be looked
+at, Genkan says so first, and sends nothing until the player chooses again.
 
 Any other difference. Both saves stay where they are, this device's is also archived in RomM
 (outside the slot, under names of its own with the time: the save the conflict began with, and the
@@ -87,6 +100,9 @@ in step, it looks like a save just made, and goes up.
 **An old copy from before these rules.** The notes began with the version that brought these rules. An old copy played on offline with the
 version before it, and never sent, looks exactly like an ordinary play not sent yet: it goes up at
 the first sync after the upgrade, also over a newer save in RomM.
+
+**Two games that shared a save file before these rules.** Where Genkan never noted which save each
+was last in step with, it can't tell whose the file holds at the first start after the upgrade.
 
 ## Deleting
 

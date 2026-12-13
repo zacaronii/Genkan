@@ -347,8 +347,8 @@ private fun ArtAndActions(
             // Its RetroAchievements as last seen while it played.
             achievements?.let { list -> DetailsButton(AchievementsText.button(list), ButtonStyle.PLAIN, onAchievements) }
             // A save changed here and in RomM: both are kept until one is chosen.
-            if (details.save is app.genkan.saves.SaveStatus.Conflict) {
-                DetailsButton("Keep this device's save", ButtonStyle.PLAIN) { onResolveSave(true) }
+            (details.save as? app.genkan.saves.SaveStatus.Conflict)?.let { conflict ->
+                DetailsButton(GameDetailsFormat.keepLabel(conflict), ButtonStyle.PLAIN) { onResolveSave(true) }
                 DetailsButton("Keep RomM's save", ButtonStyle.PLAIN) { onResolveSave(false) }
             }
             if (installed) {

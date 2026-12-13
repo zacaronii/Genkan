@@ -5,6 +5,7 @@ import app.genkan.download.DownloadState
 import app.genkan.launch.LocalShelves
 import app.genkan.library.GameEntity
 import app.genkan.play.PlayTotals
+import app.genkan.saves.SavePlayer
 import app.genkan.saves.SaveStatus
 import app.genkan.stats.ReadingGameTotals
 import app.genkan.core.ScreenLook
@@ -177,6 +178,18 @@ class GameDetailsFormatTest {
             "Save: changed here and in RomM. Both are kept; choose which to play on (last sync failed: couldn't read it)",
             GameDetailsFormat.saveLine(SaveStatus.Conflict(0, "couldn't read it")) { "9:00" },
         )
+        val app = SaveStatus.Conflict(0, player = SavePlayer("the Dolphin app", builtIn = false))
+        assertText("Save in the Dolphin app: changed here and in RomM. Both are kept; choose which to play on", GameDetailsFormat.saveLine(app) { "9:00" })
+        assertText("Keep the app's save", GameDetailsFormat.keepLabel(app))
+        assertText("Keep the built-in save", GameDetailsFormat.keepLabel(SaveStatus.Conflict(0, player = SavePlayer("the built-in player", builtIn = true))))
+        assertText("Keep this device's save", GameDetailsFormat.keepLabel(SaveStatus.Conflict(0)))
+        val asked = app.copy(newer = "the built-in player's save here is newer")
+        assertText("Keep the app's anyway", GameDetailsFormat.keepLabel(asked))
+        assertText(
+            "The built-in player's save here is newer. It would be replaced at its next start. Nothing was sent; press again to keep the Dolphin app's anyway",
+            GameDetailsFormat.newerLine(asked),
+        )
+        assertText("Save: not synced (no way to yet)", GameDetailsFormat.saveLine(SaveStatus.NotSynced(0, "no way to yet")))
         assertText("Save sync failed: offline", GameDetailsFormat.saveLine(SaveStatus.Failed(0, "offline")))
     }
 

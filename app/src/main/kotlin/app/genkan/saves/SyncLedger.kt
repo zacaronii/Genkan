@@ -70,11 +70,19 @@ class SyncLedger(private val file: File) {
         listOf(key(romId, place), romId.toString()).firstOrNull(all::has)?.let(all::optLong)
     }
 
-    @Synchronized fun setConflict(romId: Long, place: String, at: Long?) = edit {
+    /** When the save [romId]'s conflict at [place] began with was written, or null when that wasn't noted. */
+    @Synchronized fun conflictSaveAt(romId: Long, place: String): Long? =
+        read().optJSONObject(CONFLICT_SAVES)?.optLong(key(romId, place))?.takeIf { it != 0L }
+
+    /** [saveAt]: when the device's save in conflict was written. */
+    @Synchronized fun setConflict(romId: Long, place: String, at: Long?, saveAt: Long? = null) = edit {
         val all = it.optJSONObject(CONFLICTS) ?: JSONObject()
         all.remove(romId.toString())
         if (at == null) all.remove(key(romId, place)) else all.put(key(romId, place), at)
         it.put(CONFLICTS, all)
+        val saves = it.optJSONObject(CONFLICT_SAVES) ?: JSONObject()
+        if (at == null || saveAt == null) saves.remove(key(romId, place)) else saves.put(key(romId, place), saveAt)
+        it.put(CONFLICT_SAVES, saves)
         // Settled: the next conflict archives afresh.
         if (at == null) it.optJSONObject(ARCHIVED)?.remove(key(romId, place))
     }
@@ -94,7 +102,7 @@ class SyncLedger(private val file: File) {
     @Synchronized fun setInStep(romId: Long, place: String, now: InStep) = edit {
         val key = key(romId, place)
         it.put(IN_STEP, (it.optJSONObject(IN_STEP) ?: JSONObject()).put(key, JSONArray(listOf(now.mine, now.romm))))
-        for (notes in listOf(STARTED_FROM, SENT)) it.optJSONObject(notes)?.remove(key)
+        for (notes in listOf(STARTED_FROM, SENT, LEFT_BY_ANOTHER)) it.optJSONObject(notes)?.remove(key)
         it.optJSONObject(PLAYED_FROM)?.let { from -> if (from.optString(key) != now.mine) from.remove(key) }
         for (list in listOf(STARTED_WITHOUT, PLAYED_BY_ANOTHER)) it.put(list, JSONArray(it.optJSONArray(list).strings() - key))
     }
@@ -132,9 +140,22 @@ class SyncLedger(private val file: File) {
             ?: all.optJSONObject(IN_STEP)?.keys()?.asSequence().orEmpty().firstOrNull { it.substringAfter('|') == place }?.substringBefore('|')?.toLongOrNull()
     }
 
-    @Synchronized fun setOwner(place: String, romId: Long) = edit {
+    /** [place] is [romId]'s file from here on; [left]: the hash of the save there, when it's the game's that had the file before. */
+    @Synchronized fun setOwner(place: String, romId: Long, left: String? = null) = edit {
         it.put(OWNERS, (it.optJSONObject(OWNERS) ?: JSONObject()).put(place, romId))
+        if (left == null) return@edit
+        it.put(LEFT_BY_ANOTHER, (it.optJSONObject(LEFT_BY_ANOTHER) ?: JSONObject()).put(key(romId, place), left))
+        it.put(PLAYED_BY_ANOTHER, JSONArray((it.optJSONArray(PLAYED_BY_ANOTHER).strings() + key(romId, place)).distinct()))
     }
+
+    /** The hash of the save another game left in [romId]'s file at [place] when it became this one's. Until in step there. */
+    @Synchronized fun leftByAnother(romId: Long, place: String): String? =
+        read().optJSONObject(LEFT_BY_ANOTHER)?.optString(key(romId, place))?.takeIf { it.isNotEmpty() }
+
+    /** Whether a game other than [romId] was last in step at [place] with the save hashed [hash]. */
+    @Synchronized fun inStepAsAnothers(romId: Long, place: String, hash: String): Boolean = read().optJSONObject(IN_STEP)?.let { all ->
+        all.keys().asSequence().any { it.substringAfter('|') == place && it != key(romId, place) && all.optJSONArray(it)?.optString(0) == hash }
+    } ?: false
 
     /**
      * Whether another game was started over [romId]'s save file at [place]: what the file holds then
@@ -213,6 +234,8 @@ class SyncLedger(private val file: File) {
         private const val STARTED_WITHOUT = "startedWithout"
         private const val STARTED_FROM = "startedFrom"
         private const val OWNERS = "owners"
+        private const val LEFT_BY_ANOTHER = "leftByAnother"
+        private const val CONFLICT_SAVES = "conflictSaves"
         private const val PLAYED_BY_ANOTHER = "playedByAnother"
         private const val PLAYED_FROM = "playedFrom"
         private const val SENT = "sent"
