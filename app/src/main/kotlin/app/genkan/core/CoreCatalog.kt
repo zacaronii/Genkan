@@ -103,10 +103,12 @@ data class CoreDef(
     val ownSaves: String = id,
     /**
      * Whether its saves are the battery save Genkan keeps as one file. Azahar's are a title's folder
-     * in its own data and LRPS2's are on a memory card all its games share, which Genkan doesn't sync
-     * yet: a file put beside them is never read.
+     * in its own data and LRPS2's are on each game's memory card (Ps2Cards), neither of which Genkan
+     * syncs yet: a file put beside them is never read.
      */
     val batterySave: Boolean = true,
+    /** Each game has a PS2 memory card of its own, which the start gives the core by its path (Ps2Cards). */
+    val ownCards: Boolean = false,
     /**
      * Options a test play (TestMode) sets over every other: for a core that by default writes saves
      * outside the saves folder it's given, what keeps them in it, which is scratch then (TestSaves).
@@ -363,9 +365,11 @@ object CoreCatalog {
             id = "lrps2", displayName = "LRPS2", library = "libpcsx2_libretro_android.so",
             platforms = setOf("ps2"),
             batterySave = false,
+            ownCards = true,
             variables = mapOf("pcsx2_bios" to "ps2-0230a-20080220.bin"),
-            // Its memory cards are in its system folder, shared by every game, unless this is off: then
-            // one card, named after the game's file, in the saves folder it's given.
+            // Genkan gives it the game's card by its path (ownCards). Not given one, it would use the
+            // cards in its system folder, shared by every game, unless this is off: then one named
+            // after the game's file, in the saves folder it's given.
             testVariables = mapOf("pcsx2_shared_memory_cards" to "disabled"),
             // A DualShock's sticks: a game in analog mode that also got the D-pad Android makes of the
             // left stick would read both, and one that walks on the stick and turns on the D-pad

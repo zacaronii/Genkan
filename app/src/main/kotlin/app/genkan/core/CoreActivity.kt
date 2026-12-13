@@ -338,11 +338,14 @@ class CoreActivity : ComponentActivity() {
                 Log.w(TAG, "Test play: its scratch system folder couldn't be made; not started")
                 return@launch fail("Test play not started: its copy of the system files couldn't be made")
             }
+            val cards = kotlinx.coroutines.withContext(Dispatchers.IO) { memoryCards(def) }
+                ?: return@launch fail(if (testSaves) "Test play not started: its memory card couldn't be made" else PlayerMessages.NO_CARD)
             when (prepared) {
                 is GameFile.Prepared.Unplayable -> fail(prepared.reason)
                 is GameFile.Prepared.Ready -> {
-                    say(prepared.note, NOTE_MS)
-                    play(def, rom, prepared.file, system)
+                    val card = intent.getStringExtra(EXTRA_CARD_NOTE)
+                    say(listOfNotNull(prepared.note, card).joinToString("\n").ifEmpty { null }, if (card == null) NOTE_MS else WARM_NOTICE_MS)
+                    play(def, rom, prepared.file, system, cards)
                 }
             }
         }
@@ -367,8 +370,21 @@ class CoreActivity : ComponentActivity() {
         return TestSaves.systemCopy(real, File(filesDir, TestSaves.FOLDER), without = others)
     }
 
-    /** Starts [def] on [game], the file it plays (unpacked from [rom] when that is a zip), with its system files in [system]. */
-    private fun play(def: CoreDef, rom: File, game: File, system: File) {
+    /**
+     * The options that give [def] the game's memory cards (Ps2Cards): those the launcher made ready,
+     * or a test play's new one. Null when there's none: without, the core would use the card all
+     * games shared before. Empty for a core whose games have no such cards.
+     */
+    private fun memoryCards(def: CoreDef): Map<String, String>? {
+        if (!def.ownCards) return emptyMap()
+        if (testSaves) return TestSaves.ps2Card(savesFolder)?.let { Ps2Cards.options(it, null) }
+        val (first, second) = listOf(EXTRA_CARD_1, EXTRA_CARD_2).map { name -> intent.getStringExtra(name)?.let(::File) }
+        if (listOfNotNull(first, second).any { it.length() == 0L }) return null
+        return first?.let { Ps2Cards.options(it, second) }
+    }
+
+    /** Starts [def] on [game], the file it plays (unpacked from [rom] when that is a zip), with its system files in [system] and the options for its memory [cards]. */
+    private fun play(def: CoreDef, rom: File, game: File, system: File, cards: Map<String, String>) {
         // Read now, from the file the core plays: the reader asks for it to find the game's catalog entry.
         cartridge = CartridgeId.of(intent.getStringExtra(EXTRA_PLATFORM).orEmpty(), game)
         // A Disk System game's sides, which FCEUmm changes by its own buttons, not libretro's disk control.
@@ -396,7 +412,7 @@ class CoreActivity : ComponentActivity() {
             wiiController = controller[WiiController.OPTION] ?: def.variables[WiiController.OPTION]
             val drawsWith = renderer?.let { def.renderers?.assignment(it) } ?: emptyMap()
             val step = tuningStep?.let { TuningLadders.of(def.tuning)?.assignment(it) } ?: emptyMap()
-            variables = def.optionsFor(controller, step, drawsWith, pins, testSaves)
+            variables = (def.optionsFor(controller, step, drawsWith, pins, testSaves) + cards)
                 .map { (key, value) -> Variable(key, value) }.toTypedArray()
             portDevices = def.portDevices.toIntArray()
             sticksOnly = def.sticksOnly
@@ -1938,6 +1954,11 @@ class CoreActivity : ComponentActivity() {
         const val EXTRA_NO_VULKAN = "no_vulkan"
         /** A Wii game's controller (WiiController, see [GameWiiController]); absent, the core's default. */
         const val EXTRA_WII_CONTROLLER = "wii_controller"
+        /** The PS2 game's memory cards (Ps2Cards), by path; the second absent when it has none. */
+        const val EXTRA_CARD_1 = "card_1"
+        const val EXTRA_CARD_2 = "card_2"
+        /** What to say about them as the game starts; absent, nothing. */
+        const val EXTRA_CARD_NOTE = "card_note"
         const val EXTRA_PLATFORM = "platform"
         /** The core to play with, by id (CoreDef.id); absent, the platform's. */
         const val EXTRA_CORE = "core"

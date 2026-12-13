@@ -1,5 +1,6 @@
 package app.genkan.core
 
+import app.genkan.saves.WholeFile
 import java.io.File
 
 /**
@@ -11,6 +12,8 @@ import java.io.File
  * saves folder (a memory card's, a memory stick's) starts empty there; a core that would keep its
  * cards elsewhere is told to use that folder ([CoreDef.testVariables]). What a core writes among its
  * system files goes to a scratch copy of those too ([systemCopy]).
+ *
+ * A PS2 game gets a newly formatted memory card there ([ps2Card]), not a copy of its own.
  *
  * A PS2 state copied in was saved with the owner's card, and the test play's is another, empty one.
  * A state holds no card contents, only each card's checksum and where an access to it had got to
@@ -93,6 +96,11 @@ object TestSaves {
             }
         }
         copy
+    }.getOrNull()
+
+    /** A test play's own PS2 card in its scratch [saves] folder, formatted and empty; null when it can't be made. */
+    fun ps2Card(saves: File): File? = runCatching {
+        File(saves, "card.ps2").also { card -> WholeFile.write(card) { it.write(Ps2Card.formatted()) } }
     }.getOrNull()
 
     /** Beside the cores' scratch folders: one copy, as one game plays at a time. */

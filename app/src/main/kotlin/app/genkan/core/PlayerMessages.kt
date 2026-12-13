@@ -23,6 +23,9 @@ object PlayerMessages {
     /** Shown when another game is started over this one and can't be yet. */
     const val CLOSE_FIRST = "Close this game first, then start the other"
 
+    /** A PS2 start without the game's memory card (gone since it was made ready): it would play with another. */
+    const val NO_CARD = "Its memory card isn't there: start the game again"
+
     /** Shown when the game's save couldn't be written ([why]): [leaving] the game, nothing tries again after. */
     fun notSaved(why: String, leaving: Boolean): String = if (leaving) "The game couldn't be saved: $why" else "Couldn't save: $why. Genkan keeps trying"
 

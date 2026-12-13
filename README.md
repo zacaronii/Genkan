@@ -120,6 +120,7 @@ a Yomitan dictionary popup. See
   `Genkan/saves/<core>` and synced to RomM under the core's name. Dolphin keeps its whole User
   folder in `Genkan/saves/dolphin` (memory cards, config and shader cache); only its GameCube
   memory cards (`User/GC`) sync, as standalone Dolphin's, so the two share saves through RomM.
+  Each PS2 game has a memory card of its own in `Genkan/saves/lrps2`, not synced yet.
   Select+Start saves and quits. A DS game's upper screen
   is on the top display and its touch screen on the bottom one, over the reader; clicking
   either stick swaps the touch screen and the reader. PS1 games boot with the Japanese BIOS

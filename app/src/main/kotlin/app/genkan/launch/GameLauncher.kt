@@ -17,6 +17,7 @@ import app.genkan.core.CoreFirmware
 import app.genkan.core.CoreOptions
 import app.genkan.core.OptionPins
 import app.genkan.core.PlayerSettings
+import app.genkan.core.Ps2Cards
 import app.genkan.core.ScreenLooks
 import app.genkan.download.DownloadEntity
 import app.genkan.library.GameEntity
@@ -70,7 +71,10 @@ class GameLauncher @Inject constructor(
     private val players: app.genkan.core.GamePlayers,
     private val testMode: app.genkan.play.TestMode,
     private val dualScreen: app.genkan.home.DualScreenState,
+    private val library: app.genkan.library.LibraryDao,
 ) {
+    private val ps2Cards = Ps2Cards(Environment.getExternalStorageDirectory(), File(context.filesDir, "system/${Ps2Cards.SHARED}"))
+
     private val builder = LaunchCommandBuilder(
         externalRoot = Environment.getExternalStorageDirectory().absolutePath,
         contentUri = { file -> FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file).toString() },
@@ -189,6 +193,19 @@ class GameLauncher @Inject constructor(
         intent.putExtra(CoreActivity.EXTRA_LEARN, playerSettings.learns())
         // A round's test play: its saves go to scratch, never the owner's (TestSaves).
         if (testMode.active()) intent.putExtra(CoreActivity.EXTRA_TEST, true)
+        // The game's own memory card; without one it doesn't start. A test play makes its own.
+        else if (core.ownCards) {
+            val games = library.allGames().filter { it.platformSlug == game.platformSlug }.map(::cardGame)
+            when (val cards = ps2Cards.forLaunch(cardGame(game), games, open = player.game.value?.romId == game.id)) {
+                is Ps2Cards.Cards.Failed -> return LaunchPlan.Unavailable(LaunchResult.Failed(cards.reason))
+                is Ps2Cards.Cards.Ready -> {
+                    Log.i(TAG, "Memory card ${cards.first.name}" + (cards.second?.let { " and ${it.name}" } ?: ""))
+                    intent.putExtra(CoreActivity.EXTRA_CARD_1, cards.first.path)
+                    cards.second?.let { intent.putExtra(CoreActivity.EXTRA_CARD_2, it.path) }
+                    cards.note?.let { intent.putExtra(CoreActivity.EXTRA_CARD_NOTE, it) }
+                }
+            }
+        }
         newerSave?.let { intent.putExtra(CoreActivity.EXTRA_NEWER_SAVE, it.name) }
         if (app.genkan.core.WiiController.OPTION in core.variables) {
             wiiController.resolve(game.id)?.let {
@@ -208,6 +225,8 @@ class GameLauncher @Inject constructor(
             }
         }
     }
+
+    private fun cardGame(game: GameEntity) = Ps2Cards.Game(game.id, game.fsName ?: game.name, game.name, game.fsSizeBytes)
 
     /** The built-in player as an emulator, for what the library shows and play sessions record. */
     private fun builtInEmulator(core: CoreDef) = EmulatorDef(

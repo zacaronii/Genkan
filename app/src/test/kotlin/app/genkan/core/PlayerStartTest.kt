@@ -301,4 +301,43 @@ class PlayerStartTest {
         assertEquals(PlayerMessages.notSaved("the save file couldn't be written", leaving = true), ShadowToast.getTextOfLatestToast())
         assertEquals(1, ShadowToast.shownToastCount())
     }
+
+    /** What the player gives a core as memory cards, for [start] of a PS2 game; null where it doesn't start. */
+    private fun cardsFor(start: Intent): Map<String, String>? {
+        val player = player(start.putExtra(CoreActivity.EXTRA_PLATFORM, "ps2").putExtra(CoreActivity.EXTRA_CORE, "lrps2")).opened { create() }.get()
+        val ask = CoreActivity::class.java.getDeclaredMethod("memoryCards", CoreDef::class.java).apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        return ask.invoke(player, CoreCatalog.byId("lrps2")) as Map<String, String>?
+    }
+
+    private val disc = File(roms, "disc.iso").apply { writeBytes(ByteArray(64)) }
+
+    @Test
+    fun `a PS2 game gets the cards it was started with`() {
+        val one = File(app.cacheDir, "one.ps2").apply { writeText("1") }
+        val two = File(app.cacheDir, "two.ps2").apply { writeText("2") }
+        assertEquals(
+            mapOf("genkan_memory_card_1" to one.path, "genkan_memory_card_2" to two.path),
+            cardsFor(start(disc, test = false).putExtra(CoreActivity.EXTRA_CARD_1, one.path).putExtra(CoreActivity.EXTRA_CARD_2, two.path)),
+        )
+        assertEquals(mapOf("genkan_memory_card_1" to one.path), cardsFor(start(disc, test = false).putExtra(CoreActivity.EXTRA_CARD_1, one.path)))
+    }
+
+    @Test
+    fun `without its card a PS2 game doesn't start`() {
+        val one = File(app.cacheDir, "one.ps2").apply { writeText("1") }
+        val gone = File(app.cacheDir, "gone.ps2").path
+        assertEquals(null, cardsFor(start(disc, test = false)))
+        assertEquals(null, cardsFor(start(disc, test = false).putExtra(CoreActivity.EXTRA_CARD_1, gone)))
+        assertEquals(null, cardsFor(start(disc, test = false).putExtra(CoreActivity.EXTRA_CARD_1, one.path).putExtra(CoreActivity.EXTRA_CARD_2, gone)))
+    }
+
+    @Test
+    fun `a PS2 test play gets a new card in its scratch, whatever it was started with`() {
+        val one = File(app.cacheDir, "one.ps2").apply { writeText("1") }
+        val card = File(cardsFor(start(disc, test = true).putExtra(CoreActivity.EXTRA_CARD_1, one.path))!!.values.single())
+        assertTrue(card.path, card.path.startsWith(File(app.filesDir, TestSaves.FOLDER).path))
+        assertEquals(Ps2Card.SIZE.toLong(), card.length())
+        assertFalse(Ps2Card.hasSaves(card.readBytes()))
+    }
 }

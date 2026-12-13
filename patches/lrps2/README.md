@@ -40,3 +40,12 @@ The core writes each change of a memory card to its file at once, but through a 
 closing (Android ends it in the background, or a crash), the last piece of a save was never in the
 file. The patch flushes after each write. The seek before the next write did the same, so a save
 makes the same number of writes as before, each a little earlier.
+
+## 0004-memory-cards-by-path.patch
+
+Each PS2 game has a memory card of its own (`Ps2Cards`). The core can do that itself
+(`pcsx2_shared_memory_cards` off), but names the card after the file it's started with, which changes
+when a game gets a second disc, and it then has no second slot. The patch takes the cards' files as
+two options, `genkan_memory_card_1` and `genkan_memory_card_2`, whole paths. With the first given, those
+are the cards, whatever the core's own option says; without the second, slot 2 is empty. The card's
+file is there before the core starts: Genkan makes it.
