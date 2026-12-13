@@ -91,8 +91,18 @@ the save is another one at the next start:
 2. Start comes first, and Continue says it is from before the newer save. Chosen, it asks once more.
 3. If the copy can't be made, or takes more than five seconds, there's no Continue this time.
 
+A state the player goes on to from there is still from before the newer save: the question comes back
+at each start until the game saves. A play that loaded no state goes with the save it started with.
+
 Without a note (a state from before this rule, or a play whose end wasn't seen) a save written after
-the state counts as another. A state from another device that is older than RomM's save does too.
+the state counts as another. For a state another device sent, RomM's times decide: sent before
+RomM's newest save, it counts as from before that save. If RomM can't say when that was, the state
+stays there until the next start.
+
+A state known to be from before the save here isn't sent under the game's own name, as another
+device would take it for a newer one. It goes up once the game is left with its save again. (When
+both states changed, it's still kept beside RomM's.)
+
 There's no question in any other case, nor where the saves aren't synced (3DS, PS2). The pause menu's
 "Where you left off" doesn't ask.
 
@@ -117,6 +127,12 @@ the first sync after the upgrade, also over a newer save in RomM.
 **Two games that shared a save file before these rules.** Where Genkan never noted which save each
 was last in step with, it can't tell whose the file holds at the first start after the upgrade. The
 same goes for a play of the other game that was never sent before the upgrade.
+
+**A resume state sent later than a save it's from before.** A device that goes on from an older save
+offline, and comes back once another device's newer save is in RomM, sends its state after it.
+Nothing here says that state is the older one, so a device that takes it goes on from it with no
+question. The same goes for a state sent while that device's save is in conflict. Saving in the game
+then replaces the newer save, with no copy on that device; it's among the slot's older versions in RomM.
 
 ## Deleting
 
