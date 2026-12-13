@@ -28,4 +28,28 @@ class PlayerMessagesTest {
         assertEquals("Couldn't save: the storage is full. Genkan keeps trying", PlayerMessages.notSaved("the storage is full", leaving = false))
         assertEquals("The game couldn't be saved: the storage is full", PlayerMessages.notSaved("the storage is full", leaving = true))
     }
+
+    private fun place(leaving: Boolean = false, said: Boolean = false, pausing: Boolean = false, paused: Boolean = false, focus: Boolean = true) =
+        PlayerMessages.notSavedPlace(leaving, said, pausing, paused, focus)
+
+    @Test
+    fun `a save that failed is said where it can be seen`() {
+        assertEquals(PlayerMessages.Place.GAME, place())
+        assertEquals("at Home the game's screen goes, focus or not", PlayerMessages.Place.OVER_ALL, place(pausing = true))
+        assertEquals(PlayerMessages.Place.OVER_ALL, place(pausing = true, focus = false))
+        assertEquals("the bottom screen was touched", PlayerMessages.Place.OVER_ALL, place(focus = false))
+    }
+
+    @Test
+    fun `a save that fails again while the game is away isn't said again`() {
+        assertEquals(PlayerMessages.Place.NOWHERE, place(paused = true, focus = false))
+        assertEquals(PlayerMessages.Place.NOWHERE, place(paused = true))
+    }
+
+    @Test
+    fun `closing says a failed save once`() {
+        assertEquals(PlayerMessages.Place.OVER_ALL, place(leaving = true))
+        assertEquals(PlayerMessages.Place.NOWHERE, place(leaving = true, said = true, pausing = true))
+        assertEquals("closed from the background", PlayerMessages.Place.OVER_ALL, place(leaving = true, paused = true, focus = false))
+    }
 }

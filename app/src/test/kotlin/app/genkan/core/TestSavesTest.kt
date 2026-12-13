@@ -161,4 +161,49 @@ class TestSavesTest {
     private companion object {
         const val CARDS = "pcsx2_shared_memory_cards"
     }
+
+    private fun system() = File(folder.root, "files/system").apply {
+        File(this, "dc/data").mkdirs()
+        File(this, "dc/dc_nvmem.bin").apply { writeBytes(byteArrayOf(1, 2)) }.setLastModified(1_700_000_000_000)
+        File(this, "bios.bin").writeBytes(byteArrayOf(3))
+        File(this, "Bundled/fonts").mkdirs()
+        File(this, "Bundled/fonts/a.pgf").writeBytes(byteArrayOf(4))
+        File(this, "Other").mkdirs()
+        File(this, "Other/big.dat").writeBytes(byteArrayOf(5))
+    }
+
+    private fun tree(dir: File) = dir.walkTopDown().filter { it != dir }.associate { it.relativeTo(dir).path to (if (it.isFile) it.readBytes().toList() else null) }
+
+    @Test
+    fun `what a core writes among its system files stays in a test play's copy`() {
+        val real = system()
+        val before = tree(real)
+        val copy = TestSaves.systemCopy(real, root)!!
+        assertTrue(copy.path.startsWith(root.path))
+        assertEquals(before, tree(copy))
+        assertEquals(1_700_000_000_000, File(copy, "dc/dc_nvmem.bin").lastModified())
+        File(copy, "dc/dc_nvmem.bin").writeBytes(byteArrayOf(9))
+        File(copy, "dc/new.bin").writeBytes(byteArrayOf(9))
+        File(copy, "bios.bin").delete()
+        assertEquals(before, tree(real))
+        // The next test play starts from the real ones again.
+        assertEquals(before, tree(TestSaves.systemCopy(real, root)!!))
+        assertEquals(before, tree(real))
+    }
+
+    @Test
+    fun `other cores' bundled files aren't copied for a test play`() {
+        val copy = TestSaves.systemCopy(system(), root, without = setOf("Other"))!!
+        assertFalse(File(copy, "Other").exists())
+        assertTrue(File(copy, "Bundled/fonts/a.pgf").isFile)
+    }
+
+    @Test
+    fun `a system copy that can't be made is none`() {
+        val real = system()
+        root.parentFile!!.mkdirs()
+        root.writeText("in the way")
+        assertEquals(null, TestSaves.systemCopy(real, root))
+        assertEquals(null, TestSaves.systemCopy(File(folder.root, "nowhere"), File(folder.root, "other-root")))
+    }
 }

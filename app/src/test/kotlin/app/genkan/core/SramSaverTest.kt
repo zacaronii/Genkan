@@ -111,6 +111,10 @@ class SramSaverTest {
     @Test
     fun `a failed write's reason reads as one`() {
         assertEquals("the storage is full", SramSaver.reason(java.io.IOException("write failed: ENOSPC (No space left on device)")))
+        // Anything else is short: the path and the error's own words are the log's.
+        val raw = java.io.IOException("/data/user/0/app/files/saves/a game.srm.genkan-part: open failed: EISDIR (Is a directory)")
+        assertEquals("the save file couldn't be written", SramSaver.reason(raw))
+        assertEquals("the save file couldn't be written", SramSaver.reason(java.io.IOException()))
     }
 
     private val keep get() = temp.root.resolve("game.srm" + SramSaver.KEEP_SUFFIX)

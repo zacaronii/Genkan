@@ -241,4 +241,64 @@ class PlayerStartTest {
         assertFalse(player.get().isFinishing)
         assertEquals(PlayerMessages.CLOSE_FIRST, player.get().field<android.widget.TextView>("notice").text.toString())
     }
+
+    private fun CoreActivity.system(core: String): File = CoreActivity::class.java.getDeclaredMethod("systemFolder", CoreDef::class.java)
+        .apply { isAccessible = true }.invoke(this, CoreCatalog.byId(core)) as File
+
+    @Test
+    fun `a test play's core gets a copy of the system files, a real one's the files themselves`() {
+        val real = File(app.filesDir, "system/dc/dc_nvmem.bin").apply { parentFile!!.mkdirs(); writeBytes(byteArrayOf(1)) }
+        File(app.filesDir, "system/PPSSPP").mkdirs()
+        val test = player(start(first, test = true)).opened { create() }.get()
+        val copy = File(test.system("flycast"), "dc/dc_nvmem.bin")
+        assertArrayEquals(byteArrayOf(1), copy.readBytes())
+        assertFalse("another core's bundled files", File(copy.parentFile!!.parentFile, "PPSSPP").exists())
+        copy.writeBytes(byteArrayOf(2))
+        assertArrayEquals(byteArrayOf(1), real.readBytes())
+        val owners = player(start(first, test = false)).opened { create() }.get()
+        assertEquals(File(app.filesDir, "system"), owners.system("flycast"))
+    }
+
+    @Test
+    fun `a save that fails at Home is said over what comes next, and not again while away`() {
+        val control = player(start(first, test = true)).opened { create().start().resume().visible().windowFocusChanged(true) }
+        val player = control.get()
+        loaded(player, byteArrayOf(1), byteArrayOf(2))
+        // Something where the save is first written: no write goes through.
+        File(player.savesTo().path + ".genkan-part/in the way").mkdirs()
+        val save = CoreActivity::class.java.getDeclaredMethod("save", Boolean::class.java).apply { isAccessible = true }
+        val notice = PlayerMessages.notSaved("the save file couldn't be written", leaving = false)
+
+        assertTrue("the case", player.hasWindowFocus())
+        ShadowToast.reset()
+        save.invoke(player, false)
+        assertEquals(notice, player.field<android.widget.TextView>("notice").text.toString())
+        assertEquals(0, ShadowToast.shownToastCount())
+
+        control.pause()
+        assertEquals(notice, ShadowToast.getTextOfLatestToast())
+        assertEquals(1, ShadowToast.shownToastCount())
+        player.field<android.widget.TextView>("notice").text = ""
+        save.invoke(player, false)
+        assertEquals(1, ShadowToast.shownToastCount())
+        assertEquals("", player.field<android.widget.TextView>("notice").text.toString())
+
+        control.resume()
+        save.invoke(player, false)
+        assertEquals("back in the game", notice, player.field<android.widget.TextView>("notice").text.toString())
+    }
+
+    @Test
+    fun `closing a game whose save fails says so once`() {
+        val control = player(start(first, test = true)).opened { create().start().resume().visible().windowFocusChanged(true) }
+        val player = control.get()
+        loaded(player, byteArrayOf(1), byteArrayOf(2))
+        File(player.savesTo().path + ".genkan-part/in the way").mkdirs()
+        ShadowToast.reset()
+        CoreActivity::class.java.getDeclaredMethod("quit").apply { isAccessible = true }.invoke(player)
+        settle(player)
+        control.pause()
+        assertEquals(PlayerMessages.notSaved("the save file couldn't be written", leaving = true), ShadowToast.getTextOfLatestToast())
+        assertEquals(1, ShadowToast.shownToastCount())
+    }
 }
