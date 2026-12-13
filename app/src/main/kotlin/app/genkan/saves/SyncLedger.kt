@@ -44,8 +44,12 @@ class SyncLedger(private val file: File) {
         if (old.length() > 0 && old.optInt(VERSION) < 2) edit { it.remove(CONFLICTS) }
     }
 
-    /** [own]: the id of the state of this device's in RomM beside the game's own, after both were kept; null while there's one line. */
-    data class StateMark(val serverUpdatedAt: Long, val localModified: Long, val own: Long? = null)
+    /**
+     * A resume state as it was last in step. [own]: the id of the state of this device's in RomM beside
+     * the game's own, after both were kept; null while there's one line. [id] and [size]: RomM's state
+     * itself, which tell one replaced within the same second; null in marks from before they were kept.
+     */
+    data class StateMark(val serverUpdatedAt: Long, val localModified: Long, val own: Long? = null, val id: Long? = null, val size: Long? = null)
 
     @Synchronized fun pending(): Set<Long> = read().optJSONArray(PENDING).longs()
 
@@ -205,12 +209,15 @@ class SyncLedger(private val file: File) {
     }
 
     @Synchronized fun stateMark(romId: Long): StateMark? =
-        read().optJSONObject(STATES)?.optJSONObject(romId.toString())?.let { StateMark(it.optLong("server"), it.optLong("local"), it.optLong("own").takeIf { id -> id != 0L }) }
+        read().optJSONObject(STATES)?.optJSONObject(romId.toString())?.let { mark ->
+            fun number(name: String) = mark.optLong(name).takeIf { it != 0L }
+            StateMark(mark.optLong("server"), mark.optLong("local"), number("own"), number("id"), number("size"))
+        }
 
     @Synchronized fun setStateMark(romId: Long, mark: StateMark?) = edit {
         val all = it.optJSONObject(STATES) ?: JSONObject()
         if (mark == null) all.remove(romId.toString())
-        else all.put(romId.toString(), JSONObject().put("server", mark.serverUpdatedAt).put("local", mark.localModified).putOpt("own", mark.own))
+        else all.put(romId.toString(), JSONObject().put("server", mark.serverUpdatedAt).put("local", mark.localModified).putOpt("own", mark.own).putOpt("id", mark.id).putOpt("size", mark.size))
         it.put(STATES, all)
     }
 
@@ -260,8 +267,8 @@ class SyncLedger(private val file: File) {
      * state: what [setStateCame] notes once it has. Said before, so that no end of the process leaves
      * the state in place without its mark and its [note] (null: nothing to say of it).
      */
-    @Synchronized fun setStateComing(romId: Long, core: String, at: Long, serverUpdatedAt: Long, note: ResumeNote?) = edit {
-        val coming = JSONObject().put("at", at).put("server", serverUpdatedAt).putOpt("note", note?.let(::json))
+    @Synchronized fun setStateComing(romId: Long, core: String, at: Long, serverUpdatedAt: Long, note: ResumeNote?, id: Long? = null, size: Long? = null) = edit {
+        val coming = coming(at, serverUpdatedAt, note, id, size)
         it.put(STATES_COMING, (it.optJSONObject(STATES_COMING) ?: JSONObject()).put(key(romId, core), coming))
     }
 
@@ -270,17 +277,22 @@ class SyncLedger(private val file: File) {
         if (read().optJSONObject(STATES_COMING)?.has(key(romId, core)) != true) return
         edit {
             val coming = it.getJSONObject(STATES_COMING).getJSONObject(key(romId, core))
-            if (coming.getLong("at") == localAt) came(it, romId, core, localAt, coming.getLong("server"), coming.optJSONArray("note"))
+            if (coming.getLong("at") == localAt) came(it, romId, core, localAt, coming)
             else it.getJSONObject(STATES_COMING).remove(key(romId, core))
         }
     }
 
     /** The state said to come down ([setStateComing]) is in place: its mark and its note, at once. */
-    @Synchronized fun setStateCame(romId: Long, core: String, at: Long, serverUpdatedAt: Long, note: ResumeNote?) = edit { came(it, romId, core, at, serverUpdatedAt, note?.let(::json)) }
+    @Synchronized fun setStateCame(romId: Long, core: String, at: Long, serverUpdatedAt: Long, note: ResumeNote?, id: Long? = null, size: Long? = null) =
+        edit { came(it, romId, core, at, coming(at, serverUpdatedAt, note, id, size)) }
 
-    private fun came(all: JSONObject, romId: Long, core: String, at: Long, serverUpdatedAt: Long, note: JSONArray?) {
+    private fun coming(at: Long, serverUpdatedAt: Long, note: ResumeNote?, id: Long?, size: Long?) =
+        JSONObject().put("at", at).put("server", serverUpdatedAt).putOpt("note", note?.let(::json)).putOpt("id", id).putOpt("size", size)
+
+    private fun came(all: JSONObject, romId: Long, core: String, at: Long, coming: JSONObject) {
         all.optJSONObject(STATES_COMING)?.remove(key(romId, core))
-        all.put(STATES, (all.optJSONObject(STATES) ?: JSONObject()).put(romId.toString(), JSONObject().put("server", serverUpdatedAt).put("local", at)))
+        all.put(STATES, (all.optJSONObject(STATES) ?: JSONObject()).put(romId.toString(), JSONObject().put("server", coming.getLong("server")).put("local", at).putOpt("id", coming.opt("id")).putOpt("size", coming.opt("size"))))
+        val note = coming.optJSONArray("note")
         val notes = all.optJSONObject(RESUME_NOTES) ?: JSONObject()
         // None: the one kept is of the state before.
         if (note == null) notes.remove(key(romId, core)) else notes.put(key(romId, core), note)
@@ -363,8 +375,19 @@ object StateSync {
 
     enum class Action { NOTHING, UPLOAD_NEW, UPLOAD_REPLACE, UPLOAD_OWN, DOWNLOAD, KEEP_BOTH }
 
-    /** [local]: the device's state's modified time (null: none); [server]: RomM's updated time (null: none). */
-    fun decide(local: Long?, server: Long?, mark: SyncLedger.StateMark?, sameSize: Boolean = false): Action = when {
+    /**
+     * Whether RomM's state, changed at [server], is still the one [mark] was made with. RomM's answer to
+     * an upload has the time to the millisecond, its list to the second, cut or rounded: less than a
+     * second apart is the same time, and then the [id] and the [size] say whether it was replaced.
+     */
+    private fun sameOnServer(mark: SyncLedger.StateMark, server: Long, id: Long?, size: Long?): Boolean =
+        kotlin.math.abs(server - mark.serverUpdatedAt) < 1_000 && (mark.id == null || id == null || mark.id == id) && (mark.size == null || size == null || mark.size == size)
+
+    /**
+     * [local]: the device's state's modified time (null: none); [server]: RomM's updated time (null:
+     * none), with that state's [id] and [size].
+     */
+    fun decide(local: Long?, server: Long?, mark: SyncLedger.StateMark?, sameSize: Boolean = false, id: Long? = null, size: Long? = null): Action = when {
         local == null && server == null -> Action.NOTHING
         server == null -> Action.UPLOAD_NEW
         local == null -> Action.DOWNLOAD
@@ -375,7 +398,7 @@ object StateSync {
         mark == null -> Action.KEEP_BOTH
         else -> {
             val localChanged = local != mark.localModified
-            val serverChanged = server != mark.serverUpdatedAt
+            val serverChanged = !sameOnServer(mark, server, id, size)
             when {
                 !localChanged && !serverChanged -> Action.NOTHING
                 // RomM's is another device's, which this one's was never played on from: only its own is replaced.

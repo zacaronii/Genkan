@@ -291,7 +291,7 @@ class SaveSync @Inject constructor(
         val localAt = local.takeIf { it.isFile }?.lastModified()
         ledger.settleState(scope.ledgerId(romId), core.id, localAt)
         val mark = ledger.stateMark(scope.ledgerId(romId))
-        val action = StateSync.decide(localAt, serverAt, mark, sameSize = server != null && local.isFile && server.fileSizeBytes == local.length())
+        val action = StateSync.decide(localAt, serverAt, mark, sameSize = server != null && local.isFile && server.fileSizeBytes == local.length(), id = server?.id, size = server?.fileSizeBytes)
         Log.i(TAG, "Rom $romId's resume state (local ${localAt ?: "none"}, RomM ${serverAt ?: "none"}): $action")
         // A dry run says what it would do, and does nothing. RomM's comes down only before a start.
         if (dryRun || (action == StateSync.Action.DOWNLOAD && !atStart)) return
@@ -340,11 +340,11 @@ class SaveSync @Inject constructor(
                 val at = incoming.lastModified()
                 val note = if (saveAt != null && saveAt > serverAt!!) SyncLedger.ResumeNote(at, SyncLedger.OTHER_SAVE) else null
                 place(romId) {
-                    ledger.setStateComing(scope.ledgerId(romId), core.id, at, serverAt!!, note)
+                    ledger.setStateComing(scope.ledgerId(romId), core.id, at, serverAt!!, note, server.id, server.fileSizeBytes)
                     // The device's kept once, as SaveStates keeps a slot's: resume.state.gz.bak.
                     if (local.isFile) local.copyTo(File(local.path + ".bak"), overwrite = true)
                     check(incoming.renameTo(local)) { "couldn't put the downloaded state in place" }
-                    ledger.setStateCame(scope.ledgerId(romId), core.id, at, serverAt, note)
+                    ledger.setStateCame(scope.ledgerId(romId), core.id, at, serverAt, note, server.id, server.fileSizeBytes)
                     ledger.setStateAside(scope.ledgerId(romId), core.id, null)
                 }
                 return
@@ -363,7 +363,7 @@ class SaveSync @Inject constructor(
         // Recorded after any step, and when the same state is found on both sides with none yet.
         if (action != StateSync.Action.NOTHING || (mark == null && serverAt != null && localAt != null)) {
             val nowServer = synced?.let { StateSync.millis(it.updatedAt) } ?: serverAt ?: 0
-            ledger.setStateMark(scope.ledgerId(romId), SyncLedger.StateMark(nowServer, local.takeIf { it.isFile }?.lastModified() ?: 0, own))
+            ledger.setStateMark(scope.ledgerId(romId), SyncLedger.StateMark(nowServer, local.takeIf { it.isFile }?.lastModified() ?: 0, own, (synced ?: server)?.id, (synced ?: server)?.fileSizeBytes))
             ledger.setStateAside(scope.ledgerId(romId), core.id, null)
         }
     }
