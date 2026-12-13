@@ -2276,6 +2276,13 @@ class SaveSyncTest {
         assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = false))
         srm.setLastModified(resumeOf("pcsx_rearmed").lastModified() + 60_000)
         assertNull(sync.newerThanResume(7, platform))
+        // RomM's hash of a save can be another than the one here: the two in step tell they're one.
+        val at = resumeOf("pcsx_rearmed").lastModified()
+        ledger().setResumeNote(7, "pcsx_rearmed", SyncLedger.ResumeNote(at, "RomM's hash of it"))
+        ledger().setInStep(7, srm.path, SyncLedger.InStep(hashOf("theirs".toByteArray()), "RomM's hash of it"))
+        assertNull(sync.newerThanResume(7, platform))
+        ledger().setInStep(7, srm.path, SyncLedger.InStep(hashOf("theirs".toByteArray()), "another's"))
+        assertEquals(NewerSave.COPIED, sync.newerThanResume(7, platform))
     }
 
     /** This game left offline with v1 and its state, both in RomM since. Another device left a later state there, and then saved v2 in a short play. */
