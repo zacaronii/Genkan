@@ -2977,6 +2977,113 @@ class SaveSyncTest {
     }
 
     @Test
+    fun `an empty save is refused also where RomM gives no hash, and what the player chooses is checked too`() = runBlocking {
+        oneOlder()
+        romm.put("there".toByteArray(), "Game.srm")
+        val sync = sync()
+        romm.sent = page
+        assertEquals(SaveSync.Settled.FAILED, sync.resolve(7, keepDevice = false))
+        assertEquals("here", card.readText())
+        coEvery { api.negotiateSync(any()) } answers {
+            Response.success(romm.negotiate(firstArg()).let { n -> n.copy(operations = n.operations.map { it.copy(action = "download", serverContentHash = null) }) })
+        }
+        card.delete()
+        romm.sent = ByteArray(0)
+        sync.sync(7, atStart = true)
+        assertFalse(card.exists())
+        romm.sent = null
+        sync.sync(7, atStart = true)
+        assertEquals("the case: it comes down without a hash", "there", card.readText())
+    }
+
+    @Test
+    fun `a state that isn't one, another core's or a cut one never becomes where the game was left`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val pcsx = resumeOf("pcsx_rearmed")
+        write(pcsx, "left here")
+        val whole = stateOf("the other's")
+        fun inRomM(bytes: ByteArray, size: Int) {
+            coEvery { api.getStates(any()) } answers {
+                Response.success(listOf(app.genkan.romm.RomMSaveState(200, 7, SaveSync.RESUME_NAME, size.toLong(), Instant.now().plusSeconds(60).toString(), "genkan-pcsx_rearmed")))
+            }
+            coEvery { api.downloadState(200) } answers { Response.success(bytes.toResponseBody()) }
+        }
+        val mgba = stateOf("another core's", "mgba")
+        ledger().setStateMark(7, SyncLedger.StateMark(1_000L, pcsx.lastModified(), 200, 1))
+        // A page as long as it should be; another core's; the state with its end missing.
+        for ((bytes, size) in listOf(page to page.size, mgba to mgba.size, whole.copyOf(whole.size - 4) to whole.size)) {
+            inRomM(bytes, size)
+            sync().sync(7, atStart = true)
+            assertEquals("left here", said(pcsx))
+            assertEquals(listOf(pcsx.name), pcsx.parentFile!!.list()!!.toList())
+        }
+        inRomM(whole, whole.size)
+        sync().sync(7, atStart = true)
+        assertEquals("the case", "the other's", said(pcsx))
+    }
+
+    @Test
+    fun `a play begun with an empty save file begins from nothing`() = runBlocking {
+        oneOlder()
+        write(card, "")
+        sync().beforeLaunch(7, platform)
+        assertTrue(ledger().startedWithout(7, card.path))
+    }
+
+    @Test
+    fun `a save of several files is noted before the first goes in, and no more once all have`() = runBlocking {
+        platform = "ngc"
+        builtIn = true
+        ownChoice = CoreCatalog.EXTERNAL
+        val log = PlacementLog(File(context.filesDir, PlacementLog.FOLDER))
+        val base = File(storage, "Android/data/org.dolphinemu.dolphinemu/files")
+        val noted = mutableListOf<List<Long>>()
+        val real = FileService()
+        shizuku = mockk {
+            coEvery { files() } returns mockk<FileService> {
+                every { list(any()) } answers { real.list(firstArg()) }
+                every { deleteRecursively(any()) } answers { real.deleteRecursively(firstArg()) }
+                every { copy(any(), any()) } answers {
+                    if (secondArg<String>().startsWith(base.path)) noted += log.pending()
+                    real.copy(firstArg(), secondArg())
+                }
+            }
+        }
+        base.mkdirs()
+        rows.claim(listOf(SaveFileEntity("dolphin", gci, 7)))
+        romm.put(zip(gci to "there", "GC/JAP/Card A/01-ABCJ-more.gci" to "there too"))
+        sync().sync(7, atStart = true)
+        assertEquals("there", File(base, gci).readText())
+        assertEquals(listOf(listOf(7L), listOf(7L)), noted)
+        assertTrue(log.pending().isEmpty())
+    }
+
+    @Test
+    fun `a save only partly replaced is put back as Genkan starts, with no sync`() = runBlocking {
+        write(save, "there, half")
+        val backup = File(storage, "Genkan/save-backups/ppsspp/rom-7/earlier")
+        write(File(backup, path), "here")
+        val log = PlacementLog(File(context.filesDir, PlacementLog.FOLDER))
+        log.begin(7, PlacementLog.Placement("ppsspp", File(storage, "ppsspp").path, false, backup.path, listOf(path), emptyList()))
+        signedIn = false
+        sync().start()
+        withTimeout(5_000) { while (log.pending().isNotEmpty()) delay(10) }
+        assertEquals("here", save.readText())
+    }
+
+    @Test
+    fun `what was left of a file being written is never learned as a save`() = runBlocking {
+        val sync = sync()
+        play(sync) {
+            write(save, "made by the play")
+            write(File(save.path + WholeFile.PART), "half")
+        }
+        sync.sync(7, atStart = false)
+        assertEquals(listOf(path), rows.paths(7, "ppsspp"))
+    }
+
+    @Test
     fun `a save two mixed, that can't be put back yet, isn't sent by the player's choice either`() = runBlocking {
         rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
         write(save, "there, half")
