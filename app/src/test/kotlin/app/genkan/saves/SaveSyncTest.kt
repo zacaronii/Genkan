@@ -38,8 +38,13 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkConstructor
 import io.mockk.unmockkConstructor
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -302,7 +307,24 @@ class SaveSyncTest {
         mockk<BuiltInPlayer> { every { game } returns running },
         mockk<PlaySessionDao> { coEvery { open() } answers { playing?.let { PlaySessionEntity(romId = it, emulatorPackage = "player", startedAt = 0) } } },
         GamePlayers(File(context.filesDir, "tuning")).also { it.set(7, ownChoice); players = it },
-    )
+    ).also { launchers += it }
+
+    /** The launchers a test started, and what it set going itself beside them. */
+    private val launchers = java.util.concurrent.ConcurrentLinkedQueue<SaveSync>()
+    private var background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * Ends their work and waits until it has ended. A launcher's goes on as long as its process does,
+     * so a test's last sync would still write its notes while the folder is emptied, or after.
+     */
+    private fun endWork() = runBlocking {
+        val scope = SaveSync::class.java.getDeclaredField("scope").apply { isAccessible = true }
+        val jobs = (launchers.map { scope.get(it) as CoroutineScope } + background).map { it.coroutineContext.job }
+        jobs.forEach { it.cancel() }
+        withTimeout(10_000) { jobs.joinAll() }
+        launchers.clear()
+        background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    }
 
     @Before
     fun clean() {
@@ -313,6 +335,7 @@ class SaveSyncTest {
 
     @After
     fun after() {
+        endWork()
         CoreCatalog.choice = emptyMap()
         storage.walkTopDown().filter { it.isDirectory }.forEach { it.setWritable(true) }
         storage.listFiles()?.forEach { it.deleteRecursively() }
@@ -631,8 +654,7 @@ class SaveSyncTest {
         coEvery { api.negotiateSync(any()) } coAnswers { slow.await(); error("offline") }
         val sync = sync()
         sync.beforeLaunch(7, platform)
-        val other = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
-        other.launch { sync.sync(7, atStart = true) }
+        background.launch { sync.sync(7, atStart = true) }
         write(save, "made by the play")
         sync.start()
         withTimeout(5_000) { while (ended.subscriptionCount.value == 0) delay(10) }
@@ -3344,7 +3366,7 @@ class SaveSyncTest {
         var early = false
         inTheApp(mayCopy = { _, to ->
             if (to == File(dolphinApp, gci).path) {
-                started = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { sync.gameStarting(7) }
+                started = background.launch { sync.gameStarting(7) }
                 Thread.sleep(200)
                 early = started.isCompleted
             }
@@ -3379,7 +3401,7 @@ class SaveSyncTest {
             if (placing && from.startsWith(dolphinApp.path)) readWhilePlacing += from
             if (to == File(dolphinApp, moreGci).path) {
                 placing = true
-                note = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { sync.beforeLaunch(7, platform) }
+                note = background.launch { sync.beforeLaunch(7, platform) }
                 Thread.sleep(300)
                 placing = false
             }
