@@ -118,4 +118,35 @@ class TestSavesTest {
         // The real files stay.
         assertTrue(real.saveFile.isFile)
     }
+
+    private fun options(def: CoreDef, test: Boolean, pins: Map<String, String> = emptyMap()) =
+        def.optionsFor(mapOf("controller" to "c"), mapOf("step" to "s"), mapOf("renderer" to "r"), pins, test)
+
+    @Test
+    fun `a PS2 test play's memory card is in the scratch saves folder, whatever is set for the game`() {
+        // The core's default, "enabled", is the cards in its system folder, which every play shares:
+        // the owner's. "disabled" is one in the saves folder it's given, the scratch one here.
+        val ps2 = CoreCatalog.byId("lrps2")!!
+        assertEquals("disabled", options(ps2, test = true)[CARDS])
+        assertEquals("disabled", options(ps2, test = true, pins = mapOf(CARDS to "enabled"))[CARDS])
+    }
+
+    @Test
+    fun `a play of the owner's keeps the PS2 cards where they are`() {
+        assertFalse(CARDS in options(CoreCatalog.byId("lrps2")!!, test = false))
+    }
+
+    @Test
+    fun `a test play's other options are a play's own`() {
+        val pins = mapOf("step" to "pinned")
+        for (def in CoreCatalog.cores) {
+            val real = options(def, test = false, pins = pins)
+            assertEquals(def.id, real, options(def, test = true, pins = pins) - def.testVariables.keys + real.filterKeys { it in def.testVariables })
+            assertEquals(def.id, "pinned", real["step"])
+        }
+    }
+
+    private companion object {
+        const val CARDS = "pcsx2_shared_memory_cards"
+    }
 }
