@@ -268,6 +268,9 @@ class SaveSyncTest {
             coEvery { deviceId() } returns "device"
         },
         mockk<DownloadDao> {
+            every { all() } answers {
+                kotlinx.coroutines.flow.flowOf(listOf(7L).filter { it !in notDownloaded }.map { DownloadEntity(it, "Game", platform, DownloadState.INSTALLED, path = (roms[it] ?: rom).path, queuedAt = 0) })
+            }
             coEvery { this@mockk.get(any<Long>()) } answers {
                 firstArg<Long>().takeIf { it !in notDownloaded }?.let { DownloadEntity(it, "Game", platform, DownloadState.INSTALLED, path = (roms[it] ?: rom).path, queuedAt = 0) }
             }
@@ -2974,6 +2977,19 @@ class SaveSyncTest {
         assertTrue(PlacementLog(File(context.filesDir, PlacementLog.FOLDER)).pending().isEmpty())
         // What was there is kept all the same.
         assertEquals(setOf("here", "there, half", "there's"), backups().toSet())
+    }
+
+    @Test
+    fun `games whose saves can't be synced are counted, by the player that runs them`() = runBlocking {
+        for ((console, own, app) in listOf(Triple("ps2", 1, 0), Triple("3ds", 1, 0), Triple("psx", 0, 1), Triple("psp", 0, 0))) {
+            platform = console
+            romName = mapOf("ps2" to "Game.iso", "3ds" to "Game.cci")[console]
+            rom.apply { parentFile!!.mkdirs() }.writeText("rom")
+            builtIn = true
+            sync().also { it.retryPending(); assertEquals("$console, built in", own, it.counts.value.unsynced) }
+            builtIn = false
+            sync().also { it.retryPending(); assertEquals("$console, its app", app, it.counts.value.unsynced) }
+        }
     }
 
     /** RomM's resume state of the game: what's answered for it, and when it came. */

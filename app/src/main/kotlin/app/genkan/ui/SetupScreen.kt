@@ -656,5 +656,9 @@ fun saveSyncLine(counts: app.genkan.saves.SyncCounts): StatusLine = when {
         attention = true,
     )
     counts.waiting > 0 -> StatusLine("Saves", "${counts.waiting} game${if (counts.waiting == 1) "" else "s"} waiting to sync with RomM (tried again when online)", attention = true)
+    counts.unsynced > 0 -> StatusLine(
+        "Saves",
+        "In step with RomM, but for ${counts.unsynced} game${if (counts.unsynced == 1) "" else "s"} that can't be synced yet (the game's details say why)",
+    )
     else -> StatusLine("Saves", "In step with RomM")
 }

@@ -33,6 +33,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -194,8 +195,15 @@ class SaveSync @Inject constructor(
     /** Games waiting to sync again and conflicts waiting for a choice, for Settings' status. */
     val counts: StateFlow<SyncCounts> = _counts.asStateFlow()
 
-    private fun refreshCounts() {
-        _counts.value = SyncCounts(ledger.pending().size, ledger.conflicts().keys.count { it > 0 })
+    private suspend fun refreshCounts() {
+        val unsynced = downloads.all().first().count { it.state == DownloadState.INSTALLED && neverSyncs(it.romId, it.platformSlug) }
+        _counts.value = SyncCounts(ledger.pending().size, ledger.conflicts().keys.count { it > 0 }, unsynced)
+    }
+
+    /** Whether the player that runs [romId] keeps its save where Genkan can't sync it at all, as [ioOf] refuses it. */
+    private suspend fun neverSyncs(romId: Long, platformSlug: String): Boolean {
+        val core = builtInFor(romId, platformSlug, romOf(romId))
+        return if (core != null) !core.batterySave else WatchedEmulator.BY_PLATFORM[platformSlug]?.keepsPrivate == true
     }
 
     /** [romId]'s conflict found at, in any of its players' folders, or null: both copies kept until the player chooses ([resolve]). */
@@ -1627,5 +1635,8 @@ class SaveSync @Inject constructor(
     }
 }
 
-/** Games waiting to sync again, and conflicts waiting for the player's choice. */
-data class SyncCounts(val waiting: Int, val conflicts: Int)
+/**
+ * Games waiting to sync again, conflicts waiting for the player's choice, and downloaded games whose
+ * player keeps its saves where they can't be synced ([SaveStatus.NotSynced]).
+ */
+data class SyncCounts(val waiting: Int, val conflicts: Int, val unsynced: Int = 0)
