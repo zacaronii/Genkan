@@ -109,6 +109,8 @@ class CoreActivity : ComponentActivity() {
     @Volatile private var playStartedAt = Long.MAX_VALUE
     @Volatile private var continuedThisPlay = false
     @Volatile private var keptThisPlay = false
+    /** A state was loaded in this play, from anywhere: where it's left may be from before the save it started with. */
+    @Volatile private var loadedThisPlay = false
     private var fastForwardOn = false
     private val menuView: PauseMenuView? get() = menuScreen?.view ?: menuOverlay
     /** RetroAchievements for the game, when an account is signed in and RetroAchievements knows the console. */
@@ -960,6 +962,7 @@ class CoreActivity : ComponentActivity() {
                 Log.i(TAG, "${core.displayName} gave no state: no resume state kept")
             } else {
                 keptThisPlay = true
+                states.markResume(fromStart = !loadedThisPlay)
                 // The screen as it was left, for the Load page and the Continue question.
                 keepSlotPicture(SaveStates.RESUME)
                 Log.i(TAG, "Resume state kept ($size bytes, $keep)")
@@ -1163,6 +1166,7 @@ class CoreActivity : ComponentActivity() {
                     saver.stateLoaded()
                     scriptStateLoaded = true
                     continuedThisPlay = true
+                    loadedThisPlay = true
                     "Continued from ${clock(loaded.savedAt)}"
                 }
                 is StateMover.Loaded.Refused -> "Couldn't continue: ${core.displayName} refused the state"
@@ -1625,6 +1629,7 @@ class CoreActivity : ComponentActivity() {
                         saver.stateLoaded()
                         // Where it was left, loaded from the menu: this play carries on from it.
                         if (slot == SaveStates.RESUME) continuedThisPlay = true
+                        loadedThisPlay = true
                         // The script forgets what it believed was on screen before its next frame.
                         scriptStateLoaded = true
                         "Loaded $name · saved ${clock(loaded.savedAt)}"
