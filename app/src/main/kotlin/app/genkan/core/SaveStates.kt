@@ -13,8 +13,12 @@ import java.util.zip.GZIPOutputStream
  * a line naming the core that wrote it ([header]): a state is only handed back to that core.
  * Kept in [dir] (Genkan's own storage, apart from the battery save, never synced): saving into a
  * used slot keeps the state it held once, as `.bak`.
+ *
+ * A state of a game on several discs says which was in ([DiscNote]). [discsHere] is how many the game
+ * has on this device, null when that isn't known: a state from another number of discs can't be loaded
+ * ([missing]), and no play or sync pushes it out, so it's there when the discs are.
  */
-class SaveStates(private val dir: File, private val core: String) {
+class SaveStates(private val dir: File, private val core: String, private val discsHere: () -> Int? = { null }) {
 
     sealed interface Read {
         class State(val bytes: ByteArray, val savedAt: Long) : Read
@@ -61,6 +65,12 @@ class SaveStates(private val dir: File, private val core: String) {
         runCatching { File(dir, FROM_START).takeIf { it.isFile }?.readText() }.getOrNull() == at.toString()
     } ?: false
 
+    /** The disc that was in as [slot] was saved; null when its state doesn't say. */
+    fun disc(slot: Int): DiscNote? = DiscNote.of(file(slot))
+
+    /** The disc [slot]'s state needs, when the game's discs here aren't the ones it was saved with; else null. */
+    fun missing(slot: Int): DiscNote? = disc(slot)?.takeIf { note -> discsHere()?.let { it != note.total } ?: false }
+
     /** When [slot] was saved, or null when it's empty. */
     fun savedAt(slot: Int): Long? = file(slot).takeIf { it.isFile }?.lastModified()
 
@@ -68,16 +78,16 @@ class SaveStates(private val dir: File, private val core: String) {
      * Writes [state] into [slot]; what the slot held is kept as its `.bak` (the one before it is let
      * go). The state is written whole to a `.part` first: a write that fails or is cut short leaves
      * the slot as it was. For [RESUME], [rotate] false replaces the newest resume state in place
-     * instead of moving the kept ones along ([Resume.keepAs]).
+     * instead of moving the kept ones along ([Resume.keepAs]). [disc] is the one in now, for a game on several.
      */
-    fun write(slot: Int, state: ByteArray, rotate: Boolean = true) {
+    fun write(slot: Int, state: ByteArray, rotate: Boolean = true, disc: DiscNote? = null) {
         dir.mkdirs()
         val target = file(slot)
         val part = File(dir, target.name + ".part")
         try {
             java.io.FileOutputStream(part).use { out ->
                 // Closed, not only finished: the zip's native memory goes with it, not some time later.
-                GZIPOutputStream(out).use { zipped ->
+                GZIPOutputStream(disc?.into(out) ?: out).use { zipped ->
                     zipped.write(header(core))
                     zipped.write(state)
                     zipped.finish()
@@ -119,33 +129,32 @@ class SaveStates(private val dir: File, private val core: String) {
      * The newest resume state ([part], written whole) takes its place, the last three kept: the one
      * before goes to [RESUME_BEFORE], that one to [RESUME_BEFORE_THAT], the oldest is let go. A choice
      * of Start by mistake can't lose a long session: it's still among them. A rename that fails puts
-     * every one back as it was.
+     * every one back as it was. One that waits for its discs ([missing]) isn't let go while another
+     * can be: the oldest that doesn't wait goes instead.
      */
     private fun keepResume(part: File) {
-        val newest = file(RESUME)
-        val before = file(RESUME_BEFORE)
-        val beforeThat = file(RESUME_BEFORE_THAT)
         // The one .bak a resume state had before three were kept is the one before it.
-        val legacy = File(dir, newest.name + ".bak")
-        if (legacy.isFile && !before.exists()) legacy.renameTo(before) else legacy.delete()
-        val dropped = File(dir, beforeThat.name + ".dropped")
+        val legacy = File(dir, file(RESUME).name + ".bak")
+        if (legacy.isFile && !file(RESUME_BEFORE).exists()) legacy.renameTo(file(RESUME_BEFORE)) else legacy.delete()
+        val all = listOf(RESUME, RESUME_BEFORE, RESUME_BEFORE_THAT)
+        val last = all.lastOrNull { missing(it) == null } ?: RESUME_BEFORE_THAT
+        // Newest first: each up to the last moves one along, and the last is let go.
+        val moving = all.take(all.indexOf(last) + 1)
+        val dropped = File(dir, file(RESUME_BEFORE_THAT).name + ".dropped")
         dropped.delete()
-        if (beforeThat.isFile) beforeThat.renameTo(dropped)
-        if (before.isFile) before.renameTo(beforeThat)
-        if (newest.isFile) newest.renameTo(before)
-        if (!part.renameTo(newest)) {
+        if (file(last).isFile) file(last).renameTo(dropped)
+        for ((from, to) in moving.zipWithNext().reversed()) if (file(from).isFile) file(from).renameTo(file(to))
+        if (!part.renameTo(file(RESUME))) {
             part.delete()
             // Back as they were.
-            if (before.isFile) before.renameTo(newest)
-            if (beforeThat.isFile) beforeThat.renameTo(before)
-            if (dropped.isFile) dropped.renameTo(beforeThat)
+            for ((from, to) in moving.zipWithNext()) if (file(to).isFile) file(to).renameTo(file(from))
+            if (dropped.isFile) dropped.renameTo(file(last))
             throw IOException("couldn't save it")
         }
         dropped.delete()
         // Each picture goes along with its state; the newest has none until it's written.
-        picture(RESUME_BEFORE_THAT).delete()
-        picture(RESUME_BEFORE).renameTo(picture(RESUME_BEFORE_THAT))
-        picture(RESUME).renameTo(picture(RESUME_BEFORE))
+        picture(last).delete()
+        for ((from, to) in moving.zipWithNext().reversed()) picture(from).renameTo(picture(to))
         picture(RESUME).delete()
     }
 

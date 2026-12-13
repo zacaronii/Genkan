@@ -14,13 +14,27 @@ import kotlin.concurrent.thread
 class StateMoverTest {
     @get:Rule val temp = TemporaryFolder()
 
-    private val states by lazy { SaveStates(File(temp.root, "states"), "dolphin") }
+    private val states by lazy { SaveStates(File(temp.root, "states"), "dolphin") { here } }
     /** What the fake core is in the middle of, and what it refuses. */
     private var now = "now"
     private var refuses = ""
     private val given = mutableListOf<String>()
     private var give: (String) -> Boolean = { (it != refuses).also { ok -> given += it; now = if (ok) it else "half of $it" } }
-    private val mover by lazy { StateMover(states, { now.toByteArray() }, { give(it.decodeToString()) }) }
+    private var here: Int? = null
+    private var discIn: DiscNote? = null
+    /** The disc a state was given with (from 0), and one the fake core doesn't take. */
+    private val discs = mutableListOf<Int?>()
+    private var notTaken = -1
+    private val mover by lazy {
+        StateMover(states, { now.toByteArray() }, { discIn }) { state, disc ->
+            discs += disc
+            when {
+                disc == notTaken -> StateMover.Given.NO_DISC
+                give(state.decodeToString()) -> StateMover.Given.DONE
+                else -> StateMover.Given.REFUSED
+            }
+        }
+    }
 
     private fun held(slot: Int) = (states.read(slot) as SaveStates.Read.State).bytes.decodeToString()
 
@@ -40,6 +54,48 @@ class StateMoverTest {
         assertEquals(StateMover.Loaded.Refused(back = true), mover.load(1))
         assertEquals(listOf("slot 1", "now"), given)
         assertEquals("now", now)
+    }
+
+    @Test
+    fun `a state goes to the core with the disc it was kept on`() {
+        here = 3
+        discIn = DiscNote(2, 3)
+        mover.keep(1)
+        discIn = DiscNote(1, 3)
+        assertTrue(mover.load(1) is StateMover.Loaded.Done)
+        assertTrue(mover.load(SaveStates.BEFORE_LOAD) is StateMover.Loaded.Done)
+        assertEquals(listOf<Int?>(1, 0), discs)
+    }
+
+    @Test
+    fun `a state that doesn't say its disc goes to the core as it always did`() {
+        here = 3
+        states.write(1, "slot 1".toByteArray())
+        assertTrue(mover.load(1) is StateMover.Loaded.Done)
+        assertEquals(listOf<Int?>(null), discs)
+    }
+
+    @Test
+    fun `a state of other discs than those here isn't given, and nothing is kept for it`() {
+        here = 1
+        states.write(1, "slot 1".toByteArray(), disc = DiscNote(2, 3))
+        states.write(SaveStates.BEFORE_LOAD, "before".toByteArray())
+        assertEquals(StateMover.Loaded.OtherDiscs(DiscNote(2, 3)), mover.load(1))
+        assertEquals(StateMover.Loaded.OtherDiscs(DiscNote(2, 3)), mover.hand(1))
+        assertTrue(given.isEmpty())
+        assertEquals("before", held(SaveStates.BEFORE_LOAD))
+        assertEquals("slot 1", held(1))
+    }
+
+    @Test
+    fun `a disc the core doesn't take leaves the game where it was`() {
+        here = 3
+        discIn = DiscNote(1, 3)
+        states.write(1, "slot 1".toByteArray(), disc = DiscNote(3, 3))
+        notTaken = 2
+        assertEquals(StateMover.Loaded.DiscNotTaken(DiscNote(3, 3), back = true), mover.load(1))
+        assertEquals(listOf("now"), given)
+        assertEquals("slot 1", held(1))
     }
 
     @Test

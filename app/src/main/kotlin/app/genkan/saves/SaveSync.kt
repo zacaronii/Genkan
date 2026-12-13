@@ -391,7 +391,7 @@ class SaveSync @Inject constructor(
                 val saveAt = newest?.let { StateSync.millis(it.updatedAt) }
                 val body = api.downloadState(server!!.id).body() ?: error("state ${server.id} answered no content")
                 val incoming = File(dir.apply { mkdirs() }, "resume.state.gz.incoming")
-                val kept = app.genkan.core.SaveStates(dir, core.id)
+                val kept = app.genkan.core.SaveStates(dir, core.id) { LaunchCommandBuilder.discsOf(rom) }
                 try {
                     body.byteStream().use { input -> java.io.FileOutputStream(incoming).use { out -> input.copyTo(out); out.fd.sync() } }
                     // A page or another core's state answered in its place mustn't become where the game was left.
