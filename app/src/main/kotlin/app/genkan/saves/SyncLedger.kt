@@ -331,6 +331,7 @@ class SyncLedger(private val file: File) {
         all.put(VERSION, 2)
         // A full storage loses the note, never the sync that makes it.
         runCatching { WholeFile.write(file) { it.write(all.toString().toByteArray()) } }
+            .onFailure { android.util.Log.w("SyncLedger", "A note of the sync couldn't be written", it) }
         Unit
     }
 

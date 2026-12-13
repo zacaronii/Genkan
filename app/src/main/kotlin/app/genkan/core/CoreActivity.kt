@@ -74,6 +74,8 @@ class CoreActivity : ComponentActivity() {
     private lateinit var notice: TextView
     private lateinit var root: FrameLayout
     @Volatile private var quitting = false
+    /** Whether the player was told, as the game closed, that its save couldn't be written. */
+    private var saidNotSaved = false
     /** A Disk System game's sides, and the one in (swapFdsSide); 0 for any other game. */
     @Volatile private var fdsSides = 0
     @Volatile private var fdsSide = 0
@@ -982,10 +984,14 @@ class CoreActivity : ComponentActivity() {
         if (::saver.isInitialized) saver.save()
         if (::clockSaver.isInitialized) clockSaver.save()
         val problem = (if (::saver.isInitialized) saver.problem else null) ?: (if (::clockSaver.isInitialized) clockSaver.problem else null) ?: return
-        val text = "Couldn't save: $problem. Genkan keeps trying"
+        val leaving = quitting || isFinishing
+        val text = PlayerMessages.notSaved(problem, leaving)
         runOnUiThread {
+            // Closing saves twice, as it quits and as it leaves the screen: said once.
+            if (leaving && saidNotSaved) return@runOnUiThread
+            saidNotSaved = leaving
             // The game is leaving the screen: its own notice would go with it.
-            if (quitting || isFinishing || !hasWindowFocus()) android.widget.Toast.makeText(applicationContext, text, android.widget.Toast.LENGTH_LONG).show()
+            if (leaving || !hasWindowFocus()) android.widget.Toast.makeText(applicationContext, text, android.widget.Toast.LENGTH_LONG).show()
             else say(text, NOTE_MS)
         }
     }

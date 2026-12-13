@@ -64,6 +64,28 @@ class SramSaverTest {
     }
 
     @Test
+    fun `a save that failed is said no more once there's nothing left to write`() {
+        val blocked = temp.newFile("saves")
+        var sram = byteArrayOf(1)
+        fun failed() = SramSaver(File(blocked, "game.srm"), loaded = { true }, read = { sram }, last = byteArrayOf(0)).also {
+            sram = byteArrayOf(1)
+            assertFalse(it.save())
+            assertNotNull(it.problem)
+        }
+        // The game is back at the save it had.
+        failed().let {
+            sram = byteArrayOf(0)
+            assertFalse(it.save())
+            assertNull(it.problem)
+        }
+        // A state was loaded over it.
+        failed().let {
+            it.stateLoaded()
+            assertNull(it.problem)
+        }
+    }
+
+    @Test
     fun `the save a play started with is kept once, one play back`() {
         val save = temp.newFile("game.srm").apply { writeBytes(byteArrayOf(1)) }
         val previous = temp.root.resolve("backups/last-play.srm")

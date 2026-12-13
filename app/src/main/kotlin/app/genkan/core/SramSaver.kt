@@ -46,7 +46,12 @@ class SramSaver(
             Log.w(TAG, "No save from the core: $e")
             return false
         }
-        if (sram.isEmpty() || sram.contentEquals(last)) return false
+        if (sram.isEmpty()) return false
+        if (sram.contentEquals(last)) {
+            // What couldn't be written is no longer the game's save: nothing is left to say.
+            problem = null
+            return false
+        }
         try {
             // No copy, no write: the save it would replace is still the only one.
             if (!written) {
@@ -79,6 +84,7 @@ class SramSaver(
             Log.w(TAG, "No save from the core: $e")
             return
         }
+        problem = null
     }
 
     /** Keeps the started-with save once, when the core's save RAM isn't its size. */
