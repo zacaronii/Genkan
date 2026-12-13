@@ -2159,6 +2159,7 @@ class SaveSyncTest {
         states.single().text = "the other's, longer"
         sync().sync(7, atStart = true)
         assertEquals("the other's, longer", resumeOf("pcsx_rearmed").readText())
+        assertEquals(200L to 19L, ledger().stateMark(7)!!.let { it.id to it.size })
     }
 
     /** This game left offline with v1 and its state, both in RomM since. Another device left a later state there, and then saved v2 in a short play. */
@@ -2209,6 +2210,9 @@ class SaveSyncTest {
         File(pcsx, "in the way").apply { parentFile!!.mkdirs() }.writeText("x")
         sync().sync(7, atStart = true)
         assertEquals(1, coming())
+        // A process ended here finishes the mark from this, at the next start.
+        val said = org.json.JSONObject(File(context.filesDir, SyncLedger.FILE).readText()).getJSONObject("statesComing").let { it.getJSONObject(it.keys().next()) }
+        assertEquals(200L to "the other's".length.toLong(), said.getLong("id") to said.getLong("size"))
         pcsx.deleteRecursively()
         sync().sync(7, atStart = true)
         assertEquals("the other's", pcsx.readText())
