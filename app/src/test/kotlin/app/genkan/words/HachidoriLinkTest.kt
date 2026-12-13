@@ -147,6 +147,9 @@ class HachidoriLinkTest {
         withTimeout(10_000) { link.status.first { it is HachidoriStatus.Linked && it.waiting == 0 } }
     }
 
+    /** Genkan has kept [id] as the host it knows. */
+    private suspend fun known(id: String) = withTimeout(10_000) { link.knownHost.first { it == id } }
+
     private suspend fun settled(expected: Map<String, WordStatus>) {
         until { words.marks.value == expected && hosts.toMap() == expected }
         delay(300)
@@ -194,7 +197,7 @@ class HachidoriLinkTest {
         hostId = "a"
         opened.last().send("""{"kind":"storage","changes":{"lookupStats":${stats()}}}""")
         // Known by it at the next link: a mark it dropped goes here too.
-        delay(500)
+        known("a")
         again { hosts.remove("犬"); hosts["鳥"] = WordStatus.KNOWN }
         settled(mapOf("鳥" to WordStatus.KNOWN))
     }
@@ -205,7 +208,7 @@ class HachidoriLinkTest {
         linked()
         hostId = "b"
         opened.last().send("""{"kind":"storage","changes":{"lookupStats":${stats()}}}""")
-        delay(500)
+        known("b")
         again { hosts.remove("犬"); hosts["鳥"] = WordStatus.KNOWN }
         settled(mapOf("鳥" to WordStatus.KNOWN))
     }
@@ -274,8 +277,7 @@ class HachidoriLinkTest {
     fun back_to_the_first_host_after_an_unfinished_merge_with_another_is_merged() = runBlocking<Unit> {
         hostId = "a"
         linked()
-        // Kept as the known host before it's left.
-        withTimeout(10_000) { link.merged.first { it?.done == true } }
+        known("a")
         val first = hosts.toMap()
         hostId = "b"
         hosts.clear()

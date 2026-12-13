@@ -163,6 +163,9 @@ class HachidoriLink @Inject constructor(
         if (prefs[ENABLED] != true) null else prefs[MERGE]?.let(MergeNote::read)
     }.distinctUntilChanged()
 
+    /** The id of the host merged with or replaced from last, as kept for the next link; null while none is. */
+    internal val knownHost: Flow<String?> = context.hachidoriStore.data.map { it[HOST] }
+
     private suspend fun keepOptions(options: JSONObject) {
         options.remove("anki")
         context.hachidoriStore.edit { it[OPTIONS] = options.toString() }
