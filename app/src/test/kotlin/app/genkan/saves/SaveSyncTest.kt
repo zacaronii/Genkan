@@ -78,7 +78,7 @@ class SaveSyncTest {
     private var shizuku: Privileged = mockk(relaxed = true)
 
     /** Each thing that happens to a save, here or in RomM, happens a minute after the one before. */
-    private var clock = Instant.now().minusSeconds(86_400)
+    private var clock = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS).minusSeconds(86_400)
     private fun tick(): Instant = clock.plusSeconds(60).also { clock = it }
 
     /**
@@ -1582,6 +1582,20 @@ class SaveSyncTest {
         assertNull(sync.conflictAt(7))
         assertEquals("v2, played on", romm.newest()!!.bytes.decodeToString())
         assertEquals(0, sync.counts.value.waiting)
+    }
+
+    @Test
+    fun `nor does one RomM calls a conflict, for the same time on both sides`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val sync = sync()
+        playSrm(sync, "v1")
+        val theirs = romm.put("v2".toByteArray(), "Game.srm")
+        romm.loseConfirm = true
+        playSrm(sync, "v2, played on", at = theirs.at.toEpochMilli())
+        assertNull(sync.conflictAt(7))
+        assertEquals("v2, played on", romm.newest()!!.bytes.decodeToString())
+        assertEquals("nothing archived", emptySet<String>(), romm.archive().keys)
     }
 
     @Test

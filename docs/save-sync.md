@@ -70,12 +70,23 @@ step goes to the other. When both changed, both are kept: this device's goes up 
 a name of its own, and from then on only that one is replaced, never another device's. Once this
 device takes RomM's, there is one line again.
 
-## The one limit
+## Known limits
 
-The notes began with the version that brought these rules. An old copy played on offline with the
+In each of these a save can go up over another without a question. Nothing is lost for good: the one
+it replaced is among the slot's older versions in RomM, and can be put back from there.
+
+**A start Genkan couldn't look at.** With Shizuku off (usual after a restart of the device), or too
+slow to answer, Genkan can't see an app's save folder as the game starts. If the save was gone then,
+the new one the play begins from nothing goes up once Shizuku runs again, as rule 4 can't be checked.
+Asking would mean a question after every play without Shizuku, so Genkan doesn't. To be safe, start
+Shizuku before playing in an app.
+
+**An old copy put back by hand.** Dated today and no longer kept by RomM, in a folder that was never
+in step, it looks like a save just made, and goes up.
+
+**An old copy from before these rules.** The notes began with the version that brought these rules. An old copy played on offline with the
 version before it, and never sent, looks exactly like an ordinary play not sent yet: it goes up at
-the first sync after the upgrade, also over a newer save in RomM. RomM keeps that one among the
-slot's older versions.
+the first sync after the upgrade, also over a newer save in RomM.
 
 ## Deleting
 
