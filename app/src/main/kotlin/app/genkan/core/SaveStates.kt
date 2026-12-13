@@ -46,6 +46,21 @@ class SaveStates(private val dir: File, private val core: String) {
         if (!part.renameTo(target)) part.delete()
     }
 
+    /**
+     * Says of the resume state just kept whether its play loaded no state ([fromStart]): it then goes
+     * with the save the game started with, and isn't the older state's later self ([resumeFromStart]).
+     */
+    fun markResume(fromStart: Boolean) {
+        val mark = File(dir, FROM_START)
+        val at = savedAt(RESUME)
+        if (fromStart && at != null) mark.writeText(at.toString()) else mark.delete()
+    }
+
+    /** Whether the resume state here is of a play that loaded no state; false when nobody said so. */
+    fun resumeFromStart(): Boolean = savedAt(RESUME)?.let { at ->
+        runCatching { File(dir, FROM_START).takeIf { it.isFile }?.readText() }.getOrNull() == at.toString()
+    } ?: false
+
     /** When [slot] was saved, or null when it's empty. */
     fun savedAt(slot: Int): Long? = file(slot).takeIf { it.isFile }?.lastModified()
 
@@ -198,6 +213,7 @@ class SaveStates(private val dir: File, private val core: String) {
         /** The resume states before the newest: the one before it, and the one before that. */
         const val RESUME_BEFORE = -2
         const val RESUME_BEFORE_THAT = -3
+        private const val FROM_START = "resume.from-start"
         private const val MAGIC = "GENKAN-STATE"
         private const val VERSION = "1"
         private const val MAX_HEADER = 128
@@ -208,9 +224,22 @@ class SaveStates(private val dir: File, private val core: String) {
         /** Where a game's states are kept, under [root] (`files/states`). */
         fun dirFor(root: File, core: String, gameKey: String): File = File(root, "$core/$gameKey")
 
-        /** Removes a removed game's states, whichever core wrote them. */
-        fun forget(root: File, gameKey: String) {
-            root.listFiles()?.forEach { File(it, gameKey).deleteRecursively() }
+        /**
+         * Removes a removed game's states, whichever core wrote them; but a resume state that
+         * [comesBack] doesn't know, by its time, stays with its picture: it's nowhere else, and the
+         * game may be downloaded again.
+         */
+        fun forget(root: File, gameKey: String, comesBack: (Long) -> Boolean = { true }) {
+            root.listFiles()?.forEach { core ->
+                val states = SaveStates(File(core, gameKey), core.name)
+                val at = states.savedAt(RESUME)
+                if (at == null || comesBack(at)) {
+                    states.dir.deleteRecursively()
+                } else {
+                    val stays = setOf(states.file(RESUME).name, states.picture(RESUME).name, FROM_START)
+                    states.dir.listFiles()?.forEach { if (it.name !in stays) it.deleteRecursively() }
+                }
+            }
         }
     }
 }

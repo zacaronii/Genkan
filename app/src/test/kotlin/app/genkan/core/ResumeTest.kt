@@ -162,11 +162,37 @@ class ResumeTest {
 
     @Test
     fun `the choice starts on Continue, moves to Start and stays at either end`() {
-        assertEquals(Resume.Choice.CONTINUE, Resume.Choice.entries.first())
-        assertEquals(Resume.Choice.START, Resume.move(Resume.Choice.CONTINUE, +1))
-        assertEquals(Resume.Choice.START, Resume.move(Resume.Choice.START, +1))
-        assertEquals(Resume.Choice.CONTINUE, Resume.move(Resume.Choice.START, -1))
-        assertEquals(Resume.Choice.CONTINUE, Resume.move(Resume.Choice.CONTINUE, -1))
+        val asked = Resume.Question("12:00")
+        assertEquals(Resume.Choice.CONTINUE, asked.choices.first())
+        assertEquals(Resume.Choice.START, asked.move(Resume.Choice.CONTINUE, +1))
+        assertEquals(Resume.Choice.START, asked.move(Resume.Choice.START, +1))
+        assertEquals(Resume.Choice.CONTINUE, asked.move(Resume.Choice.START, -1))
+        assertEquals(Resume.Choice.CONTINUE, asked.move(Resume.Choice.CONTINUE, -1))
+        // Either answers it at once.
+        assertNull(asked.next(Resume.Choice.CONTINUE))
+        assertNull(asked.next(Resume.Choice.START))
+        assertEquals("You left this game at 12:00", asked.text)
+        assertEquals(listOf("Continue", "Start"), asked.choices.map(asked::label))
+    }
+
+    @Test
+    fun `over a newer save Start comes first, and Continue says so and asks once more`() {
+        val asked = Resume.Question("12:00", NewerSave.COPIED)
+        assertEquals(listOf("Start", "Continue from before the newer save"), asked.choices.map(asked::label))
+        assertNull(asked.next(Resume.Choice.START))
+        val again = asked.next(Resume.Choice.CONTINUE)!!
+        assertEquals("a mis-press goes back", listOf("Back", "Continue"), again.choices.map(again::label))
+        assertTrue(again.text, "the newer save is replaced" in again.text && "save-backups" in again.text)
+        assertEquals(asked, again.next(Resume.Choice.BACK))
+        assertNull("asked once", again.next(Resume.Choice.CONTINUE))
+    }
+
+    @Test
+    fun `a newer save that couldn't be copied aside leaves Start alone`() {
+        val asked = Resume.Question("12:00", NewerSave.NOT_COPIED)
+        assertEquals(listOf(Resume.Choice.START), asked.choices)
+        for (step in listOf(-1, +1)) assertEquals(Resume.Choice.START, asked.move(Resume.Choice.START, step))
+        assertTrue(asked.text, "couldn't be copied" in asked.text)
     }
 
     @Test

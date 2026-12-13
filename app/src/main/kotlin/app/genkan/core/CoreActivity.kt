@@ -109,6 +109,8 @@ class CoreActivity : ComponentActivity() {
     @Volatile private var playStartedAt = Long.MAX_VALUE
     @Volatile private var continuedThisPlay = false
     @Volatile private var keptThisPlay = false
+    /** A state was loaded in this play, from anywhere: where it's left may be from before the save it started with. */
+    @Volatile private var loadedThisPlay = false
     private var fastForwardOn = false
     private val menuView: PauseMenuView? get() = menuScreen?.view ?: menuOverlay
     /** RetroAchievements for the game, when an account is signed in and RetroAchievements knows the console. */
@@ -116,11 +118,14 @@ class CoreActivity : ComponentActivity() {
     /** The Continue/Start question is up ([Resume]): the pad answers it, and leaving keeps nothing. */
     @Volatile private var resumeAsking = false
     private var resumeChoice = Resume.Choice.CONTINUE
+    /** The question as it's asked now. */
+    private var resumeAsked: Resume.Question? = null
     /** When the game last came back to the front (uptime ms): a pause soon after has nothing new to keep. */
     @Volatile private var resumedAt = 0L
     /** Where the stick or hat was last (-1, 0, 1): one move per push. */
     private var resumeStickStep = 0
     private var resumeQuestion: android.widget.LinearLayout? = null
+    private var resumePicture: android.graphics.Bitmap? = null
     /** One write of the resume state at a time. */
     private val resumeLock = kotlinx.coroutines.sync.Mutex()
     /** Keeps where the game is just before Android pauses it ([keepResumeBeforePause]). */
@@ -957,6 +962,7 @@ class CoreActivity : ComponentActivity() {
                 Log.i(TAG, "${core.displayName} gave no state: no resume state kept")
             } else {
                 keptThisPlay = true
+                states.markResume(fromStart = !loadedThisPlay)
                 // The screen as it was left, for the Load page and the Continue question.
                 keepSlotPicture(SaveStates.RESUME)
                 Log.i(TAG, "Resume state kept ($size bytes, $keep)")
@@ -1045,7 +1051,17 @@ class CoreActivity : ComponentActivity() {
             states.picture(SaveStates.RESUME).takeIf { it.isFile }?.let { android.graphics.BitmapFactory.decodeFile(it.path) }
         }
         resumeAsking = true
-        resumeChoice = Resume.Choice.CONTINUE
+        val newer = intent.getStringExtra(EXTRA_NEWER_SAVE)?.let { name -> NewerSave.entries.firstOrNull { it.name == name } }
+        askResume(Resume.Question(clock(savedAt), newer), picture)
+        Log.i(TAG, "Resume offered: state from ${clock(savedAt)}" + (newer?.let { ", the save is newer ($it)" } ?: ""))
+    }
+
+    /** Puts [asked] up, in place of the question before it, over the screen as it was left ([picture]). */
+    private fun askResume(asked: Resume.Question, picture: android.graphics.Bitmap?) {
+        resumeQuestion?.let { root.removeView(it) }
+        resumeAsked = asked
+        resumePicture = picture
+        resumeChoice = asked.choices.first()
         val question = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             gravity = android.view.Gravity.CENTER
@@ -1065,7 +1081,7 @@ class CoreActivity : ComponentActivity() {
                 )
             }
             addView(TextView(context).apply {
-                text = "You left this game at ${clock(savedAt)}"
+                text = asked.text
                 setTextColor(android.graphics.Color.WHITE)
                 textSize = 20f
                 gravity = android.view.Gravity.CENTER
@@ -1075,9 +1091,9 @@ class CoreActivity : ComponentActivity() {
                 gravity = android.view.Gravity.CENTER
                 setPadding(0, 24, 0, 0)
             }
-            for (choice in Resume.Choice.entries) {
+            for (choice in asked.choices) {
                 row.addView(TextView(context).apply {
-                    text = if (choice == Resume.Choice.CONTINUE) "Continue" else "Start"
+                    text = asked.label(choice)
                     tag = choice
                     textSize = 22f
                     setPadding(40, 16, 40, 16)
@@ -1089,7 +1105,6 @@ class CoreActivity : ComponentActivity() {
         resumeQuestion = question
         root.addView(question, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER))
         showResumeChoice()
-        Log.i(TAG, "Resume offered: state from ${clock(savedAt)}")
     }
 
     private fun showResumeChoice() {
@@ -1127,15 +1142,17 @@ class CoreActivity : ComponentActivity() {
     }
 
     private fun moveResume(step: Int) {
-        resumeChoice = Resume.move(resumeChoice, step)
+        resumeChoice = resumeAsked?.move(resumeChoice, step) ?: return
         showResumeChoice()
     }
 
     /** Continue loads the resume state (a failed load leaves the game as it booted, and the state as it is); Start plays on. */
     private fun answerResume(choice: Resume.Choice) {
         if (!resumeAsking) return
+        resumeAsked?.next(choice)?.let { return askResume(it, resumePicture) }
         resumeQuestion?.let { root.removeView(it) }
         resumeQuestion = null
+        resumePicture = null
         // The play starts with the answer: the question's time isn't play.
         playStartedAt = android.os.SystemClock.uptimeMillis()
         if (choice == Resume.Choice.START) {
@@ -1149,6 +1166,7 @@ class CoreActivity : ComponentActivity() {
                     saver.stateLoaded()
                     scriptStateLoaded = true
                     continuedThisPlay = true
+                    loadedThisPlay = true
                     "Continued from ${clock(loaded.savedAt)}"
                 }
                 is StateMover.Loaded.Refused -> "Couldn't continue: ${core.displayName} refused the state"
@@ -1611,6 +1629,7 @@ class CoreActivity : ComponentActivity() {
                         saver.stateLoaded()
                         // Where it was left, loaded from the menu: this play carries on from it.
                         if (slot == SaveStates.RESUME) continuedThisPlay = true
+                        loadedThisPlay = true
                         // The script forgets what it believed was on screen before its next frame.
                         scriptStateLoaded = true
                         "Loaded $name · saved ${clock(loaded.savedAt)}"
@@ -1784,6 +1803,8 @@ class CoreActivity : ComponentActivity() {
         const val EXTRA_TUNING_STEP = "tuning_step"
         /** A test play (TestMode): its saves go to scratch (TestSaves). */
         const val EXTRA_TEST = "test"
+        /** The game's save is newer than where it was left ([NewerSave], by name); absent, it's the same one. */
+        const val EXTRA_NEWER_SAVE = "newer_save"
         /** The renderer to draw with (CoreDef.renderers); none: the core's default. */
         const val EXTRA_RENDERER = "renderer"
         /** The core options set for the game and its console (OptionPins.encode); absent, none. */

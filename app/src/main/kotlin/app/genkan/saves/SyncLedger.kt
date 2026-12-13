@@ -208,6 +208,87 @@ class SyncLedger(private val file: File) {
         it.put(STATES, all)
     }
 
+    /**
+     * A resume state from before the save here, kept in RomM beside the game's own under a name of its
+     * own: its id there, and the time of the file that was sent. Apart from [StateMark.own], by which
+     * every later state would go beside RomM's.
+     */
+    data class Aside(val id: Long, val at: Long)
+
+    @Synchronized fun stateAside(romId: Long, core: String): Aside? =
+        read().optJSONObject(STATES_ASIDE)?.optJSONArray(key(romId, core))?.let { Aside(it.optLong(0), it.optLong(1)) }
+
+    /** Null: the game is left with its save again, or took another state. The next one from before gets a file of its own. */
+    @Synchronized fun setStateAside(romId: Long, core: String, aside: Aside?) = edit {
+        val all = it.optJSONObject(STATES_ASIDE) ?: JSONObject()
+        if (aside == null) all.remove(key(romId, core)) else all.put(key(romId, core), JSONArray(listOf(aside.id, aside.at)))
+        it.put(STATES_ASIDE, all)
+    }
+
+    /**
+     * Whether [romId]'s resume state from [localAt] is, or was, the game's own in RomM, which comes
+     * down again by itself. One never sent isn't, nor one kept beside it.
+     */
+    @Synchronized fun isGamesState(romId: Long, localAt: Long): Boolean = stateMark(romId)?.let { it.localModified == localAt && it.own == null } ?: false
+
+    /**
+     * A resume state and the game's save as they were left together: the state's time, and the save's
+     * hash ([OTHER_SAVE]: the state is from before the save that came with it). [over]: the save that
+     * was here when the next start found the state to be from before it.
+     */
+    data class ResumeNote(val stateAt: Long, val save: String, val over: String? = null)
+
+    @Synchronized fun resumeNote(romId: Long, core: String): ResumeNote? =
+        read().optJSONObject(RESUME_NOTES)?.optJSONArray(key(romId, core))?.let(::noteOf)
+
+    @Synchronized fun setResumeNote(romId: Long, core: String, note: ResumeNote) = edit {
+        it.put(RESUME_NOTES, (it.optJSONObject(RESUME_NOTES) ?: JSONObject()).put(key(romId, core), json(note)))
+    }
+
+    private fun noteOf(a: JSONArray) = ResumeNote(a.optLong(0), a.optString(1), a.optString(2).ifEmpty { null })
+
+    private fun json(note: ResumeNote) = JSONArray(listOfNotNull(note.stateAt, note.save, note.over))
+
+    /**
+     * RomM's state, whose file has the time [at], is about to take the place of [romId]'s resume
+     * state: what [setStateCame] notes once it has. Said before, so that no end of the process leaves
+     * the state in place without its mark and its [note] (null: nothing to say of it).
+     */
+    @Synchronized fun setStateComing(romId: Long, core: String, at: Long, serverUpdatedAt: Long, note: ResumeNote?) = edit {
+        val coming = JSONObject().put("at", at).put("server", serverUpdatedAt).putOpt("note", note?.let(::json))
+        it.put(STATES_COMING, (it.optJSONObject(STATES_COMING) ?: JSONObject()).put(key(romId, core), coming))
+    }
+
+    /** Finishes what a stopped process left: a state said to come down came when [romId]'s resume state, from [localAt], is that one, and its mark and note are written. Otherwise it never did. */
+    @Synchronized fun settleState(romId: Long, core: String, localAt: Long?) {
+        if (read().optJSONObject(STATES_COMING)?.has(key(romId, core)) != true) return
+        edit {
+            val coming = it.getJSONObject(STATES_COMING).getJSONObject(key(romId, core))
+            if (coming.getLong("at") == localAt) came(it, romId, core, localAt, coming.getLong("server"), coming.optJSONArray("note"))
+            else it.getJSONObject(STATES_COMING).remove(key(romId, core))
+        }
+    }
+
+    /** The state said to come down ([setStateComing]) is in place: its mark and its note, at once. */
+    @Synchronized fun setStateCame(romId: Long, core: String, at: Long, serverUpdatedAt: Long, note: ResumeNote?) = edit { came(it, romId, core, at, serverUpdatedAt, note?.let(::json)) }
+
+    private fun came(all: JSONObject, romId: Long, core: String, at: Long, serverUpdatedAt: Long, note: JSONArray?) {
+        all.optJSONObject(STATES_COMING)?.remove(key(romId, core))
+        all.put(STATES, (all.optJSONObject(STATES) ?: JSONObject()).put(romId.toString(), JSONObject().put("server", serverUpdatedAt).put("local", at)))
+        val notes = all.optJSONObject(RESUME_NOTES) ?: JSONObject()
+        // None: the one kept is of the state before.
+        if (note == null) notes.remove(key(romId, core)) else notes.put(key(romId, core), note)
+        all.put(RESUME_NOTES, notes)
+    }
+
+    /** Where the save hashed [hash] at [place] was copied aside as newer than the resume state, or null when it wasn't. */
+    @Synchronized fun copiedAside(romId: Long, place: String, hash: String): String? =
+        read().optJSONObject(COPIED_ASIDE)?.optJSONArray(key(romId, place))?.takeIf { it.optString(0) == hash }?.optString(1)
+
+    @Synchronized fun setCopiedAside(romId: Long, place: String, hash: String, into: String) = edit {
+        it.put(COPIED_ASIDE, (it.optJSONObject(COPIED_ASIDE) ?: JSONObject()).put(key(romId, place), JSONArray(listOf(hash, into))))
+    }
+
     private fun read(): JSONObject = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
 
     private fun edit(change: (JSONObject) -> Unit) {
@@ -241,6 +322,12 @@ class SyncLedger(private val file: File) {
         private const val SENT = "sent"
         private const val KEPT_SENT = 10
         private const val VERSION = "version"
+        private const val RESUME_NOTES = "resumeNotes"
+        private const val STATES_ASIDE = "statesAside"
+        private const val STATES_COMING = "statesComing"
+        private const val COPIED_ASIDE = "copiedAside"
+        /** In place of a save's hash: none the state was left with. */
+        const val OTHER_SAVE = ""
     }
 }
 
@@ -251,6 +338,23 @@ class SyncLedger(private val file: File) {
  * What's played on from there goes to that one, until the device takes RomM's.
  */
 object StateSync {
+    /** How long a play's last writes may take, its save's and its resume state's: within it, they were left together. */
+    const val LEAVING_MS = 10_000L
+
+    /**
+     * Whether the save here ([hash], written at [savedAt]) is another than the one the resume state
+     * from [stateAt] was left with. By the [note] taken as the play ended; without one, or for another
+     * state, by their times. One written as the game was left is its own, whatever the note has.
+     * A state gone on from over the question is from before the save as well, as long as that save is
+     * the one the question was about: only a play that loaded no state ([fromStart]) began with it.
+     */
+    fun anotherSave(note: SyncLedger.ResumeNote?, stateAt: Long, hash: String, savedAt: Long, fromStart: Boolean = false): Boolean = when {
+        note?.over == hash -> note.stateAt == stateAt || !fromStart
+        note == null || note.stateAt != stateAt -> savedAt > stateAt + LEAVING_MS
+        note.save == SyncLedger.OTHER_SAVE -> true
+        else -> note.save != hash && kotlin.math.abs(savedAt - stateAt) > LEAVING_MS
+    }
+
     enum class Action { NOTHING, UPLOAD_NEW, UPLOAD_REPLACE, UPLOAD_OWN, DOWNLOAD, KEEP_BOTH }
 
     /** [local]: the device's state's modified time (null: none); [server]: RomM's updated time (null: none). */

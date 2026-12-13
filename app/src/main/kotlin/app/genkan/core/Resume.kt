@@ -2,12 +2,20 @@ package app.genkan.core
 
 import android.view.KeyEvent
 
+/** The game's save is another, newer one than where it was left: a copy of it was made as the game started ([COPIED]), or couldn't be. */
+enum class NewerSave { COPIED, NOT_COPIED }
+
 /**
  * Resume where you left off, in the built-in player: as a game is left (quit, Home, sleep) its
  * state is kept in its own file ([SaveStates.RESUME]), never in a slot of the player's; when the
  * game starts again it offers Continue (that state) or Start (as it boots), and Start deletes
  * nothing. The state is written whole before it replaces the one before (SaveStates.write), which
  * is kept as its `.bak`.
+ *
+ * When the save isn't the one the game was left with, but a newer one (RomM's came down, or the game
+ * was played elsewhere), going on from the state and saving there would replace it. Then Start comes
+ * first, Continue says so and asks once more, and the newer save is copied aside before the game
+ * starts ([NewerSave], SaveSync.newerThanResume). With no copy there's no Continue.
  */
 object Resume {
     /** When the kept state was taken, when [read] (the resume file) is one this core can continue from; else null. */
@@ -53,12 +61,43 @@ object Resume {
         else -> Keep.SKIP
     }
 
-    /** The question's choices, Continue first: the one picked first. */
-    enum class Choice { CONTINUE, START }
+    /** The question's choices; [BACK] is only in the second one, asked for a [NewerSave]. */
+    enum class Choice { CONTINUE, START, BACK }
 
-    /** The choice after a move from [current] ([step] -1 or +1), staying at either end. */
-    fun move(current: Choice, step: Int): Choice =
-        Choice.entries[(current.ordinal + step).coerceIn(0, Choice.entries.size - 1)]
+    /** The question as it stands: [newer] as the game started, and whether Continue was chosen over it and is asked again ([again]). */
+    data class Question(val savedAt: String, val newer: NewerSave? = null, val again: Boolean = false) {
+        /** Its choices, left to right; the first is the one picked first. */
+        val choices: List<Choice> = when {
+            again -> listOf(Choice.BACK, Choice.CONTINUE)
+            newer == NewerSave.COPIED -> listOf(Choice.START, Choice.CONTINUE)
+            newer == NewerSave.NOT_COPIED -> listOf(Choice.START)
+            else -> listOf(Choice.CONTINUE, Choice.START)
+        }
+
+        val text: String = when {
+            again -> "Your save is newer than where you left off.\nIf you go on from there and save in the game, the newer save is replaced.\n" +
+                "A copy of it is in Genkan/save-backups."
+            newer == NewerSave.COPIED -> "You left this game at $savedAt\nYour save is newer than that"
+            newer == NewerSave.NOT_COPIED -> "You left this game at $savedAt\nYour save is newer than that and couldn't be copied, so you can't continue from there now"
+            else -> "You left this game at $savedAt"
+        }
+
+        fun label(choice: Choice): String = when (choice) {
+            Choice.CONTINUE -> if (newer != null && !again) "Continue from before the newer save" else "Continue"
+            Choice.START -> "Start"
+            Choice.BACK -> "Back"
+        }
+
+        /** The choice after a move from [current] ([step] -1 or +1), staying at either end. */
+        fun move(current: Choice, step: Int): Choice = choices[(choices.indexOf(current) + step).coerceIn(choices.indices)]
+
+        /** What [choice] leads to: another question, or null when it's answered (the state is loaded on CONTINUE alone). */
+        fun next(choice: Choice): Question? = when {
+            choice == Choice.BACK -> copy(again = false)
+            choice == Choice.CONTINUE && newer != null && !again -> copy(again = true)
+            else -> null
+        }
+    }
 
     /** What a key pressed while the question is up does. */
     sealed interface QuestionKey {

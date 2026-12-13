@@ -110,14 +110,15 @@ class GameLauncher @Inject constructor(
 
     /**
      * Gets [game] ready to start without starting it: finds its files, picks the emulator, fetches
-     * firmware, and closes a different game still open in the built-in player.
+     * firmware, and closes a different game still open in the built-in player. [newerSave]: its save
+     * is newer than where it was left there, for the Continue question.
      */
-    suspend fun prepare(game: GameEntity, download: DownloadEntity): LaunchPlan = withContext(Dispatchers.IO) {
+    suspend fun prepare(game: GameEntity, download: DownloadEntity, newerSave: app.genkan.core.NewerSave? = null): LaunchPlan = withContext(Dispatchers.IO) {
         val installed = File(download.path)
         val rom = if (installed.isDirectory) LaunchCommandBuilder.bootFileIn(installed) else installed
         if (rom == null || !rom.exists()) return@withContext LaunchPlan.Unavailable(LaunchResult.Failed("The game's files are missing; download it again"))
         val builtIn = builtInFor(game)
-        if (builtIn != null) BuiltInBoot.fileFor(builtIn, rom)?.let { return@withContext prepareBuiltIn(game, it, builtIn) }
+        if (builtIn != null) BuiltInBoot.fileFor(builtIn, rom)?.let { return@withContext prepareBuiltIn(game, it, builtIn, newerSave) }
         // A file the built-in core can't play (nor a zip holding one) goes to an emulator app below, saying so.
         val note = builtIn?.let { "${it.displayName} can't play this file" }
 
@@ -151,7 +152,7 @@ class GameLauncher @Inject constructor(
      * Gets [rom] ready for the built-in player. A different game still open there is saved and
      * closed first: its process can hold only one core.
      */
-    private suspend fun prepareBuiltIn(game: GameEntity, rom: File, core: CoreDef): LaunchPlan {
+    private suspend fun prepareBuiltIn(game: GameEntity, rom: File, core: CoreDef, newerSave: app.genkan.core.NewerSave?): LaunchPlan {
         val running = player.game.value
         if (running != null && running.romId != game.id) {
             Log.i(TAG, "Closing rom ${running.romId} in the built-in player first")
@@ -188,6 +189,7 @@ class GameLauncher @Inject constructor(
         intent.putExtra(CoreActivity.EXTRA_LEARN, playerSettings.learns())
         // A round's test play: its saves go to scratch, never the owner's (TestSaves).
         if (testMode.active()) intent.putExtra(CoreActivity.EXTRA_TEST, true)
+        newerSave?.let { intent.putExtra(CoreActivity.EXTRA_NEWER_SAVE, it.name) }
         if (app.genkan.core.WiiController.OPTION in core.variables) {
             wiiController.resolve(game.id)?.let {
                 Log.i(TAG, "Wii controller $it")

@@ -1006,7 +1006,10 @@ class LibraryViewModel @Inject constructor(
                 }
                 // Its player reads the save from here on: an answer RomM gives late waits for the play's end.
                 saveSync.gameStarting(game.id)
-                val result = when (val plan = gameLauncher.prepare(game, download)) {
+                // The save it starts with, against the one it was left with: Continue asks first when it's a newer one.
+                // It keeps its own time limit: no answer is "the same save", and a slow copy mustn't end as that.
+                val newerSave = saveSync.newerThanResume(game.id, game.platformSlug)
+                val result = when (val plan = gameLauncher.prepare(game, download, newerSave)) {
                     is LaunchPlan.Unavailable -> plan.result
                     is LaunchPlan.Ready -> {
                         val readyAt = sinceLaunch()

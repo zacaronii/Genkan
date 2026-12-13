@@ -8,6 +8,7 @@ import app.genkan.core.BuiltInPlayer
 import app.genkan.core.CoreCatalog
 import app.genkan.core.CoreGame
 import app.genkan.core.GamePlayers
+import app.genkan.core.NewerSave
 import app.genkan.core.PlayerSettings
 import app.genkan.download.DownloadDao
 import app.genkan.download.DownloadEntity
@@ -18,6 +19,7 @@ import app.genkan.play.PlaySessionDao
 import app.genkan.play.PlaySessionEntity
 import app.genkan.play.SessionTracker
 import app.genkan.play.TestMode
+import app.genkan.privileged.FileService
 import app.genkan.privileged.Privileged
 import app.genkan.romm.RomMApi
 import app.genkan.romm.RomMDownloadedPayload
@@ -29,12 +31,15 @@ import app.genkan.romm.RomMSyncOperation
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkConstructor
+import io.mockk.unmockkConstructor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MultipartBody
 import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -1940,6 +1945,573 @@ class SaveSyncTest {
         sync.sync(7, atStart = false)
         assertEquals("played on from the other's", states.first().text)
         assertEquals("here, longer 6", states.last().text)
+    }
+
+    private fun resumeOf(core: String) = app.genkan.core.SaveStates(
+        app.genkan.core.SaveStates.dirFor(File(context.filesDir, app.genkan.core.SaveStates.FOLDER), core, app.genkan.core.GameFile.keyFor(7, rom)), core,
+    ).file(app.genkan.core.SaveStates.RESUME)
+
+    private fun ledger() = SyncLedger(File(context.filesDir, SyncLedger.FILE))
+
+    /** The game left in the built-in player, with no network: [save] holds [text], and its resume state is kept just after. */
+    private suspend fun leave(sync: SaveSync, save: File, text: String, core: String = "pcsx_rearmed", noted: Boolean = true) {
+        val was = signedIn
+        signedIn = false
+        sync.beforeLaunch(7, platform)
+        write(save, text)
+        write(resumeOf(core), "left with $text")
+        if (ended.subscriptionCount.value == 0) sync.start()
+        withTimeout(5_000) { while (ended.subscriptionCount.value == 0) delay(10) }
+        ended.emit(SessionTracker.Ended(7, "app.genkan"))
+        if (noted) withTimeout(5_000) { while (ledger().resumeNote(7, core)?.stateAt != resumeOf(core).lastModified()) delay(10) }
+        signedIn = was
+    }
+
+    @Test
+    fun `the save a game was left with asks nothing at the next start`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val sync = sync()
+        assertNull("never left", sync.newerThanResume(7, platform))
+        leave(sync, srm, "v1")
+        assertNull(sync.newerThanResume(7, platform))
+        // Put in place anew, the same save: still the one it was left with.
+        srm.setLastModified(tick().toEpochMilli())
+        assertNull(sync.newerThanResume(7, platform))
+        // The core's last write came after the note.
+        write(srm, "v1, its last bytes")
+        srm.setLastModified(resumeOf("pcsx_rearmed").lastModified() + 3_000)
+        assertNull(sync.newerThanResume(7, platform))
+        assertTrue(backups().isEmpty())
+    }
+
+    @Test
+    fun `RomM's newer save over an older resume state is copied aside before the start, once`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val sync = sync()
+        playSrm(sync, "v1")
+        leave(sync, srm, "v2")
+        sync.sync(7, atStart = false)
+        romm.put("v3, another device's".toByteArray(), "Game.srm")
+        sync.sync(7, atStart = true)
+        assertEquals("v3, another device's", srm.readText())
+        assertFalse("v3, another device's" in backups())
+        assertEquals(NewerSave.COPIED, sync.newerThanResume(7, platform))
+        assertEquals(1, backups().count { it == "v3, another device's" })
+        assertEquals("the save itself stays", "v3, another device's", srm.readText())
+        // Started and left at the question: asked again, but not copied again.
+        assertEquals(NewerSave.COPIED, sync().newerThanResume(7, platform))
+        assertEquals(1, backups().count { it == "v3, another device's" })
+        // The copy deleted by hand: copied anew.
+        File(storage, "Genkan/save-backups").deleteRecursively()
+        assertEquals(NewerSave.COPIED, sync().newerThanResume(7, platform))
+        assertEquals(listOf("v3, another device's"), backups())
+        // Played on and left: the two belong together again.
+        leave(sync, srm, "v4")
+        assertNull(sync.newerThanResume(7, platform))
+    }
+
+    @Test
+    fun `with no copy of the newer save there's no going on from the older state`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val sync = sync()
+        leave(sync, srm, "v1")
+        write(srm, "v2")
+        File(storage, "Genkan/save-backups").apply { parentFile!!.mkdirs() }.writeText("in the way")
+        assertEquals(NewerSave.NOT_COPIED, sync.newerThanResume(7, platform))
+        assertEquals("v2", srm.readText())
+        // Tried again at the next start.
+        File(storage, "Genkan/save-backups").delete()
+        assertEquals(NewerSave.COPIED, sync.newerThanResume(7, platform))
+        assertEquals(listOf("v2"), backups())
+    }
+
+    @Test
+    fun `a resume state from before saves were noted goes by time`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        write(srm, "v1")
+        write(resumeOf("pcsx_rearmed"), "left with v1")
+        assertNull(sync().newerThanResume(7, platform))
+        write(srm, "v2")
+        assertEquals(NewerSave.COPIED, sync().newerThanResume(7, platform))
+        assertEquals(listOf("v2"), backups())
+    }
+
+    @Test
+    fun `a note is for its own state alone - a play whose end wasn't seen goes by time`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val sync = sync()
+        leave(sync, srm, "v1")
+        write(srm, "v2")
+        write(resumeOf("pcsx_rearmed"), "left with v2")
+        assertNull(sync.newerThanResume(7, platform))
+        write(srm, "v3")
+        assertEquals(NewerSave.COPIED, sync.newerThanResume(7, platform))
+    }
+
+    @Test
+    fun `an older save put back by hand is another one too, whatever its time`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val sync = sync()
+        leave(sync, srm, "v1")
+        val state = resumeOf("pcsx_rearmed").lastModified()
+        write(srm, "v0")
+        srm.setLastModified(state - 3_600_000)
+        assertEquals(NewerSave.COPIED, sync.newerThanResume(7, platform))
+    }
+
+    @Test
+    fun `a save made after the state was kept, in a play that then crashed, isn't noted as its own`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val sync = sync()
+        write(resumeOf("pcsx_rearmed"), "left with Home")
+        sync.start()
+        withTimeout(5_000) { while (ended.subscriptionCount.value == 0) delay(10) }
+        sync.beforeLaunch(7, platform)
+        write(srm, "saved later")
+        ended.emit(SessionTracker.Ended(7, "app.genkan"))
+        // The end's own sync is done: the note was taken before it, or not at all.
+        withTimeout(5_000) { while (romm.newest() == null) delay(10) }
+        assertNull(ledger().resumeNote(7, "pcsx_rearmed"))
+        assertEquals(NewerSave.COPIED, sync.newerThanResume(7, platform))
+    }
+
+    @Test
+    fun `another device's resume state that is older than its save asks as well`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val before = tick()
+        val saved = romm.put("v2".toByteArray(), "Game.srm")
+        var at = before
+        coEvery { api.getStates(any()) } answers {
+            Response.success(listOf(app.genkan.romm.RomMSaveState(200, 7, SaveSync.RESUME_NAME, 5, at.toString(), "genkan-pcsx_rearmed")))
+        }
+        coEvery { api.downloadState(any()) } answers { Response.success("state".toResponseBody()) }
+        sync().sync(7, atStart = true)
+        assertEquals("v2", srm.readText())
+        assertEquals("state", resumeOf("pcsx_rearmed").readText())
+        assertEquals(NewerSave.COPIED, sync().newerThanResume(7, platform))
+        // Left with that save, as usual: nothing to ask.
+        after()
+        clean()
+        at = saved.at.plusSeconds(2)
+        sync().sync(7, atStart = true)
+        assertEquals("state", resumeOf("pcsx_rearmed").readText())
+        assertNull(sync().newerThanResume(7, platform))
+    }
+
+    /** RomM's states of the game from here on, in the order they came. */
+    private fun statesInRomM(): MutableList<State> {
+        val states = mutableListOf<State>()
+        fun dto(s: State) = app.genkan.romm.RomMSaveState(s.id, 7, s.name, s.text.length.toLong(), s.at.toString(), "genkan-pcsx_rearmed")
+        coEvery { api.getStates(any()) } answers { Response.success(states.map(::dto)) }
+        coEvery { api.uploadState(any(), any(), any()) } answers {
+            Response.success(dto(State(200L + states.size, nameOf(thirdArg()), bytesOf(thirdArg()).decodeToString(), tick()).also { states += it }))
+        }
+        coEvery { api.updateState(any(), any()) } answers {
+            Response.success(dto(states.first { it.id == firstArg<Long>() }.also { it.text = bytesOf(secondArg()).decodeToString(); it.at = tick() }))
+        }
+        coEvery { api.downloadState(any()) } answers { Response.success(states.first { it.id == firstArg<Long>() }.text.toResponseBody()) }
+        return states
+    }
+
+    /** This game left offline with v1 and its state, both in RomM since. Another device left a later state there, and then saved v2 in a short play. */
+    private suspend fun stateOlderThanItsSave(): MutableList<State> {
+        platform = "psx"
+        builtIn = true
+        val states = statesInRomM()
+        val sync = sync()
+        leave(sync, srm, "v1")
+        sync.sync(7, atStart = false)
+        assertEquals(listOf("left with v1"), states.map { it.text })
+        // Later than this device's file, as it would be.
+        clock = maxOf(clock, Instant.now())
+        states.single().apply { text = "the other's"; at = tick() }
+        romm.put("v2".toByteArray(), "Game.srm")
+        return states
+    }
+
+    @Test
+    fun `a state whose save can't be asked for stays in RomM, and comes down with its question at the next start`() = runBlocking {
+        val states = stateOlderThanItsSave()
+        val pcsx = resumeOf("pcsx_rearmed")
+        // The save comes down; then RomM doesn't answer, or the launch's time is up.
+        for (cut in listOf<suspend () -> Response<List<RomMSave>>>({ Response.error(502, "".toResponseBody()) }, { delay(60_000); romm.list() })) {
+            coEvery { api.getSaves(any(), any()) } coAnswers { cut() }
+            withTimeoutOrNull(2_000) { sync().sync(7, atStart = true) }
+            assertEquals("v2", srm.readText())
+            assertEquals("left with v1", pcsx.readText())
+            assertEquals("its own state is from before that save", NewerSave.COPIED, sync().newerThanResume(7, platform))
+        }
+        coEvery { api.getSaves(any(), any()) } answers { romm.list() }
+        sync().sync(7, atStart = true)
+        assertEquals("the other's", pcsx.readText())
+        assertEquals(NewerSave.COPIED, sync().newerThanResume(7, platform))
+        // One line of states still.
+        leave(sync(), srm, "v3")
+        sync().sync(7, atStart = false)
+        assertEquals(listOf("left with v3"), states.map { it.text })
+    }
+
+    @Test
+    fun `a state is said to come down before it's put in place, and no more once it has`() = runBlocking {
+        stateOlderThanItsSave()
+        val pcsx = resumeOf("pcsx_rearmed")
+        fun coming() = org.json.JSONObject(File(context.filesDir, SyncLedger.FILE).readText()).optJSONObject("statesComing")?.length() ?: 0
+        // Stopped at the rename: something is in its place.
+        pcsx.delete()
+        File(pcsx, "in the way").apply { parentFile!!.mkdirs() }.writeText("x")
+        sync().sync(7, atStart = true)
+        assertEquals(1, coming())
+        pcsx.deleteRecursively()
+        sync().sync(7, atStart = true)
+        assertEquals("the other's", pcsx.readText())
+        assertEquals(0, coming())
+    }
+
+    @Test
+    fun `a process ended just after a state came down leaves its question and its mark`() = runBlocking {
+        val states = stateOlderThanItsSave()
+        val pcsx = resumeOf("pcsx_rearmed")
+        sync().sync(7, atStart = true)
+        assertEquals("the other's", pcsx.readText())
+        // As it was on disk between the state's rename and the notes.
+        val file = File(context.filesDir, SyncLedger.FILE)
+        ledger().setStateMark(7, SyncLedger.StateMark(1, 1))
+        ledger().setResumeNote(7, "pcsx_rearmed", SyncLedger.ResumeNote(1, hashOf("v1".toByteArray())))
+        ledger().setStateComing(7, "pcsx_rearmed", pcsx.lastModified(), states.single().at.toEpochMilli(), SyncLedger.ResumeNote(pcsx.lastModified(), SyncLedger.OTHER_SAVE))
+        val stopped = file.readText()
+        // Offline at the next start, or not.
+        assertEquals(NewerSave.COPIED, sync().newerThanResume(7, platform))
+        file.writeText(stopped)
+        sync().sync(7, atStart = true)
+        assertEquals("nothing to send or keep twice", listOf("the other's"), states.map { it.text })
+        assertEquals(SyncLedger.StateMark(states.single().at.toEpochMilli(), pcsx.lastModified()), ledger().stateMark(7))
+        assertEquals(NewerSave.COPIED, sync().newerThanResume(7, platform))
+        // Ended before the rename: the state here is the one before, and what was said of it stands.
+        file.writeText(stopped)
+        write(pcsx, "left with v1")
+        sync().newerThanResume(7, platform)
+        assertEquals(SyncLedger.StateMark(1, 1), ledger().stateMark(7))
+    }
+
+    @Test
+    fun `gone on from over the question and left without saving, the next start asks again`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val states = statesInRomM()
+        val sync = sync()
+        val pcsx = resumeOf("pcsx_rearmed")
+        leave(sync, srm, "v1")
+        sync.sync(7, atStart = false)
+        romm.put("v2, ten hours".toByteArray(), "Game.srm")
+        sync.sync(7, atStart = true)
+        assertEquals(NewerSave.COPIED, sync.newerThanResume(7, platform))
+        repeat(2) { again ->
+            write(pcsx, "v1, seen and left $again")
+            ended.emit(SessionTracker.Ended(7, "app.genkan"))
+            withTimeout(5_000) { while (ledger().resumeNote(7, "pcsx_rearmed")?.stateAt != pcsx.lastModified()) delay(10) }
+            sync.sync(7, atStart = false)
+            assertEquals("another device would take it as newer than v2", "left with v1", states.first().text)
+            assertEquals("one file beside RomM's", listOf("left with v1", "v1, seen and left $again"), states.map { it.text })
+            assertTrue(states.last().name, states.last().name.startsWith("resume-before-save-"))
+            // Again with nothing new: nothing goes up.
+            val at = states.last().at
+            sync().sync(7, atStart = false)
+            assertEquals(at, states.last().at)
+            assertEquals(NewerSave.COPIED, sync().newerThanResume(7, platform))
+        }
+        // Left within ten seconds: no play, so nothing is noted. Nor where Genkan didn't see the end.
+        write(pcsx, "v1, a glance")
+        sync.notPlayed(7)
+        srm.setLastModified(pcsx.lastModified() - 5_000)
+        sync().sync(7, atStart = true)
+        assertEquals(listOf("left with v1", "v1, a glance"), states.map { it.text })
+        assertEquals(NewerSave.COPIED, sync().newerThanResume(7, platform))
+        assertEquals("copied once", 1, backups().count { it == "v2, ten hours" })
+        // The save from where it was left put back: the two belong together.
+        val v2 = srm.lastModified()
+        srm.writeText("v1")
+        assertNull(sync().newerThanResume(7, platform))
+        srm.writeText("v2, ten hours")
+        srm.setLastModified(v2)
+        // Saved in the game: they do again, and the states are the game's own again, not this device's.
+        for (text in listOf("v1, saved", "v1, saved again")) {
+            leave(sync, srm, text)
+            assertNull(sync().newerThanResume(7, platform))
+            sync.sync(7, atStart = false)
+            assertEquals(listOf("left with $text", "v1, a glance"), states.map { it.text })
+        }
+        // From before another newer save: in a file of its own.
+        romm.put("v5".toByteArray(), "Game.srm")
+        sync.sync(7, atStart = true)
+        assertEquals(NewerSave.COPIED, sync.newerThanResume(7, platform))
+        write(pcsx, "gone on again")
+        sync.sync(7, atStart = false)
+        assertEquals(listOf("left with v1, saved again", "v1, a glance", "gone on again"), states.map { it.text })
+        // The state here gone, RomM's comes down: what's beside it isn't written over by what follows from that one.
+        pcsx.delete()
+        sync.sync(7, atStart = true)
+        assertEquals("left with v1, saved again", pcsx.readText())
+        assertEquals(NewerSave.COPIED, sync.newerThanResume(7, platform))
+        write(pcsx, "gone on from RomM's")
+        sync.sync(7, atStart = false)
+        assertEquals(listOf("left with v1, saved again", "v1, a glance", "gone on again", "gone on from RomM's"), states.map { it.text })
+    }
+
+    /** What "Delete download" does to the states. */
+    private fun deleteDownload() = app.genkan.core.UnpackedGames(context).forget(7)
+
+    @Test
+    fun `progress that only lives in states is never lost with the download`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val states = statesInRomM()
+        val sync = sync()
+        val pcsx = resumeOf("pcsx_rearmed")
+        leave(sync, srm, "v1")
+        sync.sync(7, atStart = false)
+        write(srm, "v2, a minute from Start")
+        sync.sync(7, atStart = false)
+        for (hours in listOf(40, 50, 60)) {
+            sync.sync(7, atStart = true)
+            assertEquals(NewerSave.COPIED, sync.newerThanResume(7, platform))
+            write(pcsx, "$hours hours")
+            sync.sync(7, atStart = false)
+            assertEquals("up to date", (sync.status.value[7] as SaveStatus.Synced).what)
+        }
+        assertEquals(listOf("left with v1", "60 hours"), states.map { it.text })
+        // Deleted, and downloaded again: where it was left, with its question. RomM has it as well.
+        write(File(pcsx.parentFile, "slot1.state.gz"), "a slot")
+        deleteDownload()
+        assertEquals(listOf(pcsx.name), pcsx.parentFile!!.list()!!.toList())
+        assertEquals(listOf("left with v1", "60 hours"), states.map { it.text })
+        sync().sync(7, atStart = true)
+        assertEquals("60 hours", pcsx.readText())
+        assertEquals(NewerSave.COPIED, sync().newerThanResume(7, platform))
+        // Offline, or RomM refuses it: the status says so, and it stays here through the same.
+        write(pcsx, "70 hours")
+        coEvery { api.updateState(any(), any()) } returns Response.error(500, "".toResponseBody())
+        sync.sync(7, atStart = false)
+        assertTrue("${sync.status.value[7]}", sync.status.value[7] is SaveStatus.Failed)
+        assertEquals(setOf(7L), ledger().pending())
+        deleteDownload()
+        assertEquals("70 hours", pcsx.readText())
+    }
+
+    @Test
+    fun `the game's own state in RomM goes with the download and comes back, one kept beside it stays`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val states = statesInRomM()
+        val sync = sync()
+        val pcsx = resumeOf("pcsx_rearmed")
+        leave(sync, srm, "v1")
+        deleteDownload()
+        assertTrue("never sent", pcsx.isFile)
+        sync.sync(7, atStart = false)
+        deleteDownload()
+        assertFalse(pcsx.exists())
+        sync().sync(7, atStart = true)
+        assertEquals("left with v1", pcsx.readText())
+        // Both changed: this device's is beside RomM's.
+        states.single().apply { text = "the other's"; at = tick() }
+        leave(sync, srm, "v2")
+        sync.sync(7, atStart = false)
+        assertEquals(listOf("the other's", "left with v2"), states.map { it.text })
+        deleteDownload()
+        assertEquals("left with v2", pcsx.readText())
+    }
+
+    @Test
+    fun `a play from Start over the question, left without saving, belongs with the newer save`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val states = statesInRomM()
+        val sync = sync()
+        val pcsx = resumeOf("pcsx_rearmed")
+        leave(sync, srm, "v1")
+        sync.sync(7, atStart = false)
+        romm.put("v2".toByteArray(), "Game.srm")
+        sync.sync(7, atStart = true)
+        assertEquals(NewerSave.COPIED, sync.newerThanResume(7, platform))
+        // It came down before the play, by this test's clock as well.
+        srm.setLastModified(tick().toEpochMilli())
+        write(pcsx, "v2, looked around")
+        app.genkan.core.SaveStates(pcsx.parentFile!!, "pcsx_rearmed").markResume(fromStart = true)
+        assertNull("its end not seen yet", sync().newerThanResume(7, platform))
+        ended.emit(SessionTracker.Ended(7, "app.genkan"))
+        withTimeout(5_000) { while (ledger().resumeNote(7, "pcsx_rearmed")?.stateAt != pcsx.lastModified()) delay(10) }
+        sync.sync(7, atStart = false)
+        assertNull(sync().newerThanResume(7, platform))
+        assertEquals(listOf("v2, looked around"), states.map { it.text })
+    }
+
+    @Test
+    fun `another device's state of the newer save asks nothing, though the one here did`() = runBlocking {
+        val states = stateOlderThanItsSave()
+        sync().sync(7, atStart = true)
+        assertEquals(NewerSave.COPIED, sync().newerThanResume(7, platform))
+        states.single().apply { text = "the other's, of v2"; at = tick() }
+        sync().sync(7, atStart = true)
+        assertEquals("the other's, of v2", resumeOf("pcsx_rearmed").readText())
+        assertNull(sync().newerThanResume(7, platform))
+    }
+
+    @Test
+    fun `a state from before a save sent with it goes beside RomM's`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val states = statesInRomM()
+        val sync = sync()
+        leave(sync, srm, "v1")
+        sync.sync(7, atStart = false)
+        // A long play offline, then a short one from Start that saved: it kept no state.
+        leave(sync, srm, "v2")
+        write(srm, "v3")
+        sync.sync(7, atStart = false)
+        assertEquals("v3", romm.newest()!!.bytes.decodeToString())
+        assertEquals("older than v3, so another device asks", listOf("left with v1", "left with v2"), states.map { it.text })
+        assertTrue(states.last().name.startsWith("resume-before-save-"))
+        leave(sync, srm, "v4")
+        sync.sync(7, atStart = false)
+        assertEquals(listOf("left with v4", "left with v2"), states.map { it.text })
+    }
+
+    @Test
+    fun `a save of several files is copied aside whole`() = runBlocking {
+        platform = "psp"
+        builtIn = true
+        val icon = File(save.parentFile, "ICON0.PNG")
+        val sync = sync()
+        write(icon, "picture")
+        leave(sync, save, "v1", core = "ppsspp")
+        assertNull(sync.newerThanResume(7, platform))
+        write(save, "v2")
+        assertEquals(NewerSave.COPIED, sync.newerThanResume(7, platform))
+        assertEquals(setOf("v2", "picture"), backups().toSet())
+    }
+
+    /** A save of two files, left as v1 and v2 now: known to be another one, its copy still to come. */
+    private suspend fun newerOfTwoFiles(sync: SaveSync) {
+        platform = "psp"
+        builtIn = true
+        write(File(save.parentFile, "ICON0.PNG"), "picture")
+        leave(sync, save, "v1", core = "ppsspp")
+        write(save, "v2")
+    }
+
+    private fun copiesMade(): List<File> = File(storage, "Genkan/save-backups/ppsspp/rom-7").listFiles().orEmpty().toList()
+
+    @Test
+    fun `a copy that takes too long is no copy - it's said, not noted, and its part goes`() = runBlocking {
+        val sync = sync()
+        newerOfTwoFiles(sync)
+        val copied = java.util.concurrent.atomic.AtomicInteger()
+        val slow = java.util.concurrent.CountDownLatch(1)
+        mockkConstructor(FileService::class)
+        try {
+            every { anyConstructed<FileService>().copy(any(), any()) } answers {
+                File(firstArg<String>()).copyTo(File(secondArg<String>()))
+                // Read as always; of the copy the first file is there, and the storage takes its time.
+                if ("save-backups" in secondArg<String>()) {
+                    copied.incrementAndGet()
+                    slow.await()
+                }
+                true
+            }
+            assertEquals(NewerSave.NOT_COPIED, sync.newerThanResume(7, platform, limitMs = 300))
+            assertEquals("the case: stopped part way", 1, copied.get())
+            assertEquals(1, copiesMade().size)
+            slow.countDown()
+            withTimeout(5_000) { while (copiesMade().isNotEmpty()) delay(10) }
+            assertEquals("the second file wasn't begun", 1, copied.get())
+        } finally {
+            slow.countDown()
+            unmockkConstructor(FileService::class)
+        }
+        assertFalse("copiedAside" in File(context.filesDir, SyncLedger.FILE).readText())
+        // The next start copies it whole.
+        assertEquals(NewerSave.COPIED, sync.newerThanResume(7, platform))
+        assertEquals(setOf("v2", "picture"), backups().toSet())
+    }
+
+    @Test
+    fun `a copy that is whole only after it was given up goes as well`() = runBlocking {
+        platform = "psp"
+        builtIn = true
+        val sync = sync()
+        leave(sync, save, "v1", core = "ppsspp")
+        write(save, "v2")
+        val slow = java.util.concurrent.CountDownLatch(1)
+        mockkConstructor(FileService::class)
+        try {
+            every { anyConstructed<FileService>().copy(any(), any()) } answers {
+                File(firstArg<String>()).copyTo(File(secondArg<String>()))
+                if ("save-backups" in secondArg<String>()) slow.await()
+                true
+            }
+            assertEquals(NewerSave.NOT_COPIED, sync.newerThanResume(7, platform, limitMs = 300))
+            assertEquals("the case: its one file is there", listOf("v2"), backups())
+            slow.countDown()
+            withTimeout(5_000) { while (copiesMade().isNotEmpty()) delay(10) }
+        } finally {
+            slow.countDown()
+            unmockkConstructor(FileService::class)
+        }
+        assertFalse("copiedAside" in File(context.filesDir, SyncLedger.FILE).readText())
+    }
+
+    @Test
+    fun `a copy that fails part way leaves no folder that looks like one`() = runBlocking {
+        val sync = sync()
+        newerOfTwoFiles(sync)
+        var copied = 0
+        mockkConstructor(FileService::class)
+        try {
+            every { anyConstructed<FileService>().copy(any(), any()) } answers {
+                val aside = "save-backups" in secondArg<String>()
+                if (aside && copied == 1) false else { if (aside) copied++; File(firstArg<String>()).copyTo(File(secondArg<String>())); true }
+            }
+            assertEquals(NewerSave.NOT_COPIED, sync.newerThanResume(7, platform))
+        } finally {
+            unmockkConstructor(FileService::class)
+        }
+        assertEquals("the case: one file was copied", 1, copied)
+        assertTrue(copiesMade().isEmpty())
+        assertEquals(NewerSave.COPIED, sync.newerThanResume(7, platform))
+        assertEquals(setOf("v2", "picture"), backups().toSet())
+    }
+
+    @Test
+    fun `a test play asks nothing, and nothing is noted of it`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        write(resumeOf("pcsx_rearmed"), "left with v1")
+        write(srm, "v2")
+        TestMode(context).on(60_000)
+        assertNull(sync().newerThanResume(7, platform))
+        assertTrue(backups().isEmpty())
+        TestMode(context).off()
+        assertEquals(NewerSave.COPIED, sync().newerThanResume(7, platform))
+    }
+
+    @Test
+    fun `a PS2 game's card isn't synced, and it says so`() = runBlocking {
+        platform = "ps2"
+        builtIn = true
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        val status = sync.status.value[7]
+        assertTrue("$status", status is SaveStatus.NotSynced && "can't sync them yet" in status.reason)
+        assertEquals(0, sync.counts.value.waiting)
+        io.mockk.coVerify { api.getStates(7) }
     }
 
     private fun nameOf(part: MultipartBody.Part): String =

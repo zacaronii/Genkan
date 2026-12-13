@@ -19,9 +19,9 @@ Once the first game is deleted, renamed or played elsewhere, the file is the oth
 holds then is still the first one's save, so it never goes up as the other's unasked: it's a question
 if RomM has a save of that game, and otherwise nothing goes up until that game has saved itself.
 
-The built-in player keeps 3DS saves as folders in Azahar's own data, which Genkan can't sync yet:
-nothing goes either way, and the status says so, as a plain fact and not as a failure. The resume
-state still syncs.
+The built-in player keeps 3DS saves as folders in Azahar's own data, and all PS2 saves on one memory
+card, which Genkan can't sync yet: nothing goes either way, and the status says so, as a plain fact
+and not as a failure. The resume state still syncs.
 
 ## When RomM's save may come down
 
@@ -83,6 +83,30 @@ step goes to the other. When both changed, both are kept: this device's goes up 
 a name of its own, and from then on only that one is replaced, never another device's. Once this
 device takes RomM's, there is one line again.
 
+A resume state holds the save as it was then, so going on from an old one and saving in the game
+replaces a newer save. As a play ends, Genkan notes which save its resume state was left with. If
+the save is another one at the next start:
+
+1. It's copied to `Genkan/save-backups` before the game starts, the same save once.
+2. Start comes first, and Continue says it is from before the newer save. Chosen, it asks once more.
+3. If the copy can't be made, or takes more than five seconds, there's no Continue this time.
+
+A state the player goes on to from there is still from before the newer save: the question comes back
+at each start until the game saves. A play that loaded no state goes with the save it started with.
+
+Without a note (a state from before this rule, or a play whose end wasn't seen) a save written after
+the state counts as another. For a state another device sent, RomM's times decide: sent before
+RomM's newest save, it counts as from before that save. If RomM can't say when that was, the state
+stays there until the next start.
+
+A state known to be from before the save here isn't sent as the game's own, as another device would
+take it for a newer one. It goes up beside RomM's as `resume-before-save-<time>`, the same file each
+time, and no device takes it by itself. Once the game is left with its save again, its state is the
+game's own again, and that file stays in RomM as it is.
+
+There's no question in any other case, nor where the saves aren't synced (3DS, PS2). The pause menu's
+"Where you left off" doesn't ask.
+
 ## Known limits
 
 In each of these a save can go up over another without a question. Nothing is lost for good: the one
@@ -102,9 +126,20 @@ version before it, and never sent, looks exactly like an ordinary play not sent 
 the first sync after the upgrade, also over a newer save in RomM.
 
 **Two games that shared a save file before these rules.** Where Genkan never noted which save each
-was last in step with, it can't tell whose the file holds at the first start after the upgrade.
+was last in step with, it can't tell whose the file holds at the first start after the upgrade. The
+same goes for a play of the other game that was never sent before the upgrade.
+
+**A resume state sent later than a save it's from before.** A device that goes on from an older save
+offline, and comes back once another device's newer save is in RomM, sends its state after it.
+Nothing here says that state is the older one, so a device that takes it goes on from it with no
+question. The same goes for a state sent while that device's save is in conflict. Saving in the game
+then replaces the newer save, with no copy on that device; it's among the slot's older versions in RomM.
 
 ## Deleting
 
 A save deleted in RomM is never deleted here. One deleted only here comes down again at the next
 start, as it may just be with the game's other player: delete it in RomM too.
+
+Deleting a download deletes its save states here. But where the game was left last stays on the device
+if it isn't the game's own state in RomM: never sent, or only kept beside it. It's there again once
+the game is downloaded again.
