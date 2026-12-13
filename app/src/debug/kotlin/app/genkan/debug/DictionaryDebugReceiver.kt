@@ -133,7 +133,9 @@ import javax.inject.Inject
  *   adb shell am broadcast -a app.genkan.debug.LAUNCH -n app.genkan/.debug.DictionaryDebugReceiver --el rom ID
  * (starts a downloaded game and marks it as playing, without the save sync the grid runs first)
  *   adb shell am broadcast -a app.genkan.debug.PLAYER_FILE -n app.genkan/.debug.DictionaryDebugReceiver --es path /sdcard/x.nds --es platform nds
- * (plays a file that isn't in the library, such as homebrew, in the built-in player)
+ * (plays a file that isn't in the library, such as homebrew, in the built-in player; always a test play, its saves in
+ *  scratch. --es newer copied or not-copied asks Continue or Start as over a newer save that was copied aside, or
+ *  couldn't be; it needs a state kept by an earlier play of the file, and nothing is copied)
  *   adb shell am broadcast -a app.genkan.debug.HEADPHONES_SKIP_SHIZUKU -n app.genkan/.debug.DictionaryDebugReceiver --ez skip true
  * (a tap on headphones goes on as if Shizuku couldn't connect them, without stopping Shizuku; false undoes it)
  */
@@ -381,14 +383,12 @@ class DictionaryDebugReceiver : BroadcastReceiver() {
                         headphones.skipShizuku = intent.getBooleanExtra("skip", true)
                         Log.i(TAG, "Headphones: Shizuku's connect ${if (headphones.skipShizuku) "skipped" else "used"}")
                     }
-                    "app.genkan.debug.PLAYER_FILE" -> {
-                        nowPlaying.startedTest(java.io.File(intent.getStringExtra("path").orEmpty()).name, intent.getStringExtra("platform"))
-                        val start = Intent(context, CoreActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            .putExtra(CoreActivity.EXTRA_ROM, intent.getStringExtra("path"))
-                            .putExtra(CoreActivity.EXTRA_PLATFORM, intent.getStringExtra("platform"))
-                            .putExtra(CoreActivity.EXTRA_LOW_LATENCY, intent.getBooleanExtra("low_latency", true))
-                        withContext(Dispatchers.Main) { context.startActivity(start, topScreenOptions()) }
+                    PlayerFile.ACTION -> when (val start = PlayerFile.start(context, intent)) {
+                        null -> Log.w(TAG, "Not started: newer is copied or not-copied, not ${intent.getStringExtra("newer")}")
+                        else -> {
+                            nowPlaying.startedTest(java.io.File(intent.getStringExtra("path").orEmpty()).name, intent.getStringExtra("platform"))
+                            withContext(Dispatchers.Main) { context.startActivity(start, topScreenOptions()) }
+                        }
                     }
                     "app.genkan.debug.PLAYER_DUMP" -> player.memory()?.use { memory ->
                         val bytes = memory.read(intent.getLongExtra("address", 0), intent.getIntExtra("size", 4096))
