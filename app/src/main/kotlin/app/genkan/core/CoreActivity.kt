@@ -76,6 +76,8 @@ class CoreActivity : ComponentActivity() {
     @Volatile private var quitting = false
     /** Whether the player was told, as the game closed, that its save couldn't be written. */
     private var saidNotSaved = false
+    /** Between onPause and onResume: the game isn't on screen. */
+    private var paused = false
     /** A Disk System game's sides, and the one in (swapFdsSide); 0 for any other game. */
     @Volatile private var fdsSides = 0
     @Volatile private var fdsSide = 0
@@ -331,11 +333,16 @@ class CoreActivity : ComponentActivity() {
             val cacheRoot = GameFile.cacheRoot(noBackupFilesDir)
             if (!def.takes(rom.name)) say("Unpacking…")
             val prepared = kotlinx.coroutines.withContext(Dispatchers.IO) { GameFile.prepare(def, rom, cacheRoot, GameFile.keyFor(romId, rom)) }
+            val system = kotlinx.coroutines.withContext(Dispatchers.IO) { systemFolder(def) }
+            if (system == null) {
+                Log.w(TAG, "Test play: its scratch system folder couldn't be made; not started")
+                return@launch fail("Test play not started: its copy of the system files couldn't be made")
+            }
             when (prepared) {
                 is GameFile.Prepared.Unplayable -> fail(prepared.reason)
                 is GameFile.Prepared.Ready -> {
                     say(prepared.note, NOTE_MS)
-                    play(def, rom, prepared.file)
+                    play(def, rom, prepared.file, system)
                 }
             }
         }
@@ -348,8 +355,20 @@ class CoreActivity : ComponentActivity() {
             ?.let { mapOf(WiiController.OPTION to it) }
             .orEmpty()
 
-    /** Starts [def] on [game], the file it plays (unpacked from [rom] when that is a zip). */
-    private fun play(def: CoreDef, rom: File, game: File) {
+    /**
+     * The folder [def] finds its system files in, its bundled ones unpacked there. Cores write there
+     * too (a console's clock and settings), so a test play gets a scratch copy; null when that can't be made.
+     */
+    private fun systemFolder(def: CoreDef): File? {
+        val real = File(filesDir, "system").apply { mkdirs() }
+        def.assets?.let { (zip, folder) -> CoreAssets.unpack(this, zip, File(real, folder)) }
+        if (!testSaves) return real
+        val others = CoreCatalog.cores.mapNotNull { it.assets?.second }.toSet() - setOfNotNull(def.assets?.second)
+        return TestSaves.systemCopy(real, File(filesDir, TestSaves.FOLDER), without = others)
+    }
+
+    /** Starts [def] on [game], the file it plays (unpacked from [rom] when that is a zip), with its system files in [system]. */
+    private fun play(def: CoreDef, rom: File, game: File, system: File) {
         // Read now, from the file the core plays: the reader asks for it to find the game's catalog entry.
         cartridge = CartridgeId.of(intent.getStringExtra(EXTRA_PLATFORM).orEmpty(), game)
         // A Disk System game's sides, which FCEUmm changes by its own buttons, not libretro's disk control.
@@ -359,8 +378,6 @@ class CoreActivity : ComponentActivity() {
         GenkanTap.setCartridge(served?.image, served?.pieces?.flatMap { listOf(it.address, it.offset.toLong(), it.length.toLong()) }?.toLongArray())
         // The process may have played a game before this one: its sound problem isn't this one's.
         GenkanTap.clearAudioProblem()
-        val system = File(filesDir, "system").apply { mkdirs() }
-        def.assets?.let { (zip, folder) -> CoreAssets.unpack(this, zip, File(system, folder)) }
 
         GenkanTap.setSplitScreens(def.splitScreens)
         GenkanTap.setLowerOnTop(def.lowerOnTop)
@@ -979,19 +996,20 @@ class CoreActivity : ComponentActivity() {
     }
 
     /** Writes the game's battery save when it changed since the last write; not before a game has loaded. */
-    private fun save() {
+    private fun save(pausing: Boolean = false) {
         if (::saver.isInitialized) saver.save()
         if (::clockSaver.isInitialized) clockSaver.save()
         val problem = (if (::saver.isInitialized) saver.problem else null) ?: (if (::clockSaver.isInitialized) clockSaver.problem else null) ?: return
         val leaving = quitting || isFinishing
         val text = PlayerMessages.notSaved(problem, leaving)
         runOnUiThread {
-            // Closing saves twice, as it quits and as it leaves the screen: said once.
-            if (leaving && saidNotSaved) return@runOnUiThread
+            val place = PlayerMessages.notSavedPlace(leaving, said = saidNotSaved, pausing = pausing, paused = paused, focus = hasWindowFocus())
             saidNotSaved = leaving
-            // The game is leaving the screen: its own notice would go with it.
-            if (leaving || !hasWindowFocus()) android.widget.Toast.makeText(applicationContext, text, android.widget.Toast.LENGTH_LONG).show()
-            else say(text, NOTE_MS)
+            when (place) {
+                PlayerMessages.Place.GAME -> say(text, NOTE_MS)
+                PlayerMessages.Place.OVER_ALL -> android.widget.Toast.makeText(applicationContext, text, android.widget.Toast.LENGTH_LONG).show()
+                PlayerMessages.Place.NOWHERE -> Unit
+            }
         }
     }
 
@@ -1750,6 +1768,7 @@ class CoreActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        paused = false
         // Opened again with no start of its own: the old one's answers can't be used, and only the
         // launcher can look at the saves again.
         if (unsettled) {
@@ -1762,7 +1781,8 @@ class CoreActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        save()
+        save(pausing = true)
+        paused = true
         super.onPause()
     }
 

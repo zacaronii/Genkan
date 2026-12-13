@@ -161,13 +161,17 @@ same time; a state replaced within that second shows by its id or its size.
    the play before. No copy, no write.
 3. A save that can't be written (the storage full, the access withdrawn) leaves the old one as it was
    and the game running. The player is told why, and it is tried again every 30 seconds, at Home and
-   at the end; one that fails at the end is said not to be saved.
+   at the end; one that fails at the end is said not to be saved. At Home it's said once, over what
+   comes to the front, and not at the tries while the game is away.
 4. An empty save file, or an empty file of its clock, starts the game as having none.
 
 The cores that write their saves themselves (PSP, PlayStation 2, GameCube, Wii, Dreamcast, 3DS) don't
 go through this.
 
 ## Test plays
+
+A test play writes none of the real files: its saves folder, its save states and its copy of the
+consoles' system files (where the Dreamcast and the PS2 keep their clock and settings) are scratch.
 
 What's noted of test plays is kept apart from the real games, and dropped with their scratch saves
 once test mode is switched off.

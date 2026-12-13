@@ -26,6 +26,23 @@ object PlayerMessages {
     /** Shown when the game's save couldn't be written ([why]): [leaving] the game, nothing tries again after. */
     fun notSaved(why: String, leaving: Boolean): String = if (leaving) "The game couldn't be saved: $why" else "Couldn't save: $why. Genkan keeps trying"
 
+    /** Where [notSaved] is said: on the game's own screen, over whatever is in front, or not at all. */
+    enum class Place { GAME, OVER_ALL, NOWHERE }
+
+    /**
+     * Where a save that couldn't be written is said. The game's own notice goes with its screen, also
+     * as the player is [pausing] (Home), when that screen still has the focus: what is said then stands
+     * over what comes next. It is said once there, not again at each try while [paused], and once on
+     * [leaving], which saves twice ([said]: the first time did). A screen without the [focus], as when
+     * the bottom one was touched, can have something over it.
+     */
+    fun notSavedPlace(leaving: Boolean, said: Boolean, pausing: Boolean, paused: Boolean, focus: Boolean): Place = when {
+        leaving -> if (said) Place.NOWHERE else Place.OVER_ALL
+        pausing -> Place.OVER_ALL
+        paused -> Place.NOWHERE
+        else -> if (focus) Place.GAME else Place.OVER_ALL
+    }
+
     /** Shown when the game can't be heard: its sound stream wouldn't open, or stopped. */
     fun noSound(problem: String): String = "No sound: $problem"
 

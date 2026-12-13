@@ -9,7 +9,8 @@ import java.io.File
  * Continue can be tried); nothing is ever copied back, so a test play
  * that saves, crashes or ends any other way leaves the real files as they were. A core's own
  * saves folder (a memory card's, a memory stick's) starts empty there; a core that would keep its
- * cards elsewhere is told to use that folder ([CoreDef.testVariables]).
+ * cards elsewhere is told to use that folder ([CoreDef.testVariables]). What a core writes among its
+ * system files goes to a scratch copy of those too ([systemCopy]).
  *
  * A PS2 state copied in was saved with the owner's card, and the test play's is another, empty one.
  * A state holds no card contents, only each card's checksum and where an access to it had got to
@@ -71,6 +72,31 @@ object TestSaves {
         "resume.state.gz", "resume.1.state.gz", "resume.2.state.gz",
         "resume.png", "resume.1.png", "resume.2.png",
     )
+
+    /**
+     * The system folder's scratch copy under [root], made fresh from [real] for each test play: cores
+     * write there as well as read. The Dreamcast's system memory, the PS2's, its shared memory cards
+     * and the DS's Wi-Fi settings are there; every other core keeps such files in its saves folder,
+     * which a test play has of its own. All of it is copied, not a list of known files, but for the
+     * top folders [without], other cores' bundled files. Null when it can't be made: the test play
+     * then doesn't start.
+     */
+    fun systemCopy(real: File, root: File, without: Set<String> = emptySet()): File? = runCatching {
+        val copy = File(root, SYSTEM)
+        if (copy.exists() && !copy.deleteRecursively()) return null
+        if (!copy.mkdirs()) return null
+        for (top in real.listFiles() ?: return null) {
+            if (top.name in without) continue
+            for (file in top.walkTopDown()) {
+                val to = File(copy, file.relativeTo(real).path)
+                if (file.isDirectory) check(to.mkdirs()) { "couldn't make $to" } else copyKeepingTime(file, to)
+            }
+        }
+        copy
+    }.getOrNull()
+
+    /** Beside the cores' scratch folders: one copy, as one game plays at a time. */
+    private const val SYSTEM = "system"
 
     private fun copyKeepingTime(from: File, to: File) {
         from.copyTo(to, overwrite = true)

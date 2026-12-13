@@ -102,12 +102,12 @@ class SramSaver(
         /** Beside a shared save the core didn't take as it was: the save before Genkan first wrote it. */
         const val KEEP_SUFFIX = ".before-genkan"
 
-        /** [e] as the player reads it. */
+        /** [e] as the player reads it, short enough for a notice; the log has the whole of it. */
         fun reason(e: IOException): String = e.message.orEmpty().let {
             when {
                 "ENOSPC" in it || "No space left" in it -> "the storage is full"
                 "EACCES" in it || "EPERM" in it || "Permission denied" in it -> "Genkan isn't allowed to write there (All files access)"
-                else -> it.ifEmpty { e.javaClass.simpleName }
+                else -> "the save file couldn't be written"
             }
         }
     }
