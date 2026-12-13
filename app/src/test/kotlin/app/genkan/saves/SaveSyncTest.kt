@@ -2548,6 +2548,15 @@ class SaveSyncTest {
         // Its own note holds: nothing new, nothing sent again.
         sync.sync(7, atStart = false)
         assertEquals(2, states.size)
+        // Nor does a test state that comes down.
+        ledger().setResumeNote(7, "pcsx_rearmed", SyncLedger.ResumeNote(1, "real"))
+        states[1] = states[1].copy(updatedAt = Instant.now().plusSeconds(60).toString())
+        coEvery { api.downloadState(201) } answers { Response.success("from RomM".toResponseBody()) }
+        sync.sync(7, atStart = true)
+        assertEquals("from RomM", File(test.statesDirectory, resumeOf("pcsx_rearmed").name).readText())
+        assertEquals("left here", resumeOf("pcsx_rearmed").readText())
+        assertEquals(mark, ledger().stateMark(7))
+        assertEquals(SyncLedger.ResumeNote(1, "real"), ledger().resumeNote(7, "pcsx_rearmed"))
         // Nor does one that fails leave the real game waiting.
         ledger().markPending(7, waiting = false)
         coEvery { api.getStates(any()) } throws IOException("gone")
