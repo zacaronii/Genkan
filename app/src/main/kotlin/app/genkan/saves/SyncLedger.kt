@@ -14,7 +14,7 @@ data class SyncScope(val test: Boolean) {
     /** The save's emulator folder in RomM. */
     fun emulator(real: String): String = if (test) TEST else real
 
-    /** The id [romId]'s conflict is kept under: a test play's is never the real game's. */
+    /** The id [romId]'s notes are kept under: a test play's are never the real game's. */
     fun ledgerId(romId: Long): Long = if (test) -romId else romId
 
     /** The slot the save pairs on. */
