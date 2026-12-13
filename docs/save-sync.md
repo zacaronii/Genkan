@@ -7,7 +7,21 @@ and in the built-in player. Each place is a copy of its own. For each, Genkan no
 there and which was RomM's newest when the two were last **in step**.
 
 A game's place is that of the player that runs it: the game's own choice of player, else its
-console's, as the launcher decides.
+console's, as the launcher decides. A file the built-in core can't play runs in the console's app,
+so its place is the app's.
+
+Where a place is one file named after the game, two games with the same file name have one between
+them. It syncs as the save of the game first started or synced there, for as long as that one is on
+the device and its player keeps its save in that file. The other game isn't synced, and its status
+says why.
+
+Once the first game is deleted, renamed or played elsewhere, the file is the other one's. What it
+holds then is still the first one's save, so it never goes up as the other's unasked: it's a question
+if RomM has a save of that game, and otherwise nothing goes up until that game has saved itself.
+
+The built-in player keeps 3DS saves as folders in Azahar's own data, which Genkan can't sync yet:
+nothing goes either way, and the status says so, as a plain fact and not as a failure. The resume
+state still syncs.
 
 ## When RomM's save may come down
 
@@ -28,29 +42,67 @@ console's, as the launcher decides.
 RomM has none for the game, or all of these hold:
 
 1. RomM finds it newer than its own newest, and takes it (it refuses with 409 when this device never
-   had that newest one).
+   had that newest one). Not needed when the save was made by a play begun from the save both had,
+   and RomM's newest is still that one: then neither a wrong clock nor a lost confirmation stops it.
+   Genkan tells RomM again that this device has that save, and sends once more.
 2. RomM's newest is still the one this place was last in step with. Where that was never noted: the
    game's other player has no note either, and the save the game was started from was RomM's newest,
    or is neither older than it by its file's time nor one of the older versions RomM keeps.
 3. All the files the save is known to have are here.
 4. It wasn't begun from nothing: the game had a save here when it started.
+5. No other game with the same save file was played since the two were last in step, and the save
+   here isn't the one another game was last in step with.
+
+When an upload's answer never arrives, RomM may have taken the save. Genkan remembers what it sent:
+if RomM's newest is one of those, the two were in step at that save.
 
 ## What makes a conflict
 
+A conflict is about one place. The game's other player syncs on, but the status stays "Conflict"
+while any of its places has one. The status and the buttons name the player whose save it is, and the
+choice is about that save only. Where both have a conflict, that of the player that runs the game
+comes first.
+
+Keeping that save makes it RomM's newest, which then goes over the other player's at its next start.
+So if the other player's save here is newer than the one the conflict began with, or can't be looked
+at, Genkan says so first, and sends nothing until the player chooses again.
+
 Any other difference. Both saves stay where they are, this device's is also archived in RomM
-(outside the slot, under a name of its own with the time, the same contents once), and nothing goes either way until the player chooses or
-both sides hold the same save. The status stays "Conflict" until then, also when the archiving or
-the rest of a sync failed, so the choice is always there. Two cases are not conflicts:
+(outside the slot, under names of its own with the time: the save the conflict began with, and the
+latest since if it was played on), and nothing goes either way until the player chooses or both
+sides hold the same save. The status stays "Conflict" until then, also when a sync failed, with the
+reason beside it, so the choice is always there. Two cases are not conflicts:
 
 - Neither side changed since they were in step, or they differ only in the emulator's own files.
 - RomM's save would go over another game's file. Nothing is replaced, and the status says whose it is.
 
-## The one limit
+## The resume state
 
-The notes began with the version that brought these rules. An old copy played on offline with the
+One per game and core, the built-in player's own. The side that changed since the two were last in
+step goes to the other. When both changed, both are kept: this device's goes up beside RomM's under
+a name of its own, and from then on only that one is replaced, never another device's. Once this
+device takes RomM's, there is one line again.
+
+## Known limits
+
+In each of these a save can go up over another without a question. Nothing is lost for good: the one
+it replaced is among the slot's older versions in RomM, and can be put back from there.
+
+**A start Genkan couldn't look at.** With Shizuku off (usual after a restart of the device), or too
+slow to answer, Genkan can't see an app's save folder as the game starts. If the save was gone then,
+the new one the play begins from nothing goes up once Shizuku runs again, as rule 4 can't be checked.
+Asking would mean a question after every play without Shizuku, so Genkan doesn't. To be safe, start
+Shizuku before playing in an app.
+
+**An old copy put back by hand.** Dated today and no longer kept by RomM, in a folder that was never
+in step, it looks like a save just made, and goes up.
+
+**An old copy from before these rules.** The notes began with the version that brought these rules. An old copy played on offline with the
 version before it, and never sent, looks exactly like an ordinary play not sent yet: it goes up at
-the first sync after the upgrade, also over a newer save in RomM. RomM keeps that one among the
-slot's older versions.
+the first sync after the upgrade, also over a newer save in RomM.
+
+**Two games that shared a save file before these rules.** Where Genkan never noted which save each
+was last in step with, it can't tell whose the file holds at the first start after the upgrade.
 
 ## Deleting
 

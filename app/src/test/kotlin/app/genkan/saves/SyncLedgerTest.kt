@@ -19,17 +19,31 @@ class SyncLedgerTest {
     fun `games waiting, conflicts and state marks are kept across restarts, and cleared`() {
         ledger().markPending(7, waiting = true)
         ledger().markPending(9, waiting = true)
-        ledger().setConflict(7, 1234)
+        ledger().setConflict(7, "here", 1234)
         ledger().setStateMark(7, SyncLedger.StateMark(100, 200))
         assertEquals(setOf(7L, 9L), ledger().pending())
         assertEquals(mapOf(7L to 1234L), ledger().conflicts())
         assertEquals(SyncLedger.StateMark(100, 200), ledger().stateMark(7))
         ledger().markPending(7, waiting = false)
-        ledger().setConflict(7, null)
+        ledger().setConflict(7, "here", null)
         ledger().setStateMark(7, null)
         assertEquals(setOf(9L), ledger().pending())
         assertTrue(ledger().conflicts().isEmpty())
         assertNull(ledger().stateMark(7))
+    }
+
+    @Test
+    fun `a conflict kept before its place was noted counts for each place, until it's settled`() {
+        File(folder.root, SyncLedger.FILE).writeText("""{"version":2,"conflicts":{"7":1234}}""")
+        assertEquals(1234L, ledger().conflict(7, "here"))
+        assertEquals(1234L, ledger().conflict(7, "there"))
+        assertNull(ledger().conflict(8, "here"))
+        ledger().setConflict(7, "here", null)
+        assertTrue(ledger().conflicts().isEmpty())
+        // One with its place is that place's alone.
+        ledger().setConflict(7, "here", 5)
+        assertEquals(5L, ledger().conflict(7, "here"))
+        assertNull(ledger().conflict(7, "there"))
     }
 
     @Test

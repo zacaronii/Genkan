@@ -18,6 +18,8 @@ import app.genkan.romm.RomMApi
 import app.genkan.romm.RomMClientSave
 import app.genkan.romm.RomMDownloadedPayload
 import app.genkan.romm.RomMNegotiatePayload
+import app.genkan.launch.BuiltInBoot
+import app.genkan.launch.EmulatorCatalog
 import app.genkan.launch.LaunchCommandBuilder
 import app.genkan.romm.RomMSession
 import app.genkan.romm.RomMSyncCompletePayload
@@ -54,10 +56,20 @@ import javax.inject.Singleton
 /** How a game's save stands after its last sync. */
 sealed class SaveStatus {
     data class Synced(val at: Long, val what: String) : SaveStatus()
-    /** Both sides changed. The device's copy was kept and also uploaded as an archive. */
-    data class Conflict(val at: Long) : SaveStatus()
+    /**
+     * Both sides changed. The device's copy was kept and also uploaded as an archive. [why]: what
+     * failed since, if the last sync did. [player]: whose save it is about, where the game's players
+     * keep one each, and its [place] ([SaveSync.resolve]). [newer]: what speaks against keeping it,
+     * once the player chose to: another player's save here is the newer one.
+     */
+    data class Conflict(val at: Long, val why: String? = null, val player: SavePlayer? = null, val place: String? = null, val newer: String? = null) : SaveStatus()
     data class Failed(val at: Long, val reason: String) : SaveStatus()
+    /** Nothing went wrong, but this save can't sync as things are: [reason]. */
+    data class NotSynced(val at: Long, val reason: String) : SaveStatus()
 }
+
+/** Whose a save on the device is: the built-in player's, or an emulator app's. [name] reads in a sentence: "the Dolphin app". */
+data class SavePlayer(val name: String, val builtIn: Boolean)
 
 /**
  * Keeps a game's save in step with RomM through its device-sync protocol: before the game starts
@@ -102,7 +114,7 @@ class SaveSync @Inject constructor(
         scope.launch { sessions.dropped.collect { notPlayed(it) } }
         // A conflict waits for the player's choice across restarts: shown again on its details.
         scope.launch {
-            ledger.conflicts().filterKeys { it > 0 }.forEach { (romId, at) -> report(romId, SaveStatus.Conflict(at)) }
+            ledger.conflicts().filterKeys { it > 0 }.keys.forEach { romId -> conflictOf(romId, SyncScope(test = false))?.let { report(romId, it) } }
             refreshCounts()
         }
         // Games whose sync failed (offline, RomM down): tried again now, and whenever a network comes up.
@@ -162,7 +174,7 @@ class SaveSync @Inject constructor(
     }
 
     /** How a conflict's choice went. */
-    enum class Settled { DONE, GAME_OPEN, ANOTHER_GAMES, FAILED }
+    enum class Settled { DONE, GAME_OPEN, ANOTHER_GAMES, NEWER_ELSEWHERE, FAILED }
 
     private val ledger = SyncLedger(java.io.File(context.filesDir, SyncLedger.FILE))
     private val _counts = MutableStateFlow(SyncCounts(0, 0))
@@ -173,15 +185,19 @@ class SaveSync @Inject constructor(
         _counts.value = SyncCounts(ledger.pending().size, ledger.conflicts().keys.count { it > 0 })
     }
 
-    /** [romId]'s conflict found at, or null: both copies kept until the player chooses ([resolve]). */
+    /** [romId]'s conflict found at, in any of its players' folders, or null: both copies kept until the player chooses ([resolve]). */
     fun conflictAt(romId: Long): Long? = ledger.conflicts()[romId]
 
     /**
      * Settles [romId]'s conflict: [keepDevice] makes the device's save the slot's newest in RomM
      * (RomM's stays among the slot's older versions); otherwise RomM's newest replaces the device's,
-     * which is first copied to Genkan/save-backups. Either way, nothing is lost.
+     * which is first copied to Genkan/save-backups. Either way, nothing is lost. The device's save
+     * is the one in conflict: its other player's, when that is where it was found ([disputed]), and
+     * the one at [place] where the player was shown that one. Another player's save here that is newer
+     * than the one the conflict began with would be replaced in its turn: nothing is sent then, and
+     * the status says so ([SaveStatus.Conflict.newer]), until the player is [sure].
      */
-    suspend fun resolve(romId: Long, keepDevice: Boolean): Settled = withContext(Dispatchers.IO) {
+    suspend fun resolve(romId: Long, keepDevice: Boolean, place: String? = null, sure: Boolean = false): Settled = withContext(Dispatchers.IO) {
         lock.withLock {
             val api = session.api() ?: return@withLock Settled.FAILED
             val deviceId = session.deviceId() ?: return@withLock Settled.FAILED
@@ -190,8 +206,15 @@ class SaveSync @Inject constructor(
             val installed = File(download.path)
             val rom = if (installed.isDirectory) LaunchCommandBuilder.bootFileIn(installed) ?: return@withLock Settled.FAILED else installed
             val scope = SyncScope(test = testMode.active())
+            var about: SaveIo? = null
             try {
-                val io = ioFor(romId, game.platformSlug, rom, scope) ?: return@withLock Settled.FAILED
+                val io = disputed(romId, game.platformSlug, rom, scope, place) ?: return@withLock Settled.FAILED
+                about = io
+                refuseShared(romId, io, scope)
+                if (keepDevice && !sure && !scope.test) newerElsewhere(romId, game.platformSlug, rom, io)?.let { newer ->
+                    conflictOf(romId, scope, at = io.place)?.let { report(romId, it.copy(newer = newer)) }
+                    return@withLock Settled.NEWER_ELSEWHERE
+                }
                 val ok = if (keepDevice) {
                     val local = io.read() ?: return@withLock Settled.FAILED
                     try {
@@ -207,20 +230,21 @@ class SaveSync @Inject constructor(
                 }
                 if (ok) {
                     io.settled()
-                    ledger.setConflict(scope.ledgerId(romId), null)
-                    report(romId, SaveStatus.Synced(System.currentTimeMillis(), if (keepDevice) "this device's kept" else "RomM's kept"))
+                    ledger.setConflict(scope.ledgerId(romId), io.place, null)
+                    reportSynced(romId, scope, SaveStatus.Synced(System.currentTimeMillis(), if (keepDevice) "this device's kept" else "RomM's kept"))
                     refreshCounts()
                 }
                 if (ok) Settled.DONE else Settled.FAILED
             } catch (e: StillOpen) {
                 Settled.GAME_OPEN
             } catch (e: Taken) {
-                ledger.setConflict(scope.ledgerId(romId), null)
-                report(romId, SaveStatus.Failed(System.currentTimeMillis(), e.message.orEmpty()))
+                about?.let { ledger.setConflict(scope.ledgerId(romId), it.place, null) }
+                reportNotSynced(romId, scope, e.message.orEmpty())
                 refreshCounts()
                 Settled.ANOTHER_GAMES
             } catch (e: Exception) {
                 Log.w(TAG, "Settling rom $romId's conflict failed", e)
+                reportFailed(romId, scope, e.message ?: e.javaClass.simpleName)
                 Settled.FAILED
             }
         }
@@ -241,7 +265,7 @@ class SaveSync @Inject constructor(
      * states for the game, filed under genkan-<core> (genkan-test for a test play's scratch copy).
      */
     private suspend fun syncResume(api: RomMApi, romId: Long, platformSlug: String, rom: File, scope: SyncScope, atStart: Boolean, dryRun: Boolean = false) {
-        val core = builtInFor(romId, platformSlug) ?: return
+        val core = builtInFor(romId, platformSlug, rom) ?: return
         val key = app.genkan.core.GameFile.keyFor(romId, rom)
         val dir = if (scope.test) {
             app.genkan.core.TestSaves.redirect(
@@ -278,6 +302,13 @@ class SaveSync @Inject constructor(
             Log.i(TAG, "$what: ${response.code()}")
             return body
         }
+        // This device's own beside RomM's, after both were kept: the one it has, or where that's gone or none yet, a new one.
+        suspend fun uploadOwn(): Long {
+            mark?.own?.takeIf { id -> states.any { it.id == id } }?.let { return checked("This device's own resume state", api.updateState(it, part(RESUME_NAME))).id }
+            val stamp = java.time.LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
+            return checked("Resume state kept beside RomM's", api.uploadState(romId, emulator, part("resume-$stamp.state.gz"))).id
+        }
+        var own: Long? = null
         val synced: app.genkan.romm.RomMSaveState? = when (action) {
             StateSync.Action.NOTHING -> null
             StateSync.Action.UPLOAD_NEW -> checked("Resume state upload", api.uploadState(romId, emulator, part(RESUME_NAME)))
@@ -296,15 +327,18 @@ class SaveSync @Inject constructor(
             StateSync.Action.KEEP_BOTH -> {
                 // Both changed: RomM's stays as it is, the device's keeps its place here and is
                 // uploaded beside it under a name of its own.
-                val stamp = java.time.LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
-                checked("Resume state kept beside RomM's", api.uploadState(romId, emulator, part("resume-$stamp.state.gz")))
+                own = uploadOwn()
+                server
+            }
+            StateSync.Action.UPLOAD_OWN -> {
+                own = uploadOwn()
                 server
             }
         }
         // Recorded after any step, and when the same state is found on both sides with none yet.
         if (action != StateSync.Action.NOTHING || (mark == null && serverAt != null && localAt != null)) {
             val nowServer = synced?.let { StateSync.millis(it.updatedAt) } ?: serverAt ?: 0
-            ledger.setStateMark(romId, SyncLedger.StateMark(nowServer, local.takeIf { it.isFile }?.lastModified() ?: 0))
+            ledger.setStateMark(romId, SyncLedger.StateMark(nowServer, local.takeIf { it.isFile }?.lastModified() ?: 0, own))
         }
     }
 
@@ -331,41 +365,53 @@ class SaveSync @Inject constructor(
             val installed = File(download.path)
             // The file the game boots from, which the player names its save after.
             val rom = if (installed.isDirectory) LaunchCommandBuilder.bootFileIn(installed) ?: return@withLock false else installed
+            var about: SaveIo? = null
             try {
-                val io = ioFor(romId, game.platformSlug, rom, scope)
-                if (io == null) {
-                    if (scope.test) Log.i(TAG, "Test mode is on: rom $romId plays outside the built-in player, nothing synced")
-                    return@withLock false
+                // A save that can't be synced at all doesn't keep the resume state from it.
+                var held: Exception? = null
+                try {
+                    val io = ioFor(romId, game.platformSlug, rom, scope)
+                    about = io
+                    if (io == null) {
+                        if (scope.test) Log.i(TAG, "Test mode is on: rom $romId plays outside the built-in player, nothing synced")
+                        return@withLock false
+                    }
+                    refuseShared(romId, io, scope)
+                    run(api, deviceId, romId, io, dryRun, scope, atStart)
+                } catch (e: Taken) {
+                    held = e
+                } catch (e: Unreachable) {
+                    held = e
                 }
-                run(api, deviceId, romId, io, dryRun, scope, atStart)
-                if (builtInTarget(romId, game.platformSlug, rom) != null) syncResume(api, romId, game.platformSlug, rom, scope, atStart, dryRun)
+                if (builtInFor(romId, game.platformSlug, rom)?.let { CoreSaves.ownTarget(game.platformSlug, it, rom, File(storage)) } != null) syncResume(api, romId, game.platformSlug, rom, scope, atStart, dryRun)
+                held?.let { throw it }
                 ledger.markPending(romId, waiting = false)
                 refreshCounts()
             } catch (e: Taken) {
                 // No conflict to choose in, and trying again won't help: it says whose file it is.
-                ledger.setConflict(scope.ledgerId(romId), null)
+                about?.let { ledger.setConflict(scope.ledgerId(romId), it.place, null) }
                 ledger.markPending(romId, waiting = false)
-                report(romId, SaveStatus.Failed(System.currentTimeMillis(), e.message.orEmpty()))
+                reportNotSynced(romId, scope, e.message.orEmpty())
                 refreshCounts()
             } catch (e: StillOpen) {
                 // The next start's own sync brings it down.
                 Log.i(TAG, "Rom $romId is open: RomM's save waits")
                 ledger.markPending(romId, waiting = false)
-                report(romId, SaveStatus.Synced(System.currentTimeMillis(), e.message.orEmpty()))
+                reportSynced(romId, scope, SaveStatus.Synced(System.currentTimeMillis(), e.message.orEmpty()))
                 refreshCounts()
             } catch (e: Unreachable) {
-                report(romId, SaveStatus.Failed(System.currentTimeMillis(), e.message.orEmpty()))
+                if (e is NotSynced) {
+                    ledger.markPending(romId, waiting = false)
+                    reportNotSynced(romId, scope, e.message.orEmpty())
+                } else {
+                    reportFailed(romId, scope, e.message.orEmpty())
+                }
+                refreshCounts()
             } catch (e: Exception) {
                 Log.w(TAG, "Save sync of rom $romId failed; tried again when the network is back", e)
                 // Tried again later: at the next start, and when the network comes back.
                 ledger.markPending(romId, waiting = true)
-                // A conflict stays one to settle, whatever else failed: only as one can it be chosen in.
-                val conflict = ledger.conflicts()[scope.ledgerId(romId)]
-                report(
-                    romId,
-                    if (conflict != null) SaveStatus.Conflict(conflict)
-                    else SaveStatus.Failed(System.currentTimeMillis(), (e.message ?: e.javaClass.simpleName) + "; will try again"),
-                )
+                reportFailed(romId, scope, (e.message ?: e.javaClass.simpleName) + "; will try again")
                 refreshCounts()
             }
             true
@@ -377,17 +423,149 @@ class SaveSync @Inject constructor(
      * built-in player's own, a watched emulator's shared folders, or a save Genkan can locate. Null
      * when there's none to sync; in test mode only the built-in player's scratch copy counts.
      */
-    private suspend fun ioFor(romId: Long, platformSlug: String, rom: File, scope: SyncScope): SaveIo? {
-        val own = builtInTarget(romId, platformSlug, rom)
+    private suspend fun ioFor(romId: Long, platformSlug: String, rom: File, scope: SyncScope): SaveIo? =
+        ioOf(romId, platformSlug, rom, scope, builtInFor(romId, platformSlug, rom))
+
+    /**
+     * The save [romId]'s conflict is about: that of the player that runs it, or where that one has
+     * none, its other player's that has; only the one at [place], where that is given. With no
+     * conflict kept, the save of the player that runs it.
+     */
+    private suspend fun disputed(romId: Long, platformSlug: String, rom: File, scope: SyncScope, place: String?): SaveIo? {
+        val runs = builtInFor(romId, platformSlug, rom)
+        if (scope.ledgerId(romId) !in ledger.conflicts()) return ioOf(romId, platformSlug, rom, scope, runs)
+        var away: Unreachable? = null
+        for (core in playersOf(platformSlug, runs)) {
+            if (place != null && !scope.test && placeOf(platformSlug, rom, core) != place) continue
+            val io = try {
+                ioOf(romId, platformSlug, rom, scope, core)
+            } catch (e: Unreachable) {
+                away = e
+                null
+            }
+            if (io != null && ledger.conflict(scope.ledgerId(romId), io.place) != null) return io
+        }
+        away?.let { throw it }
+        return null
+    }
+
+    /** What can run a game of [platformSlug], first what does ([runs]): the built-in player's cores, and null, its console's app. */
+    private fun playersOf(platformSlug: String, runs: CoreDef?): List<CoreDef?> = (listOf(runs) + CoreCatalog.coresFor(platformSlug) + null).distinct()
+
+    /** Where [rom]'s save is when [core] runs it ([SaveIo.place]), whether it can be reached or not; null when it can't be told. */
+    private fun placeOf(platformSlug: String, rom: File, core: CoreDef?): String? =
+        core?.let { CoreSaves.ownTarget(platformSlug, it, rom, File(storage)) }?.path?.path
+            ?: watchedOf(core, platformSlug)?.let(::filesDir)
+            ?: locator.locate(platformSlug, rom)?.path?.path
+
+    /** The places [rom]'s save can be in, first that of the player that runs it, and whose each is: nobody's in particular where there's one. */
+    private fun placesOf(platformSlug: String, rom: File, runs: CoreDef?): List<Triple<String, CoreDef?, SavePlayer?>> {
+        val places = playersOf(platformSlug, runs).mapNotNull { core -> placeOf(platformSlug, rom, core)?.let { it to core } }.distinctBy { it.first }
+        return places.map { (place, core) -> Triple(place, core, if (places.size < 2) null else playerNamed(platformSlug, rom, core)) }
+    }
+
+    private fun playerNamed(platformSlug: String, rom: File, core: CoreDef?): SavePlayer {
+        if (core != null) return SavePlayer("the built-in player", builtIn = true)
+        val id = WatchedEmulator.BY_PLATFORM[platformSlug]?.emulator ?: locator.locate(platformSlug, rom)?.emulator
+        return SavePlayer("the ${EmulatorCatalog.emulators.firstOrNull { it.id == id }?.displayName ?: "emulator"} app", builtIn = false)
+    }
+
+    /**
+     * [romId]'s open conflict as the details show it, or null: that of the player that runs it, or
+     * where that one has none, its other player's; only the one [at] a place, where that is given.
+     */
+    private suspend fun conflictOf(romId: Long, scope: SyncScope, why: String? = null, at: String? = null): SaveStatus.Conflict? {
+        val first = ledger.conflicts()[scope.ledgerId(romId)] ?: return null
+        val platformSlug = library.game(romId)?.platformSlug
+        val rom = romOf(romId)
+        if (!scope.test && platformSlug != null && rom != null) {
+            for ((place, _, player) in placesOf(platformSlug, rom, builtInFor(romId, platformSlug, rom))) {
+                if (at != null && place != at) continue
+                ledger.conflict(romId, place)?.let { return SaveStatus.Conflict(it, why, player, place) }
+            }
+        }
+        return SaveStatus.Conflict(first, why)
+    }
+
+    /**
+     * What speaks against making the save in conflict at [io] RomM's newest, or null: another
+     * player's save of the game here, written since the one the conflict began with, or one that has
+     * synced but can't be looked at now. At that player's next start this one would go over it.
+     */
+    private suspend fun newerElsewhere(romId: Long, platformSlug: String, rom: File, io: SaveIo): String? {
+        // Put away before the other one is read: both are made ready under the same name.
+        val mine = io.read()?.also { it.discard() } ?: return null
+        val began = ledger.conflictSaveAt(romId, io.place) ?: minOf(mine.updatedAt, ledger.conflict(romId, io.place) ?: Long.MAX_VALUE)
+        for ((place, core, player) in placesOf(platformSlug, rom, builtInFor(romId, platformSlug, rom))) {
+            if (place == io.place) continue
+            val whose = player?.name ?: continue
+            try {
+                val other = ioOf(romId, platformSlug, rom, SyncScope(test = false), core)?.read() ?: continue
+                other.discard()
+                if (other.hash != mine.hash && other.updatedAt > began) return "$whose's save here is newer"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: NotSynced) {
+                continue
+            } catch (e: Exception) {
+                Log.i(TAG, "Rom $romId's save of $whose can't be looked at: ${e.message}")
+                if (ledger.inStep(romId, place) != null || ledger.conflict(romId, place) != null) return "$whose's save can't be looked at now and may be newer"
+            }
+        }
+        return null
+    }
+
+    /** Where [romId]'s save is when [core] runs it, or null: its console's app. */
+    private suspend fun ioOf(romId: Long, platformSlug: String, rom: File, scope: SyncScope, core: CoreDef?): SaveIo? {
+        val own = core?.let { CoreSaves.ownTarget(platformSlug, it, rom, File(storage)) }
+        if (own != null && !core.batterySave) throw NotSynced("the built-in player keeps this console's saves where Genkan can't sync them yet")
         if (own != null) return DirectIo(if (scope.test) scratchTarget(romId, own, rom) else own)
         if (scope.test) return null
-        val watched = watchedFor(romId, platformSlug) ?: return locator.locate(platformSlug, rom)?.let(::DirectIo)
+        val watched = watchedOf(core, platformSlug) ?: return locator.locate(platformSlug, rom)?.let(::DirectIo)
         val files = filesFor(watched) ?: throw Unreachable("Shizuku isn't running, so ${watched.emulator} saves can't be reached")
         return WatchedIo(romId, watched, files, saveFiles.paths(romId, watched.emulator), rom.nameWithoutExtension)
     }
 
     /** A save that can't be reached until the player does something (Shizuku): trying again won't help. */
-    private class Unreachable(message: String) : Exception(message)
+    private open class Unreachable(message: String) : Exception(message)
+
+    /** A save Genkan has no way to sync yet. */
+    private class NotSynced(message: String) : Unreachable(message)
+
+    /**
+     * The other game whose save file [io]'s is: two games with the same file name have one between
+     * them, where it's one file a game ([SaveIo.ownFile]). Only while that game is on the device and
+     * its player keeps its save there.
+     */
+    private suspend fun sharedWith(romId: Long, io: SaveIo): GameEntity? {
+        if (!io.ownFile) return null
+        val other = ledger.owner(io.place)?.takeIf { it > 0 && it != romId }?.let { library.game(it) } ?: return null
+        val rom = romOf(other.id)?.takeIf { it.exists() } ?: return null
+        return other.takeIf { placeOf(it.platformSlug, rom, builtInFor(it.id, it.platformSlug, rom)) == io.place }
+    }
+
+    /** Throws [Taken] when [io]'s file is another game's; it's [romId]'s own from here on otherwise. */
+    private suspend fun refuseShared(romId: Long, io: SaveIo, scope: SyncScope) {
+        if (scope.test || !io.ownFile) return
+        sharedWith(romId, io)?.let { throw Taken("its file has the same name as ${it.name}'s, so the two share one save, which syncs as ${it.name}'s") }
+        takeOver(romId, io)
+    }
+
+    /**
+     * [io]'s file is [romId]'s from here on. It was another game's until now: what it holds is that
+     * one's save, not this game's, unless this game was last in step with that very save.
+     */
+    private fun takeOver(romId: Long, io: SaveIo) {
+        val before = ledger.owner(io.place)
+        if (before == romId) return
+        val left = if (before == null) null else io.read()?.also { it.discard() }?.hash
+        ledger.setOwner(io.place, romId, left.takeIf { it != ledger.inStep(romId, io.place)?.mine })
+    }
+
+    /** Notes when the save at [io] ([hash]) is the one another game was last in step with there: it isn't [romId]'s, from before the file had an owner. */
+    private fun noteAnothers(romId: Long, io: SaveIo, hash: String) {
+        if (io.ownFile && ledger.inStep(romId, io.place)?.mine != hash && ledger.inStepAsAnothers(romId, io.place, hash)) ledger.setPlayedByAnother(romId, io.place)
+    }
 
     /** Held while the note of what the save folders held is taken or read: never as long as a sync. */
     private val noting = Mutex()
@@ -442,41 +620,52 @@ class SaveSync @Inject constructor(
     /**
      * Notes what [romId] starts from, in the folder of the player that runs it: no save of its (its
      * other player may have it), so that what the play makes is a new save and not that one played
-     * on; or, where it was never known to be in step, which save, and from when.
+     * on; or which save, and where it was never known to be in step, from when.
      */
     private suspend fun noteStart(romId: Long, platformSlug: String) {
-        val installed = downloads.get(romId)?.takeIf { it.state == DownloadState.INSTALLED }?.let { File(it.path) } ?: return
-        val rom = if (installed.isDirectory) LaunchCommandBuilder.bootFileIn(installed) ?: return else installed
+        val rom = romOf(romId) ?: return
         val io = ioFor(romId, platformSlug, rom, SyncScope(test = false)) ?: return
+        // What it saves goes into the other game's file: that one's is in question from here on.
+        sharedWith(romId, io)?.let { return ledger.setPlayedByAnother(it.id, io.place) }
+        if (io.ownFile) takeOver(romId, io)
         if (!io.present()) return ledger.setStartedWithout(romId, io.place)
-        if (ledger.inStep(romId, io.place) != null || ledger.startedFrom(romId, io.place) != null) return
         val local = io.read() ?: return
-        ledger.setStartedFrom(romId, io.place, SyncLedger.StartedFrom(local.hash, local.updatedAt))
+        noteAnothers(romId, io, local.hash)
+        ledger.setPlayedFrom(romId, io.place, local.hash)
+        if (ledger.inStep(romId, io.place) == null && ledger.startedFrom(romId, io.place) == null) {
+            ledger.setStartedFrom(romId, io.place, SyncLedger.StartedFrom(local.hash, local.updatedAt))
+        }
         local.discard()
     }
 
-    /** The built-in player's core that runs [romId], by its own choice or else its console's, as the launcher decides; null when its app does. */
-    private suspend fun builtInFor(romId: Long, platformSlug: String): CoreDef? =
-        CoreCatalog.forGame(platformSlug, players.choice(romId))?.takeIf { player.isEnabled() }
+    /**
+     * The built-in player's core that runs [romId], by its own choice or else its console's, as the
+     * launcher decides; null when its app does, as for a file ([rom]) the core can't play.
+     */
+    private suspend fun builtInFor(romId: Long, platformSlug: String, rom: File?): CoreDef? =
+        CoreCatalog.forGame(platformSlug, players.choice(romId))
+            ?.takeIf { player.isEnabled() && (rom == null || BuiltInBoot.fileFor(it, rom) != null) }
+
+    /** The file [romId] boots from, or null when it isn't on the device. */
+    private suspend fun romOf(romId: Long): File? {
+        val installed = downloads.get(romId)?.takeIf { it.state == DownloadState.INSTALLED }?.let { File(it.path) } ?: return null
+        return if (installed.isDirectory) LaunchCommandBuilder.bootFileIn(installed) else installed
+    }
 
     /**
      * The shared save folders of the player that runs [romId], a game of [platformSlug]: the built-in
      * player's own when it keeps them in a folder of its own, none when it keeps one file per game,
      * else the emulator app's (which the built-in PPSSPP shares).
      */
-    private suspend fun watchedFor(romId: Long, platformSlug: String): WatchedEmulator? {
-        val core = builtInFor(romId, platformSlug)
+    private suspend fun watchedFor(romId: Long, platformSlug: String): WatchedEmulator? =
+        watchedOf(builtInFor(romId, platformSlug, romOf(romId)), platformSlug)
+
+    private fun watchedOf(core: CoreDef?, platformSlug: String): WatchedEmulator? {
         if (core != null) {
             WatchedEmulator.BUILT_IN[platformSlug]?.let { return it }
             if (core.sharedSaves.isEmpty()) return null
         }
         return WatchedEmulator.BY_PLATFORM[platformSlug]
-    }
-
-    /** The built-in player's own save for the game, when it runs the game (as the launcher decides). */
-    private suspend fun builtInTarget(romId: Long, platformSlug: String, rom: File): SaveTarget? {
-        val core = builtInFor(romId, platformSlug) ?: return null
-        return CoreSaves.ownTarget(platformSlug, core, rom, File(storage))
     }
 
     private fun snapshot(watched: WatchedEmulator, files: IFileService): Map<String, SaveSnapshot.Entry> =
@@ -576,35 +765,45 @@ class SaveSync @Inject constructor(
         var done = 0
         var failed = 0
         var waits: StillOpen? = null
+        var anothers: NotSynced? = null
         var status: SaveStatus = SaveStatus.Synced(System.currentTimeMillis(), "up to date")
         // A conflict waits for the player's choice: until then neither side replaces the other,
         // whatever the times say. Settled by itself only when both hold the same save.
         val ledgerId = scope.ledgerId(romId)
         if (local != null) {
+            noteAnothers(ledgerId, io, local.hash)
             // "Nothing to do" may come with no hash: the slot's newest has it.
             val theirs = ops.firstNotNullOfOrNull { it.serverContentHash }
-                ?: if (ledgerId in ledger.conflicts()) newestIn(api, romId, scope.slot)?.contentHash else null
+                ?: if (ledger.conflict(ledgerId, io.place) != null) newestIn(api, romId, scope.slot)?.contentHash else null
             if (theirs == local.hash) {
                 ledger.setInStep(ledgerId, io.place, SyncLedger.InStep(local.hash, local.hash))
-                ledger.setConflict(ledgerId, null)
+                ledger.setConflict(ledgerId, io.place, null)
             }
         }
-        val conflictAt = ledger.conflicts()[ledgerId]
+        // RomM took a save of this place's without its answer arriving: they were in step at that one.
+        ops.firstNotNullOfOrNull { it.serverContentHash }?.let { theirs ->
+            if (local != null && theirs != local.hash && ledger.sent(ledgerId, io.place, theirs) &&
+                !ledger.startedWithout(ledgerId, io.place) && !ledger.playedByAnother(ledgerId, io.place)
+            ) ledger.setInStep(ledgerId, io.place, SyncLedger.InStep(theirs, theirs))
+        }
+        val conflictAt = ledger.conflict(ledgerId, io.place)
         if (conflictAt != null) status = SaveStatus.Conflict(conflictAt)
         val unsettled = local != null && conflictAt != null
         // Keep both: RomM keeps its save, the device keeps its own ([mine]), which is also archived
-        // in RomM as a slotless save, the same contents once; the player chooses (resolve).
+        // in RomM as a slotless save: the one the conflict began with, and the latest since, if it
+        // was played on; the player chooses (resolve).
         suspend fun keepBoth(mine: LocalSave?): Boolean {
             status = SaveStatus.Conflict(System.currentTimeMillis())
-            if (ledgerId !in ledger.conflicts()) ledger.setConflict(ledgerId, System.currentTimeMillis())
-            if (mine == null || ledger.archived(ledgerId) == mine.hash) return true
-            val name = archiveName(io.name, ledger.conflicts()[ledgerId] ?: System.currentTimeMillis(), mine.hash)
-            return (upload(api, deviceId, romId, io, mine, negotiated.sessionId, slot = null, emulator = emulator, name = name) != null)
-                .also { if (it) ledger.setArchived(ledgerId, mine.hash) }
+            if (ledger.conflict(ledgerId, io.place) == null) ledger.setConflict(ledgerId, io.place, System.currentTimeMillis(), mine?.updatedAt)
+            val before = ledger.archived(ledgerId, io.place)
+            if (mine == null || before?.latest == mine.hash) return true
+            val name = archiveName(io.name, ledger.conflict(ledgerId, io.place) ?: System.currentTimeMillis(), before?.first ?: mine.hash, latest = before != null)
+            return (upload(api, deviceId, romId, io, mine, negotiated.sessionId, slot = null, emulator = emulator, overwrite = true.takeIf { before != null }, name = name) != null)
+                .also { if (it) ledger.setArchived(ledgerId, io.place, SyncLedger.Archived(before?.first ?: mine.hash, mine.hash)) }
         }
         // A question only when there's one: RomM's may differ in the emulator's own files alone.
         suspend fun ask(mine: LocalSave, op: RomMSyncOperation, why: String): Boolean {
-            if (ledgerId !in ledger.conflicts() && sameButOwnFiles(api, io, mine.hash, op)) {
+            if (ledger.conflict(ledgerId, io.place) == null && sameButOwnFiles(api, io, mine.hash, op)) {
                 ledger.setInStep(ledgerId, io.place, SyncLedger.InStep(mine.hash, op.serverContentHash.orEmpty()))
                 return true
             }
@@ -614,6 +813,20 @@ class SaveSync @Inject constructor(
         for (op in ops) {
             val theirs = op.serverContentHash
             val inStep = ledger.inStep(ledgerId, io.place)
+            // A play made it, from the save both had, and RomM's is still that one: it goes up, whatever
+            // RomM makes of it, going by a wrong clock or not told that its save had come down.
+            val playedOn = local != null && inStep != null && inStep.romm == theirs && inStep.mine != local.hash &&
+                ledger.playedFrom(ledgerId, io.place) == inStep.mine
+            suspend fun send(mine: LocalSave): String? {
+                suspend fun up() = upload(api, deviceId, romId, io, mine, negotiated.sessionId, scope.slot, emulator)
+                return try {
+                    up()
+                } catch (e: Newer) {
+                    if (!playedOn || op.saveId == null || theirs == null) throw e
+                    val told = api.confirmSaveDownloaded(op.saveId, RomMDownloadedPayload(deviceId, theirs))
+                    if (told.isSuccessful) up() else null
+                }
+            }
             val ok = when {
                 // A server-side delete never removes a save from the device.
                 op.action !in setOf("upload", "download", "conflict", "no_op") -> true
@@ -621,15 +834,20 @@ class SaveSync @Inject constructor(
                 local != null && unsettled -> keepBoth(local)
                 // Neither side changed since they were in step: they differ in what is no save.
                 local != null && theirs != null && inStep == SyncLedger.InStep(local.hash, theirs) -> true
-                op.action == "conflict" -> local != null && ask(local, op, "both sides changed")
-                op.action == "upload" -> local != null && when (val why = if (op.saveId == null) null else whyNotNewest(api, romId, io, op, inStep, scope)) {
+                // Another game's, left in the file they share: this one has saved nothing there yet.
+                op.saveId == null && local != null && ledger.leftByAnother(ledgerId, io.place) == local.hash -> {
+                    anothers = NotSynced("its save file still holds the save of another game with the same file name; this game's goes up once it has saved")
+                    true
+                }
+                op.action == "conflict" && !playedOn -> local != null && ask(local, op, "both sides changed")
+                op.action == "upload" || playedOn -> local != null && when (val why = if (op.saveId == null) null else whyNotNewest(api, romId, io, op, inStep, scope)) {
                     null -> try {
-                        upload(api, deviceId, romId, io, local, negotiated.sessionId, scope.slot, emulator)?.let { sent ->
+                        send(local)?.let { sent ->
                             status = SaveStatus.Synced(System.currentTimeMillis(), "uploaded")
                             // RomM's newest now: what it lacked or began without is no longer a question.
                             io.settled()
                             ledger.setInStep(ledgerId, io.place, SyncLedger.InStep(local.hash, sent))
-                            ledger.setConflict(ledgerId, null)
+                            ledger.setConflict(ledgerId, io.place, null)
                         } != null
                     } catch (e: Newer) {
                         ask(local, op, "RomM has a save this device never had")
@@ -649,7 +867,7 @@ class SaveSync @Inject constructor(
                     download(api, deviceId, romId, io, op, negotiated.sessionId, scope, expected = local?.hash).also {
                         if (it) {
                             status = SaveStatus.Synced(System.currentTimeMillis(), "downloaded")
-                            ledger.setConflict(ledgerId, null)
+                            ledger.setConflict(ledgerId, io.place, null)
                         }
                     }
                 } catch (e: StillOpen) {
@@ -671,8 +889,9 @@ class SaveSync @Inject constructor(
         local?.discard()
         api.completeSync(negotiated.sessionId, RomMSyncCompletePayload(done, failed))
         waits?.let { throw it }
-        report(romId, if (failed > 0 && status !is SaveStatus.Conflict) SaveStatus.Failed(System.currentTimeMillis(), "$failed step(s) failed") else status)
+        anothers?.let { throw it }
         if (failed > 0) error("$failed step(s) failed")
+        reportSynced(romId, scope, status)
     }
 
     /** The newest save in [slot] for [romId], or null when RomM has none; a failed answer is an error, never "none". */
@@ -694,6 +913,7 @@ class SaveSync @Inject constructor(
         val startedFrom = ledger.startedFrom(ledgerId, io.place)
         return when {
             io.incomplete() -> "this device's save lacks files it had"
+            ledger.playedByAnother(ledgerId, io.place) -> "another game with the same save file was played since"
             ledger.startedWithout(ledgerId, io.place) -> "this device's save was begun from nothing"
             inStep != null -> "RomM's save changed too".takeIf { op.serverContentHash != null && inStep.romm != op.serverContentHash }
             ledger.inStepElsewhere(ledgerId, io.place) -> "the game's other player was the last in step"
@@ -728,6 +948,7 @@ class SaveSync @Inject constructor(
         api: RomMApi, deviceId: String, romId: Long, io: SaveIo, local: LocalSave, sessionId: Long?, slot: String?,
         emulator: String = io.emulator, overwrite: Boolean? = null, name: String = io.name,
     ): String? {
+        if (slot != null) ledger.addSent(if (slot == SyncScope.TEST) -romId else romId, io.place, local.hash)
         val part = MultipartBody.Part.createFormData("saveFile", name, local.upload.asRequestBody(OCTET))
         val response = api.uploadSave(romId, emulator, slot, deviceId, local.hash, sessionId, part, overwrite)
         Log.i(TAG, "Uploaded $name (${local.size} bytes, slot $slot): ${response.code()}")
@@ -737,12 +958,13 @@ class SaveSync @Inject constructor(
 
     /**
      * What a conflict's save is called in RomM's archive. RomM keeps a save outside a slot by its
-     * name alone, so each has its own: when the conflict was found ([at]) and which save it is
-     * ([hash]). Tried again, it's the same name, and no second copy.
+     * name alone, so each has its own: when the conflict was found ([at]) and which save it began
+     * with ([hash]). Tried again, it's the same name, and no second copy. Played on since, the
+     * [latest] goes beside it, over the one before: a conflict leaves two there, however long it waits.
      */
-    private fun archiveName(name: String, at: Long, hash: String): String {
+    private fun archiveName(name: String, at: Long, hash: String, latest: Boolean): String {
         val stamp = LocalDateTime.ofInstant(Instant.ofEpochMilli(at), java.time.ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
-        val ending = "-$stamp-${hash.take(8)}" + name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
+        val ending = "-$stamp-${hash.take(8)}" + (if (latest) "-latest" else "") + name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
         var stem = name.substringBeforeLast('.')
         while ((stem + ending).toByteArray().size > MAX_NAME_BYTES) stem = stem.dropLast(1)
         return stem + ending
@@ -773,6 +995,8 @@ class SaveSync @Inject constructor(
                 }
                 runCatching { io.read() }.getOrNull()?.let {
                     ledger.setInStep(scope.ledgerId(romId), io.place, SyncLedger.InStep(it.hash, hash))
+                    // Put there for the start that comes now: that is what's played from.
+                    if (!chosen) ledger.setPlayedFrom(scope.ledgerId(romId), io.place, it.hash)
                     it.discard()
                 }
                 val told = withTimeoutOrNull(CONFIRM_TIMEOUT_MS) { api.confirmSaveDownloaded(saveId, RomMDownloadedPayload(deviceId, hash)) }
@@ -823,6 +1047,8 @@ class SaveSync @Inject constructor(
         val emulator: String
         /** Where this player keeps it: the same game's save in its other player's folder is another copy. */
         val place: String
+        /** Whether [place] is one file or folder named after the game, so that only its name makes it this one's. */
+        val ownFile: Boolean get() = false
         /** Whether there's a save of the game's here. */
         fun present(): Boolean
         fun read(): LocalSave?
@@ -858,6 +1084,7 @@ class SaveSync @Inject constructor(
         override val name = target.name
         override val emulator = target.emulator
         override val place: String = target.path.path
+        override val ownFile = true
         override fun present() = if (target.folder) target.path.walkTopDown().any { it.isFile } else target.path.isFile
         override fun read() = LocalSave.read(target, context.cacheDir)
         override suspend fun replace(incoming: File, fileName: String, chosen: Boolean) {
@@ -994,6 +1221,17 @@ class SaveSync @Inject constructor(
 
         private fun staging(kind: String) = File(storage, "Genkan/.staging/$romId-$kind").apply { deleteRecursively(); mkdirs() }
     }
+
+    /** Reports [status], or the conflict [romId] has in its other player's folder: that is only settled where it's shown. */
+    private suspend fun reportSynced(romId: Long, scope: SyncScope, status: SaveStatus) = report(romId, conflictOf(romId, scope) ?: status)
+
+    /** Reports what went wrong ([why]). A conflict stays one to settle, whatever else failed: only as one can it be chosen in. */
+    private suspend fun reportFailed(romId: Long, scope: SyncScope, why: String) =
+        report(romId, conflictOf(romId, scope, why) ?: SaveStatus.Failed(System.currentTimeMillis(), why))
+
+    /** Reports why [romId]'s save can't sync as things are, which is no failure; a conflict its other player has stays. */
+    private suspend fun reportNotSynced(romId: Long, scope: SyncScope, why: String) =
+        report(romId, conflictOf(romId, scope) ?: SaveStatus.NotSynced(System.currentTimeMillis(), why))
 
     private fun report(romId: Long, status: SaveStatus) = _status.update { it + (romId to status) }
 

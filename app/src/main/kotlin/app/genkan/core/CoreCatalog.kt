@@ -102,6 +102,11 @@ data class CoreDef(
      */
     val ownSaves: String = id,
     /**
+     * Whether its saves are the battery save Genkan keeps as one file. Azahar's are a title's folder
+     * in its own data, which Genkan doesn't sync yet: a file put beside them is never read.
+     */
+    val batterySave: Boolean = true,
+    /**
      * Options a test play (TestMode) sets over every other: for a core that by default writes saves
      * outside the saves folder it's given, what keeps them in it, which is scratch then (TestSaves).
      */
@@ -397,6 +402,7 @@ object CoreCatalog {
             // 3DS plays here by default; the Azahar app stays a choice in Settings.
             id = "azahar_libretro", displayName = "Azahar", library = "libazahar_libretro_android.so",
             platforms = setOf("3ds"),
+            batterySave = false,
             // Its renderer is set (renderers below), never "Auto": that asks the frontend for its
             // preferred context, and the context given is the renderer's.
             // Its screens stacked, the lower (touch) one first: the half from the framebuffer's origin is
