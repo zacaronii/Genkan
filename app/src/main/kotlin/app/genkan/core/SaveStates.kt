@@ -76,13 +76,15 @@ class SaveStates(private val dir: File, private val core: String) {
         val part = File(dir, target.name + ".part")
         try {
             java.io.FileOutputStream(part).use { out ->
-                val zipped = GZIPOutputStream(out)
-                zipped.write(header(core))
-                zipped.write(state)
-                zipped.finish()
-                // On storage before it takes the other's place: a battery gone flat can keep the
-                // rename and lose the contents.
-                if (slot != BEFORE_LOAD) out.fd.sync()
+                // Closed, not only finished: the zip's native memory goes with it, not some time later.
+                GZIPOutputStream(out).use { zipped ->
+                    zipped.write(header(core))
+                    zipped.write(state)
+                    zipped.finish()
+                    // On storage before it takes the other's place: a battery gone flat can keep the
+                    // rename and lose the contents.
+                    if (slot != BEFORE_LOAD) out.fd.sync()
+                }
             }
         } catch (e: IOException) {
             part.delete()
@@ -146,6 +148,12 @@ class SaveStates(private val dir: File, private val core: String) {
         picture(RESUME).renameTo(picture(RESUME_BEFORE))
         picture(RESUME).delete()
     }
+
+    /**
+     * Takes [incoming], another device's resume state written whole in [dir], as where the game was
+     * left. The one here moves along the kept ones as for a play's, where the Load page shows it.
+     */
+    fun takeResume(incoming: File) = keepResume(incoming)
 
     /**
      * [slot]'s state, read straight into one array of its own size (the gzip trailer gives it), so a

@@ -116,6 +116,9 @@ step goes to the other. When both changed, both are kept: this device's goes up 
 a name of its own, and from then on only that one is replaced, never another device's. Once this
 device takes RomM's, there is one line again.
 
+RomM's comes down whole or not at all, and the device's own isn't lost: it moves along the last three,
+as after a play, and the Load page shows it ("Where you left off before").
+
 A resume state holds the save as it was then, so going on from an old one and saving in the game
 replaces a newer save. As a play ends, Genkan notes which save its resume state was left with. If
 the save is another one at the next start:
@@ -159,7 +162,7 @@ same time; a state replaced within that second shows by its id or its size.
 3. A save that can't be written (the storage full, the access withdrawn) leaves the old one as it was
    and the game running. The player is told why, and it is tried again every 30 seconds, at Home and
    at the end; one that fails at the end is said not to be saved.
-4. An empty save file starts the game as having none.
+4. An empty save file, or an empty file of its clock, starts the game as having none.
 
 The cores that write their saves themselves (PSP, PlayStation 2, GameCube, Wii, Dreamcast, 3DS) don't
 go through this.

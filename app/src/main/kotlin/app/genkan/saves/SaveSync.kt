@@ -349,25 +349,26 @@ class SaveSync @Inject constructor(
                 val newest = if (scope.test) null else newestIn(api, romId, scope.slot)
                 val saveAt = newest?.let { StateSync.millis(it.updatedAt) }
                 val body = api.downloadState(server!!.id).body() ?: error("state ${server.id} answered no content")
-                val incoming = File(dir.apply { mkdirs() }, "resume.state.gz.part")
-                body.byteStream().use { input -> java.io.FileOutputStream(incoming).use { out -> input.copyTo(out); out.fd.sync() } }
-                // A page or another core's state answered in its place mustn't become where the game was left.
-                val problem = app.genkan.core.SaveStates(dir, core.id).problemWith(incoming)
-                    ?: "it's cut short".takeIf { server.fileSizeBytes > 0 && server.fileSizeBytes != incoming.length() }
-                if (problem != null) {
+                val incoming = File(dir.apply { mkdirs() }, "resume.state.gz.incoming")
+                val kept = app.genkan.core.SaveStates(dir, core.id)
+                try {
+                    body.byteStream().use { input -> java.io.FileOutputStream(incoming).use { out -> input.copyTo(out); out.fd.sync() } }
+                    // A page or another core's state answered in its place mustn't become where the game was left.
+                    val problem = kept.problemWith(incoming)
+                        ?: "it's cut short".takeIf { server.fileSizeBytes > 0 && server.fileSizeBytes != incoming.length() }
+                    if (problem != null) error("RomM's resume state can't be used: $problem")
+                    val at = incoming.lastModified()
+                    val goesWith = if (saveAt != null && saveAt > serverAt!!) SyncLedger.OTHER_SAVE else newest?.contentHash?.takeIf { it.isNotEmpty() }
+                    val note = goesWith?.let { SyncLedger.ResumeNote(at, it) }
+                    place(romId) {
+                        ledger.setStateComing(scope.ledgerId(romId), core.id, at, serverAt!!, note, server.id, server.fileSizeBytes)
+                        // The device's isn't lost: it moves along the kept ones, as after a play.
+                        kept.takeResume(incoming)
+                        ledger.setStateCame(scope.ledgerId(romId), core.id, at, serverAt, note, server.id, server.fileSizeBytes)
+                        ledger.setStateAside(scope.ledgerId(romId), core.id, null)
+                    }
+                } finally {
                     incoming.delete()
-                    error("RomM's resume state can't be used: $problem")
-                }
-                val at = incoming.lastModified()
-                val goesWith = if (saveAt != null && saveAt > serverAt!!) SyncLedger.OTHER_SAVE else newest?.contentHash?.takeIf { it.isNotEmpty() }
-                val note = goesWith?.let { SyncLedger.ResumeNote(at, it) }
-                place(romId) {
-                    ledger.setStateComing(scope.ledgerId(romId), core.id, at, serverAt!!, note, server.id, server.fileSizeBytes)
-                    // The device's kept once, as SaveStates keeps a slot's: resume.state.gz.bak.
-                    if (local.isFile) local.copyTo(File(local.path + ".bak"), overwrite = true)
-                    check(incoming.renameTo(local)) { "couldn't put the downloaded state in place" }
-                    ledger.setStateCame(scope.ledgerId(romId), core.id, at, serverAt, note, server.id, server.fileSizeBytes)
-                    ledger.setStateAside(scope.ledgerId(romId), core.id, null)
                 }
                 return
             }
