@@ -148,6 +148,12 @@ class SaveStates(private val dir: File, private val core: String) {
     }
 
     /**
+     * Takes [incoming], another device's resume state written whole in [dir], as where the game was
+     * left. The one here moves along the kept ones as for a play's, where the Load page shows it.
+     */
+    fun takeResume(incoming: File) = keepResume(incoming)
+
+    /**
      * [slot]'s state, read straight into one array of its own size (the gzip trailer gives it), so a
      * big state (a Wii's, at 2x) needs no more memory than itself: no growing buffer, no copy.
      */

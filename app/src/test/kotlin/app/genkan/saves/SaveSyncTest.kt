@@ -2976,6 +2976,29 @@ class SaveSyncTest {
         assertEquals(setOf("here", "there, half", "there's"), backups().toSet())
     }
 
+    /** RomM's resume state of the game: what's answered for it, and when it came. */
+    private fun answerState(bytes: ByteArray, at: Instant, size: Int = bytes.size) {
+        coEvery { api.getStates(any()) } returns
+            Response.success(listOf(app.genkan.romm.RomMSaveState(200, 7, SaveSync.RESUME_NAME, size.toLong(), at.toString(), "genkan-pcsx_rearmed")))
+        coEvery { api.downloadState(any()) } answers { Response.success(bytes.toResponseBody()) }
+    }
+
+    @Test
+    fun `a resume state that comes down moves the device's along the kept ones`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val here = statesOf("pcsx_rearmed")
+        answerState(stateOf("left here"), tick())
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertEquals("left here", here.text(SaveStates.RESUME))
+        // After this device took the one before.
+        answerState(stateOf("played on elsewhere"), Instant.now().plusSeconds(60))
+        sync.sync(7, atStart = true)
+        assertEquals("played on elsewhere", here.text(SaveStates.RESUME))
+        assertEquals("left here", here.text(SaveStates.RESUME_BEFORE))
+    }
+
     @Test
     fun `an empty save is refused also where RomM gives no hash, and what the player chooses is checked too`() = runBlocking {
         oneOlder()
