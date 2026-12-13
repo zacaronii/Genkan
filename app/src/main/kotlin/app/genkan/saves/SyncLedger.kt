@@ -223,18 +223,19 @@ class SyncLedger(private val file: File) {
 
     /**
      * A resume state from before the save here, kept in RomM beside the game's own under a name of its
-     * own: its id there, and the time of the file that was sent. Apart from [StateMark.own], by which
-     * every later state would go beside RomM's.
+     * own: its id there, the time of the file that was sent, and the hash of the save here it's from
+     * before (null in notes from before that was kept). Apart from [StateMark.own], by which every
+     * later state would go beside RomM's.
      */
-    data class Aside(val id: Long, val at: Long)
+    data class Aside(val id: Long, val at: Long, val before: String? = null)
 
     @Synchronized fun stateAside(romId: Long, core: String): Aside? =
-        read().optJSONObject(STATES_ASIDE)?.optJSONArray(key(romId, core))?.let { Aside(it.optLong(0), it.optLong(1)) }
+        read().optJSONObject(STATES_ASIDE)?.optJSONArray(key(romId, core))?.let { Aside(it.optLong(0), it.optLong(1), it.optString(2).ifEmpty { null }) }
 
     /** Null: the game is left with its save again, or took another state. The next one from before gets a file of its own. */
     @Synchronized fun setStateAside(romId: Long, core: String, aside: Aside?) = edit {
         val all = it.optJSONObject(STATES_ASIDE) ?: JSONObject()
-        if (aside == null) all.remove(key(romId, core)) else all.put(key(romId, core), JSONArray(listOf(aside.id, aside.at)))
+        if (aside == null) all.remove(key(romId, core)) else all.put(key(romId, core), JSONArray(listOfNotNull(aside.id, aside.at, aside.before)))
         it.put(STATES_ASIDE, all)
     }
 
@@ -307,9 +308,24 @@ class SyncLedger(private val file: File) {
         it.put(COPIED_ASIDE, (it.optJSONObject(COPIED_ASIDE) ?: JSONObject()).put(key(romId, place), JSONArray(listOf(hash, into))))
     }
 
+    /** Drops all that was noted of test plays ([SyncScope.ledgerId]): they ended, and their saves with them. */
+    @Synchronized fun forgetTests() {
+        if (!file.isFile) return
+        edit { all ->
+            for (name in all.keys().asSequence().toList()) {
+                all.optJSONObject(name)?.let { notes ->
+                    notes.keys().asSequence().toList().filter { it.startsWith("-") || (name == OWNERS && notes.optLong(it) < 0) }.forEach(notes::remove)
+                }
+                // Ids, or an id with a place after it.
+                all.optJSONArray(name)?.let { list -> all.put(name, JSONArray((0 until list.length()).map(list::get).filterNot { it.toString().startsWith("-") })) }
+            }
+        }
+    }
+
     private fun read(): JSONObject = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
 
-    private fun edit(change: (JSONObject) -> Unit) {
+    // One writer at a time, whoever made this ledger: test mode's end has one of its own.
+    private fun edit(change: (JSONObject) -> Unit) = synchronized(WRITING) {
         val all = read()
         change(all)
         all.put(VERSION, 2)
@@ -317,6 +333,7 @@ class SyncLedger(private val file: File) {
         val part = File(file.path + ".part")
         part.writeText(all.toString())
         if (!part.renameTo(file)) part.delete()
+        Unit
     }
 
     private fun JSONArray?.longs(): Set<Long> = this?.let { a -> (0 until a.length()).map { a.optLong(it) }.filter { it != 0L }.toSet() } ?: emptySet()
@@ -325,6 +342,7 @@ class SyncLedger(private val file: File) {
 
     companion object {
         const val FILE = "save-sync.json"
+        private val WRITING = Any()
         private const val PENDING = "pending"
         private const val CONFLICTS = "conflicts"
         private const val STATES = "states"

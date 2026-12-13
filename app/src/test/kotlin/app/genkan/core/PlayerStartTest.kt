@@ -222,6 +222,13 @@ class PlayerStartTest {
         ShadowProcess.reset()
         player.pause().stop().destroy()
         assertTrue(ShadowProcess.wasKilled(Process.myPid()))
+        assertFalse(player.get().isFinishing)
+        // Made again as Android does it, with the same start: closed with the message, its save as it was.
+        val save = player.get().savesTo().readBytes()
+        val again = ended(player.get().intent).resume()
+        assertTrue(again.get().isFinishing)
+        assertEquals(PlayerMessages.START_AGAIN, ShadowToast.getTextOfLatestToast())
+        assertArrayEquals(save, player.get().savesTo().readBytes())
     }
 
     @Test

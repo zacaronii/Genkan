@@ -213,6 +213,9 @@ class SaveStates(private val dir: File, private val core: String) {
         /** The resume states before the newest: the one before it, and the one before that. */
         const val RESUME_BEFORE = -2
         const val RESUME_BEFORE_THAT = -3
+
+        /** The resume states from before the play that's on: all of them, until [thisPlay] has kept its own as the newest. */
+        fun before(thisPlay: Boolean): Set<Int> = setOf(RESUME_BEFORE, RESUME_BEFORE_THAT) + if (thisPlay) emptySet() else setOf(RESUME)
         private const val FROM_START = "resume.from-start"
         private const val MAGIC = "GENKAN-STATE"
         private const val VERSION = "1"
@@ -227,9 +230,11 @@ class SaveStates(private val dir: File, private val core: String) {
         /**
          * Removes a removed game's states, whichever core wrote them; but a resume state that
          * [comesBack] doesn't know, by its time, stays with its picture: it's nowhere else, and the
-         * game may be downloaded again.
+         * game may be downloaded again. It stays under [aside], a folder no game is played from, until
+         * [bringBack]: the same id can be another game's by then. Says whether one stayed.
          */
-        fun forget(root: File, gameKey: String, comesBack: (Long) -> Boolean = { true }) {
+        fun forget(root: File, gameKey: String, aside: String, comesBack: (Long) -> Boolean = { true }): Boolean {
+            var stayed = false
             root.listFiles()?.forEach { core ->
                 val states = SaveStates(File(core, gameKey), core.name)
                 val at = states.savedAt(RESUME)
@@ -238,7 +243,22 @@ class SaveStates(private val dir: File, private val core: String) {
                 } else {
                     val stays = setOf(states.file(RESUME).name, states.picture(RESUME).name, FROM_START)
                     states.dir.listFiles()?.forEach { if (it.name !in stays) it.deleteRecursively() }
+                    val kept = File(core, aside)
+                    // One never brought back is older than this one.
+                    kept.deleteRecursively()
+                    states.dir.renameTo(kept)
+                    stayed = true
                 }
+            }
+            return stayed
+        }
+
+        /** The states kept under [aside] are [gameKey]'s again; not where it has some by now. */
+        fun bringBack(root: File, gameKey: String, aside: String) {
+            root.listFiles()?.forEach { core ->
+                val kept = File(core, aside)
+                val states = File(core, gameKey)
+                if (kept.isDirectory && !states.exists()) kept.renameTo(states)
             }
         }
     }

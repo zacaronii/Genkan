@@ -52,6 +52,8 @@ object PauseMenu {
         val hardcore: Boolean? = null,
         /** Whether hardcore's rules hold now: no state loads, no fast-forward. */
         val hardcoreRules: Boolean = false,
+        /** The states from before a newer save that couldn't be copied aside ([SaveStates.before]): not loaded in this play. */
+        val held: Set<Int> = emptySet(),
     )
 
     fun rows(page: Page, info: Info, clock: (Long) -> String): List<Row> = when (page) {
@@ -81,10 +83,12 @@ object PauseMenu {
             Row("Slot $slot", info.savedAt[slot]?.let { "Saved ${clock(it)} · saving keeps it as its backup" } ?: "Empty", Action.Save(slot), slot)
         } + Row("Back", action = Action.Back)
         Page.LOAD -> buildList {
-            info.savedAt[SaveStates.RESUME]?.let { add(Row("Where you left off", "Saved ${clock(it)}", Action.Load(SaveStates.RESUME), SaveStates.RESUME)) }
+            fun left(label: String, at: Long, slot: Int) =
+                Row(label, if (slot in info.held) NOT_COPIED else "Saved ${clock(at)}", Action.Load(slot), slot, enabled = slot !in info.held)
+            info.savedAt[SaveStates.RESUME]?.let { add(left("Where you left off", it, SaveStates.RESUME)) }
             // The two kept before it: a Start chosen by mistake left the long session here.
-            info.savedAt[SaveStates.RESUME_BEFORE]?.let { add(Row("Where you left off before", "Saved ${clock(it)}", Action.Load(SaveStates.RESUME_BEFORE), SaveStates.RESUME_BEFORE)) }
-            info.savedAt[SaveStates.RESUME_BEFORE_THAT]?.let { add(Row("Where you left off before that", "Saved ${clock(it)}", Action.Load(SaveStates.RESUME_BEFORE_THAT), SaveStates.RESUME_BEFORE_THAT)) }
+            info.savedAt[SaveStates.RESUME_BEFORE]?.let { add(left("Where you left off before", it, SaveStates.RESUME_BEFORE)) }
+            info.savedAt[SaveStates.RESUME_BEFORE_THAT]?.let { add(left("Where you left off before that", it, SaveStates.RESUME_BEFORE_THAT)) }
             for (slot in 1..SaveStates.SLOTS) {
                 val at = info.savedAt[slot]
                 add(Row("Slot $slot", at?.let { "Saved ${clock(it)}" } ?: "Empty", Action.Load(slot), slot, enabled = at != null))
@@ -104,6 +108,7 @@ object PauseMenu {
     }
 
     const val OFF_IN_HARDCORE = "Off in hardcore"
+    const val NOT_COPIED = "Not now: your newer save couldn't be copied"
 
     /**
      * The row after a move of [step] from [index], skipping rows that can't be picked: a fresh
