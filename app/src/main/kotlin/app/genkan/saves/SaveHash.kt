@@ -40,6 +40,14 @@ object SaveHash {
     fun ofFolder(folder: File): String =
         md5(filesOf(folder).joinToString("\n") { (name, file) -> "$name:${ofFile(file)}" }.byteInputStream())
 
+    /**
+     * The name [fileName] had before RomM dated it: a save in a slot is kept under a name with the
+     * time it came, "card [2026-01-02_03-04-05].bin", which an emulator wouldn't look for.
+     */
+    fun undated(fileName: String): String = fileName.replace(DATED, "")
+
+    private val DATED = Regex(""" \[\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d+)?]""")
+
     fun filesOf(folder: File): List<Pair<String, File>> =
         folder.walkTopDown().filter { it.isFile }
             .map { it.relativeTo(folder).invariantSeparatorsPath to it }

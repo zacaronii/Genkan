@@ -994,14 +994,18 @@ class LibraryViewModel @Inject constructor(
             }
             var launched = false
             try {
-                // Pull a newer save from RomM first; a slow or absent server never holds the game up.
                 show("Checking ${game.name}'s save…")
+                // What the save folders hold before the play: noted whether RomM answers or not.
+                runCatching { withTimeoutOrNull(SNAPSHOT_TIMEOUT_MS) { saveSync.beforeLaunch(game.id, game.platformSlug) } }
+                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                // Pull a newer save from RomM first; a slow or absent server never holds the game up.
                 withTimeoutOrNull(SAVE_SYNC_TIMEOUT_MS) {
-                    saveSync.sync(game.id)
-                    saveSync.beforeLaunch(game.id, game.platformSlug)
+                    saveSync.sync(game.id, atStart = true)
                     if (game.platformSlug == "psp") ppssppText.beforeLaunch()
                     if (game.platformSlug == "3ds") azaharText.beforeLaunch()
                 }
+                // Its player reads the save from here on: an answer RomM gives late waits for the play's end.
+                saveSync.gameStarting(game.id)
                 val result = when (val plan = gameLauncher.prepare(game, download)) {
                     is LaunchPlan.Unavailable -> plan.result
                     is LaunchPlan.Ready -> {
@@ -1038,9 +1042,13 @@ class LibraryViewModel @Inject constructor(
             } finally {
                 _insert.value = null
                 if (!launched) focusedGame.setLaunching(null)
+                saveSync.gameStarted(game.id)
             }
             // Nothing started: A works again straight away.
-            if (!launched) return@launch
+            if (!launched) {
+                saveSync.notPlayed(game.id)
+                return@launch
+            }
             // The bottom screen stays on the reader until the game has the top screen; then the
             // usual rule (details only while the launcher is in front) takes over.
             withTimeoutOrNull(LAUNCHING_HOLD_MS) { launcherPresence.inFront.first { !it } }
@@ -1154,6 +1162,7 @@ class LibraryViewModel @Inject constructor(
         /** How long the focus rests before the artwork warmer stops looking ahead. */
         const val WARM_REST_MS = 250L
         const val SAVE_SYNC_TIMEOUT_MS = 15_000L
+        const val SNAPSHOT_TIMEOUT_MS = 5_000L
         /** The longest the bottom screen waits on the reader for a started game to take the top screen. */
         const val LAUNCHING_HOLD_MS = 5_000L
         /** The longest the animation's last frame waits for a started game's window. */

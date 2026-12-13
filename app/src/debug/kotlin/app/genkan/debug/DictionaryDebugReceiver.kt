@@ -50,8 +50,9 @@ import javax.inject.Inject
  * (sets what's playing, as launching a game does, so the reader files lines under it)
  *   adb shell am broadcast -a app.genkan.debug.FORGET_GAME -n app.genkan/.debug.DictionaryDebugReceiver [--es game KEY]
  * (deletes one game's backlog, thread choice and reading stats; without a key, logs the keys)
- *   adb shell am broadcast -a app.genkan.debug.SAVE_SYNC -n app.genkan/.debug.DictionaryDebugReceiver --el rom ID [--ez dry true]
+ *   adb shell am broadcast -a app.genkan.debug.SAVE_SYNC -n app.genkan/.debug.DictionaryDebugReceiver --el rom ID [--ez dry true] [--ez start true]
  * (syncs one game's save with RomM, logged under "SaveSync"; dry only negotiates and logs the plan;
+ * start syncs as a launch does, the only time RomM's save may come down: the game must be closed;
  * --es copy_to DIR instead downloads RomM's newest Genkan save into DIR, leaving the real one alone)
  *   adb shell am broadcast -a app.genkan.debug.SHIZUKU_PROBE -n app.genkan/.debug.DictionaryDebugReceiver
  * (writes, lists and deletes a probe file in DuckStation's memory card folder through Shizuku)
@@ -191,7 +192,7 @@ class DictionaryDebugReceiver : BroadcastReceiver() {
                         val rom = intent.getLongExtra("rom", 0)
                         // Without a rom, every downloaded game.
                         val roms = if (rom != 0L) listOf(rom) else database.downloads().all().first().map { it.romId }
-                        roms.forEach { Log.i(TAG, "Save sync of rom $it ran: ${saveSync.sync(it, dryRun = dry)}") }
+                        roms.forEach { Log.i(TAG, "Save sync of rom $it ran: ${saveSync.sync(it, atStart = intent.getBooleanExtra("start", false), dryRun = dry)}") }
                     }
                     "app.genkan.debug.RA_HASH" -> {
                         // The RetroAchievements hash of a downloaded game's file (read only).

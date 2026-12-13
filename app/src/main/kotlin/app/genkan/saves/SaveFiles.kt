@@ -5,6 +5,7 @@ import androidx.room.Entity
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import java.io.File
 
 /**
  * A file in an emulator's shared save folder (a DuckStation memory card, a Dolphin GCI) known to
@@ -21,13 +22,22 @@ interface SaveFileDao {
     /** A file claimed by one game is never handed to another. */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun claim(files: List<SaveFileEntity>)
+
+    /** The game [path] belongs to, or null for a file no game has claimed. */
+    @Query("SELECT romId FROM save_files WHERE emulator = :emulator AND path = :path")
+    suspend fun owner(emulator: String, path: String): Long?
+
+    /** [romId]'s files that are no longer part of its save. */
+    @Query("DELETE FROM save_files WHERE romId = :romId AND emulator = :emulator AND path IN (:paths)")
+    suspend fun forget(romId: Long, emulator: String, paths: List<String>)
 }
 
 /**
  * An emulator whose saves sit in folders shared by every game: [folders] under the first of
  * [bases] (relative to shared storage) that exists. [privileged] when that is another app's
  * Android/data, which only Shizuku can reach. Files named in [notSaves] (any case) sit there too
- * but are the emulator's own, never a game's.
+ * but are the emulator's own, never a game's, as is all under [notSaveFolders]. [saveFolders] are
+ * the folders that hold one save each: their files are a save only together.
  */
 data class WatchedEmulator(
     val emulator: String,
@@ -35,9 +45,24 @@ data class WatchedEmulator(
     val folders: List<String>,
     val privileged: Boolean,
     val notSaves: Set<String> = emptySet(),
+    val notSaveFolders: List<String> = emptyList(),
+    val saveFolders: Regex? = null,
 ) {
-    /** Whether [path] can be a game's save: not one of the emulator's own files. */
-    fun isSave(path: String): Boolean = path.substringAfterLast('/').lowercase() !in notSaves
+    /**
+     * Whether [path] can be a game's save: not one of the emulator's own files, nor one an earlier
+     * version put under RomM's dated name, which the emulator never read.
+     */
+    fun isSave(path: String): Boolean = path.substringAfterLast('/').lowercase() !in notSaves &&
+        notSaveFolders.none { path.startsWith(it, ignoreCase = true) } && SaveHash.undated(path) == path
+
+    /** The folder that holds the one save [path] is part of, or null where saves aren't folders. */
+    fun saveFolder(path: String): String? = saveFolders?.find(path)?.value
+
+    /** [paths] with the rest of each save they're part of, of the files [there]: a save's files that didn't change are its too. */
+    fun wholeSaves(paths: Collection<String>, there: Collection<String>): List<String> {
+        val folders = paths.mapNotNull(::saveFolder).toSet()
+        return (paths + there.filter { saveFolder(it) in folders }).filter(::isSave).distinct().sorted()
+    }
 
     /** The emulator's base folder, or its first candidate when none exists yet. */
     fun base(storage: String, exists: (String) -> Boolean): String =
@@ -55,13 +80,22 @@ data class WatchedEmulator(
             "dsp_rom.bin", "dsp_coef.bin",
         )
 
+        /**
+         * The Wii's own titles (the System Menu and its like): Dolphin rewrites setting.txt and
+         * play_rec.dat there at every disc's start, whichever the game.
+         */
+        private val WII_SYSTEM = listOf("Wii/title/00000001/")
+        /** A Wii title's folder, and a PSP save's: all in it is one save. */
+        private val WII_SAVE = Regex("^Wii/title/[^/]+/[^/]+/")
+        private val PSP_SAVE = Regex("^PSP/SAVEDATA/[^/]+/")
+
         /** By RomM platform: the emulator Genkan launches for it and where its saves are. */
         val BY_PLATFORM = mapOf(
             "psx" to WatchedEmulator("duckstation", androidData("com.github.stenzek.duckstation"), listOf("memcards"), privileged = true),
             "ngc" to WatchedEmulator("dolphin", androidData("org.dolphinemu.dolphinemu"), listOf("GC"), privileged = true, notSaves = DOLPHIN_OWN),
-            "wii" to WatchedEmulator("dolphin", androidData("org.dolphinemu.dolphinemu"), listOf("Wii/title"), privileged = true, notSaves = DOLPHIN_OWN),
+            "wii" to WatchedEmulator("dolphin", androidData("org.dolphinemu.dolphinemu"), listOf("Wii/title"), privileged = true, notSaves = DOLPHIN_OWN, notSaveFolders = WII_SYSTEM, saveFolders = WII_SAVE),
             // PPSSPP's memory stick: a folder chosen in PPSSPP, or PSP/ at the root of storage.
-            "psp" to WatchedEmulator("ppsspp", listOf("ppsspp", "", "PPSSPP"), listOf("PSP/SAVEDATA"), privileged = false),
+            "psp" to WatchedEmulator("ppsspp", listOf("ppsspp", "", "PPSSPP"), listOf("PSP/SAVEDATA"), privileged = false, saveFolders = PSP_SAVE),
         )
 
         /**
@@ -73,7 +107,7 @@ data class WatchedEmulator(
          */
         val BUILT_IN = mapOf(
             "ngc" to WatchedEmulator("dolphin", listOf("Genkan/saves/dolphin/User"), listOf("GC"), privileged = false, notSaves = DOLPHIN_OWN),
-            "wii" to WatchedEmulator("dolphin", listOf("Genkan/saves/dolphin/User"), listOf("Wii/title"), privileged = false, notSaves = DOLPHIN_OWN),
+            "wii" to WatchedEmulator("dolphin", listOf("Genkan/saves/dolphin/User"), listOf("Wii/title"), privileged = false, notSaves = DOLPHIN_OWN, notSaveFolders = WII_SYSTEM, saveFolders = WII_SAVE),
             // Flycast's VMUs, one per game (reicast_per_content_vmus), in its saves folder.
             "dc" to WatchedEmulator("flycast", listOf("Genkan/saves"), listOf("flycast"), privileged = false),
         )
@@ -93,4 +127,38 @@ object SaveSnapshot {
     fun changed(before: Map<String, Entry>, after: Map<String, Entry>): List<String> =
         after.values.filter { now -> before[now.path].let { it == null || it.size != now.size || it.modified != now.modified } }
             .map { it.path }.sorted()
+}
+
+/**
+ * What a watched emulator's save folders held when each game started ([Snapshot]), one small file
+ * a game under [dir]: Android may end the launcher while the game plays, and what the play made
+ * must still be told apart once it's over.
+ */
+class SnapshotStore(private val dir: File) {
+    data class Snapshot(val base: String, val entries: Map<String, SaveSnapshot.Entry>)
+
+    @Synchronized
+    fun put(romId: Long, snapshot: Snapshot) {
+        dir.mkdirs()
+        val part = File(dir, "$romId.part")
+        part.writeText((listOf(snapshot.base) + snapshot.entries.values.map { "${it.path}\t${it.size}\t${it.modified}" }).joinToString("\n"))
+        if (!part.renameTo(file(romId))) part.delete()
+    }
+
+    @Synchronized
+    fun get(romId: Long): Snapshot? {
+        val lines = runCatching { file(romId).readLines() }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
+        return Snapshot(lines.first(), SaveSnapshot.parse(lines.drop(1).toTypedArray()))
+    }
+
+    @Synchronized
+    fun forget(romId: Long) {
+        file(romId).delete()
+    }
+
+    private fun file(romId: Long) = File(dir, "$romId.txt")
+
+    companion object {
+        const val FOLDER = "save-snapshots"
+    }
 }

@@ -1,0 +1,1369 @@
+package app.genkan.saves
+
+import android.app.Application
+import android.os.Environment
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.genkan.core.BuiltInPlayer
+import app.genkan.core.CoreCatalog
+import app.genkan.core.CoreGame
+import app.genkan.core.GamePlayers
+import app.genkan.core.PlayerSettings
+import app.genkan.download.DownloadDao
+import app.genkan.download.DownloadEntity
+import app.genkan.download.DownloadState
+import app.genkan.library.GameEntity
+import app.genkan.library.LibraryDao
+import app.genkan.play.PlaySessionDao
+import app.genkan.play.PlaySessionEntity
+import app.genkan.play.SessionTracker
+import app.genkan.play.TestMode
+import app.genkan.privileged.Privileged
+import app.genkan.romm.RomMApi
+import app.genkan.romm.RomMDownloadedPayload
+import app.genkan.romm.RomMNegotiatePayload
+import app.genkan.romm.RomMNegotiateResponse
+import app.genkan.romm.RomMSave
+import app.genkan.romm.RomMSession
+import app.genkan.romm.RomMSyncOperation
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.MultipartBody
+import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import retrofit2.Response
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.time.Instant
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+/** The sync against a RomM that answers by 5.4.1's rules and real files: what it does to the saves on the device. */
+@RunWith(AndroidJUnit4::class)
+@Config(application = Application::class, sdk = [36])
+class SaveSyncTest {
+    private val context = ApplicationProvider.getApplicationContext<Application>()
+    private val storage = Environment.getExternalStorageDirectory()
+    private val rows = FakeSaveFileDao()
+    private val ended = MutableSharedFlow<SessionTracker.Ended>(extraBufferCapacity = 8)
+    private val dropped = MutableSharedFlow<Long>(extraBufferCapacity = 8)
+    private var platform = "psp"
+    private var builtIn = false
+    private var signedIn = true
+    /** The game open in the built-in player, and the one whose play hasn't ended. */
+    private val running = MutableStateFlow<CoreGame?>(null)
+    private var playing: Long? = null
+
+    /** The game's own choice of player (GamePlayers), and Shizuku's reach into another app's folder. */
+    private var ownChoice: String? = null
+    private var shizuku: Privileged = mockk(relaxed = true)
+
+    /** Each thing that happens to a save, here or in RomM, happens a minute after the one before. */
+    private var clock = Instant.now().minusSeconds(86_400)
+    private fun tick(): Instant = clock.plusSeconds(60).also { clock = it }
+
+    /**
+     * RomM 5.4.1's side of the saves, by its own rules (backend/endpoints/sync, endpoints/saves.py,
+     * handler/sync/comparison.py), for one user, this device and Genkan's slot.
+     */
+    private inner class RomM {
+        inner class Kept(val id: Long, val slot: String?, val name: String, val bytes: ByteArray, val at: Instant) {
+            val hash = hashOf(bytes)
+            fun dto() = RomMSave(id, 7, name, bytes.size.toLong(), at.toString(), hash, slot = slot)
+        }
+        private inner class Sync(val at: Instant, val client: String?, val server: String?)
+
+        private val saves = mutableListOf<Kept>()
+        private val syncs = mutableMapOf<Long, Sync>()
+        val asked = mutableListOf<RomMNegotiatePayload>()
+        /** What RomM took; an upload it refused isn't in it. */
+        val uploads = mutableListOf<Upload>()
+        var untracked = false
+        /** The next download breaks off once begun. */
+        var cutDownload = false
+        /** The next word that a save came down doesn't arrive. */
+        var loseConfirm = false
+        /** Runs while the next upload is on its way. */
+        var during: (() -> Unit)? = null
+        /** Runs while the next download is on its way. */
+        var duringDownload: (() -> Unit)? = null
+
+        /** A save that came from another device, or with [synced] one this device had. */
+        fun put(bytes: ByteArray, name: String = "Game.zip", synced: Boolean = false) = add(SaveSync.SLOT, name, bytes).also {
+            if (synced) syncs[it.id] = Sync(it.at, it.hash, it.hash)
+        }
+
+        private fun add(slot: String?, name: String, bytes: ByteArray) = Kept(70L + saves.size, slot, name, bytes, tick()).also { saves += it }
+
+        fun newest(): Kept? = saves.filter { it.slot == SaveSync.SLOT }.maxByOrNull { it.at }
+
+        fun negotiate(payload: RomMNegotiatePayload): RomMNegotiateResponse {
+            asked += payload
+            val mine = payload.saves.singleOrNull()
+            val theirs = newest()
+            val sync = theirs?.let { syncs[it.id] }
+            fun op(action: String, why: String) = RomMSyncOperation(
+                action, 7, theirs?.name ?: mine!!.fileName, why, saveId = theirs?.id, slot = SaveSync.SLOT,
+                serverContentHash = theirs?.hash?.takeIf { !untracked }, serverUpdatedAt = theirs?.at?.toString()?.takeIf { !untracked },
+            )
+            val op = when {
+                theirs == null -> mine?.let { op("upload", "Save exists on client but not on server") }
+                untracked -> mine?.let { op("no_op", "Save is untracked on this device") }
+                mine == null -> when {
+                    sync == null -> op("download", "Save exists on server but not on client")
+                    theirs.at <= sync.at && !payload.restoreUnlisted -> null
+                    else -> op("download", "Server save updated since last sync, not present on client")
+                }
+                mine.contentHash == theirs.hash -> {
+                    syncs[theirs.id] = Sync(theirs.at, theirs.hash, theirs.hash)
+                    op("no_op", "Content is identical")
+                }
+                sync != null -> {
+                    val here = Instant.parse(mine.updatedAt) > sync.at && mine.contentHash != sync.client
+                    val there = theirs.at > sync.at && theirs.hash != sync.server
+                    when {
+                        here && there -> op("conflict", "Both sides changed since last sync")
+                        here -> op("upload", "Client save is newer than last sync")
+                        there -> op("download", "Server save is newer than last sync")
+                        else -> op("no_op", "No changes since last sync")
+                    }
+                }
+                Instant.parse(mine.updatedAt) > theirs.at -> op("upload", "Client save is newer (no sync history)")
+                Instant.parse(mine.updatedAt) < theirs.at -> op("download", "Server save is newer (no sync history)")
+                else -> op("conflict", "Same timestamp but different content")
+            }
+            return RomMNegotiateResponse(1, listOfNotNull(op))
+        }
+
+        fun download(id: Long, deviceId: String?, optimistic: Boolean): Response<ResponseBody> {
+            val save = saves.first { it.id == id }
+            if (deviceId != null && optimistic) syncs[id] = Sync(save.at, null, save.hash)
+            if (cutDownload) {
+                cutDownload = false
+                throw IOException("connection lost")
+            }
+            return Response.success(save.bytes.toResponseBody())
+        }
+
+        fun confirm(id: Long, hash: String?): Response<ResponseBody> {
+            if (loseConfirm) {
+                loseConfirm = false
+                return Response.error(502, "".toResponseBody())
+            }
+            val save = saves.first { it.id == id }
+            val proven = hash?.takeIf { it == save.hash }
+            syncs[id] = Sync(save.at, proven, proven)
+            return Response.success("".toResponseBody())
+        }
+
+        /** Outside the slot a save is kept by its name: another device's of the same name goes over this one's. */
+        fun archivedElsewhere(name: String, bytes: ByteArray) {
+            saves.removeAll { it.slot == null && it.name == name }
+            add(null, name, bytes)
+            elsewhere += name
+        }
+
+        /** What's archived outside the slot, by name. */
+        fun archive(): Map<String, ByteArray> = saves.filter { it.slot == null }.associate { it.name to it.bytes }
+        private val elsewhere = mutableSetOf<String>()
+        /** Every archiving fails, as when RomM refuses or is gone halfway through a sync. */
+        var refuseArchive = false
+
+        fun upload(slot: String?, name: String, bytes: ByteArray, overwrite: Boolean?): Response<RomMSave> {
+            if (slot == null && refuseArchive) return Response.error(500, "".toResponseBody())
+            if (slot == null && name in elsewhere) return Response.error(409, "Save has been updated since your last sync".toResponseBody())
+            if (slot == null) saves.removeAll { it.slot == null && it.name == name }
+            val newest = newest()
+            if (slot != null && overwrite != true && newest != null && (syncs[newest.id]?.at ?: Instant.MIN) < newest.at) {
+                return Response.error(409, "Slot has a newer save since your last sync".toResponseBody())
+            }
+            uploads += Upload(slot, bytes, overwrite)
+            val save = add(slot, name, bytes)
+            syncs[save.id] = Sync(save.at, save.hash, save.hash)
+            return Response.success(save.dto())
+        }
+
+        fun list(): Response<List<RomMSave>> = Response.success(saves.filter { it.slot == SaveSync.SLOT }.map { it.dto() })
+    }
+
+    private data class Upload(val slot: String?, val bytes: ByteArray, val overwrite: Boolean?)
+
+    private val romm = RomM()
+    private val uploads get() = romm.uploads
+    private val asked get() = romm.asked
+
+    private val api = mockk<RomMApi>(relaxed = true) {
+        coEvery { negotiateSync(any()) } answers { Response.success(romm.negotiate(firstArg())) }
+        coEvery { downloadSave(any(), any(), any(), any()) } answers {
+            romm.duringDownload?.also { romm.duringDownload = null }?.invoke()
+            romm.download(firstArg(), secondArg(), arg(3))
+        }
+        coEvery { confirmSaveDownloaded(any(), any()) } answers { romm.confirm(firstArg(), secondArg<RomMDownloadedPayload>().contentHash) }
+        coEvery { getSaves(any(), any()) } answers { romm.list() }
+        coEvery { getStates(any()) } returns Response.success(emptyList())
+        coEvery { uploadSave(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            romm.during?.also { romm.during = null }?.invoke()
+            romm.upload(thirdArg(), nameOf(arg(6)), bytesOf(arg(6)), arg(7))
+        }
+    }
+
+    private val rom get() = File(storage, "Games/$platform/Game.bin")
+
+    /** A fresh launcher process: nothing carried over but what's on disk and in the table. */
+    private fun sync() = SaveSync(
+        context,
+        mockk<RomMSession>(relaxed = true) {
+            every { api() } answers { this@SaveSyncTest.api.takeIf { signedIn } }
+            coEvery { deviceId() } returns "device"
+        },
+        mockk<DownloadDao> {
+            coEvery { get(7) } answers { DownloadEntity(7, "Game", platform, DownloadState.INSTALLED, path = rom.path, queuedAt = 0) }
+        },
+        mockk<LibraryDao> {
+            // 7 and 8 are in the library; any other game no longer is.
+            coEvery { game(any()) } answers {
+                firstArg<Long>().takeIf { it == 7L || it == 8L }?.let { rom ->
+                    mockk<GameEntity>(relaxed = true) { every { id } returns rom; every { name } returns "Game $rom"; every { platformSlug } returns platform }
+                }
+            }
+        },
+        mockk<SessionTracker> { every { ended } returns this@SaveSyncTest.ended; every { dropped } returns this@SaveSyncTest.dropped },
+        shizuku,
+        rows,
+        mockk<PlayerSettings> { coEvery { isEnabled() } answers { builtIn } },
+        TestMode(context),
+        mockk<BuiltInPlayer> { every { game } returns running },
+        mockk<PlaySessionDao> { coEvery { open() } answers { playing?.let { PlaySessionEntity(romId = it, emulatorPackage = "player", startedAt = 0) } } },
+        GamePlayers(File(context.filesDir, "tuning")).also { it.set(7, ownChoice) },
+    )
+
+    @Before
+    fun clean() {
+        after()
+        rom.apply { parentFile!!.mkdirs() }.writeText("rom")
+        File(storage, "ppsspp/PSP/SAVEDATA").mkdirs()
+    }
+
+    @After
+    fun after() {
+        CoreCatalog.choice = emptyMap()
+        storage.walkTopDown().filter { it.isDirectory }.forEach { it.setWritable(true) }
+        storage.listFiles()?.forEach { it.deleteRecursively() }
+        context.filesDir.listFiles()?.forEach { it.deleteRecursively() }
+    }
+
+    private val save = File(storage, "ppsspp/PSP/SAVEDATA/ABCD00001/DATA.BIN")
+    private val path = "PSP/SAVEDATA/ABCD00001/DATA.BIN"
+    private fun write(file: File, text: String) {
+        file.apply { parentFile!!.mkdirs() }.writeText(text)
+        file.setLastModified(tick().toEpochMilli())
+    }
+    private fun backups(): List<String> = File(storage, "Genkan/save-backups").walkTopDown().filter { it.isFile }.map { it.readText() }.toList()
+
+    @Test
+    fun `a save Genkan hadn't learned is kept, archived and made a conflict, never written over`() = runBlocking {
+        write(save, "NEW 40 HOURS")
+        romm.put(zip(path to "old 2 hours"))
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertEquals("NEW 40 HOURS", save.readText())
+        assertTrue("${sync.status.value[7]}", sync.status.value[7] is SaveStatus.Conflict)
+        assertNotNull(sync.conflictAt(7))
+        // Known for the game's from now on, and a copy of it in RomM, outside the slot.
+        assertEquals(listOf(path), rows.paths(7, "ppsspp"))
+        assertEquals(listOf<String?>(null), uploads.map { it.slot })
+        assertEquals("NEW 40 HOURS", unzip(uploads.single().bytes)[path])
+    }
+
+    @Test
+    fun `a save Genkan hadn't learned that is the same as RomM's is learned, with no conflict`() = runBlocking {
+        write(save, "same")
+        romm.put(zip(path to "same"))
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertNull(sync.conflictAt(7))
+        assertTrue(sync.status.value[7] is SaveStatus.Synced)
+        assertEquals(listOf(path), rows.paths(7, "ppsspp"))
+    }
+
+    @Test
+    fun `choosing RomM's save on a watched console puts it in place, this device's backed up first`() = runBlocking {
+        write(save, "here")
+        romm.put(zip(path to "there"))
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = false))
+        assertEquals("there", save.readText())
+        assertEquals(listOf("here"), backups())
+        assertNull(sync.conflictAt(7))
+    }
+
+    @Test
+    fun `choosing this device's save on a watched console makes it the slot's newest`() = runBlocking {
+        write(save, "here")
+        romm.put(zip(path to "there"))
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = true))
+        assertEquals("here", save.readText())
+        uploads.last().let {
+            assertEquals(SaveSync.SLOT, it.slot)
+            assertEquals(true, it.overwrite)
+            assertEquals("here", unzip(it.bytes)[path])
+        }
+        assertNull(sync.conflictAt(7))
+    }
+
+    @Test
+    fun `a conflict waits for the choice whatever RomM says next, and archives the same save once`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        romm.put(zip(path to "there"))
+        write(save, "here")
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertNotNull(sync.conflictAt(7))
+        sync.sync(7, atStart = true)
+        // RomM would send down what another device played since.
+        romm.put(zip(path to "there, later"))
+        sync.sync(7, atStart = true)
+        sync().sync(7, atStart = true)
+        assertEquals("here", save.readText())
+        assertEquals(1, uploads.size)
+        assertNotNull(sync.conflictAt(7))
+        assertTrue("still shown", sync.status.value[7] is SaveStatus.Conflict)
+        // Played on: the new save is archived too, still outside the slot.
+        write(save, "here, later")
+        sync.sync(7, atStart = true)
+        assertEquals(listOf<String?>(null, null), uploads.map { it.slot })
+        // The same on both sides: nothing left to choose.
+        write(save, "there, later")
+        sync.sync(7, atStart = true)
+        assertNull(sync.conflictAt(7))
+    }
+
+    @Test
+    fun `a learned file gone is a conflict to settle, never an error for good nor an upload without it`() = runBlocking {
+        val other = "PSP/SAVEDATA/ABCD00002/DATA.BIN"
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7), SaveFileEntity("ppsspp", other, 7)))
+        romm.put(zip(path to "both", other to "both"), synced = true)
+        write(save, "still here")
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertTrue("${sync.status.value[7]}", sync.status.value[7] is SaveStatus.Conflict)
+        assertEquals(listOf<String?>(null), uploads.map { it.slot })
+        // Deleted in the game, the player knows: what's here is the save from now on.
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = true))
+        assertEquals(mapOf(path to "still here"), unzip(uploads.last().bytes))
+        write(save, "played on")
+        sync.sync(7, atStart = true)
+        assertEquals(listOf(null, SaveSync.SLOT, SaveSync.SLOT), uploads.map { it.slot })
+    }
+
+    @Test
+    fun `a save learned in Dolphin's app comes down to the built-in player, whose folder has none yet`() = runBlocking {
+        platform = "ngc"
+        builtIn = true
+        val gci = "GC/JAP/Card A/01-ABCJ-save.gci"
+        rows.claim(listOf(SaveFileEntity("dolphin", gci, 7)))
+        romm.put(zip(gci to "played in the app"), synced = true)
+        sync().sync(7, atStart = true)
+        // RomM is told there's none here, so a blank one is never sent as newer.
+        assertTrue(asked.single().saves.isEmpty())
+        assertEquals("played in the app", File(storage, "Genkan/saves/dolphin/User/$gci").readText())
+    }
+
+    @Test
+    fun `what a play made is learned though the launcher was ended meanwhile, and RomM is away`() = runBlocking {
+        sync().beforeLaunch(7, platform)
+        write(save, "made by the play")
+        signedIn = false
+        sync().start()
+        ended.subscriptionCount.let { count -> withTimeout(5_000) { while (count.value == 0) delay(10) } }
+        ended.emit(SessionTracker.Ended(7, "org.ppsspp.ppsspp"))
+        withTimeout(5_000) { while (rows.paths(7, "ppsspp").isEmpty()) delay(10) }
+        assertEquals(listOf(path), rows.paths(7, "ppsspp"))
+    }
+
+    @Test
+    fun `a sync in the middle of a play learns nothing and keeps the note for its end`() = runBlocking {
+        val sync = sync()
+        sync.beforeLaunch(7, platform)
+        sync.sync(7, atStart = true)
+        write(save, "made later in the play")
+        sync.start()
+        withTimeout(5_000) { while (ended.subscriptionCount.value == 0) delay(10) }
+        ended.emit(SessionTracker.Ended(7, "org.ppsspp.ppsspp"))
+        withTimeout(5_000) { while (rows.paths(7, "ppsspp").isEmpty()) delay(10) }
+    }
+
+    @Test
+    fun `a single file from RomM goes under the name the emulator looks for, not RomM's dated one`() = runBlocking {
+        platform = "dc"
+        builtIn = true
+        romm.put("vmu".toByteArray(), "Game.A1$tag.bin")
+        sync().sync(7, atStart = true)
+        assertEquals("vmu", File(storage, "Genkan/saves/flycast/Game.A1.bin").readText())
+        assertFalse(File(storage, "Genkan/saves/flycast/Game.A1$tag.bin").exists())
+    }
+
+    private val tag = " [2026-01-02_03-04-05]"
+
+    /** A download under the name RomM gives a save in a slot, for a game with [learned] files: where it must land. */
+    private fun dated(slug: String, name: String, bytes: ByteArray, learned: List<String>, lands: String, text: String) = runBlocking {
+        platform = slug
+        builtIn = slug != "psp"
+        val emulator = mapOf("dc" to "flycast", "psp" to "ppsspp").getOrDefault(slug, "dolphin")
+        rows.claim(learned.map { SaveFileEntity(emulator, it, 7) })
+        romm.put(bytes, name)
+        sync().sync(7, atStart = true)
+        assertEquals(text, File(storage, lands).readText())
+        assertTrue(storage.walkTopDown().none { tag in it.name })
+        assertTrue(rows.paths(7, emulator).none { tag in it })
+    }
+
+    @Test
+    fun `a learned VMU's dated save goes over the VMU`() {
+        write(File(storage, "Genkan/saves/flycast/Game.A1.bin"), "here")
+        romm.put("here".toByteArray(), synced = true)
+        dated("dc", "Game.A1$tag.bin", "there".toByteArray(), listOf("flycast/Game.A1.bin"), "Genkan/saves/flycast/Game.A1.bin", "there")
+        assertEquals(listOf("here"), backups())
+    }
+
+    @Test
+    fun `a GameCube, a Wii and a PSP save's dated zip puts its files where they belong`() {
+        val gci = "GC/JAP/Card A/01-ABCJ-save.gci"
+        dated("ngc", "Game$tag.zip", zip(gci to "cube"), listOf(gci), "Genkan/saves/dolphin/User/$gci", "cube")
+        clean()
+        val wii = "Wii/title/00010000/41424344/data/save.bin"
+        dated("wii", "Game$tag.zip", zip(wii to "wii"), emptyList(), "Genkan/saves/dolphin/User/$wii", "wii")
+        clean()
+        dated("psp", "Game$tag.zip", zip(path to "psp"), emptyList(), "ppsspp/$path", "psp")
+    }
+
+    @Test
+    fun `RomM's dated save, chosen for a conflict, goes over the VMU`() = runBlocking {
+        platform = "dc"
+        builtIn = true
+        val vmu = File(storage, "Genkan/saves/flycast/Game.A1.bin")
+        write(vmu, "here")
+        romm.put("there".toByteArray(), "Game.A1$tag.bin")
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertEquals("here", vmu.readText())
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = false))
+        assertEquals("there", vmu.readText())
+    }
+
+    @Test
+    fun `a file an earlier version put under RomM's dated name isn't taken for the game's save`() = runBlocking {
+        platform = "dc"
+        builtIn = true
+        rows.claim(listOf(SaveFileEntity("flycast", "flycast/Game.A1$tag.bin", 7), SaveFileEntity("flycast", "flycast/Game.A1.bin", 7)))
+        write(File(storage, "Genkan/saves/flycast/Game.A1$tag.bin"), "never read by the emulator")
+        write(File(storage, "Genkan/saves/flycast/Game.A1.bin"), "the game's")
+        sync().sync(7, atStart = true)
+        assertEquals("the game's", uploads.single().bytes.decodeToString())
+    }
+
+    private val user = File(storage, "Genkan/saves/dolphin/User")
+    private val wiiSave = "Wii/title/00010000/41424344/data/save.bin"
+    private val playRec = "Wii/title/00000001/00000002/data/play_rec.dat"
+    private val setting = "Wii/title/00000001/00000002/data/setting.txt"
+
+    private fun wii() {
+        platform = "wii"
+        builtIn = true
+    }
+
+    @Test
+    fun `Dolphin's own files are no save - learned, here and in RomM alike`() = runBlocking {
+        wii()
+        // Learned by an earlier version in Dolphin's app; another game ran in the built-in one.
+        rows.claim(listOf(wiiSave, playRec, setting).map { SaveFileEntity("dolphin", it, 7) })
+        write(File(user, playRec), "another game's play")
+        write(File(user, setting), "this one's serial")
+        romm.put(zip(wiiSave to "the save", playRec to "old", setting to "old"))
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertTrue(asked.single().saves.isEmpty())
+        assertTrue(uploads.isEmpty())
+        assertEquals("the save", File(user, wiiSave).readText())
+        assertEquals("another game's play", File(user, playRec).readText())
+        assertEquals("this one's serial", File(user, setting).readText())
+        assertNull(sync.conflictAt(7))
+    }
+
+    @Test
+    fun `the same Wii save after a reinstall is no conflict over Dolphin's own files`() = runBlocking {
+        wii()
+        write(File(user, wiiSave), "the save")
+        write(File(user, playRec), "here")
+        romm.put(zip(wiiSave to "the save", playRec to "there"))
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertNull(sync.conflictAt(7))
+        assertEquals(listOf(wiiSave), rows.paths(7, "dolphin"))
+        assertEquals("here", File(user, playRec).readText())
+    }
+
+    @Test
+    fun `a save in RomM of nothing but Dolphin's own files puts nothing in place`() = runBlocking {
+        wii()
+        romm.put(zip(playRec to "there"))
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertFalse(File(user, playRec).exists())
+        assertTrue(sync.status.value[7] is SaveStatus.Synced)
+    }
+
+    @Test
+    fun `a save that becomes known by a conflict is all of its files, the same and the extra ones too`() = runBlocking {
+        val folder = "PSP/SAVEDATA/ABCD00001"
+        write(save, "here")
+        write(File(storage, "ppsspp/$folder/KEYS.BIN"), "same")
+        write(File(storage, "ppsspp/$folder/ICON0.PNG"), "only here")
+        write(File(storage, "ppsspp/PSP/SAVEDATA/OTHER0001/DATA.BIN"), "another game's")
+        romm.put(zip(path to "there", "$folder/KEYS.BIN" to "same"))
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = true))
+        val whole = mapOf(path to "here", "$folder/KEYS.BIN" to "same", "$folder/ICON0.PNG" to "only here")
+        assertEquals(listOf(whole, whole), uploads.map { unzip(it.bytes) })
+    }
+
+    @Test
+    fun `a file of another game's is never written over, and is no conflict to come back for ever`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 8)))
+        write(save, "the other game's")
+        romm.put(zip(path to "there"))
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        sync.sync(7, atStart = true)
+        assertNull(sync.conflictAt(7))
+        assertEquals(0, sync.counts.value.waiting)
+        assertTrue((sync.status.value[7] as SaveStatus.Failed).reason.contains("same file"))
+        // Nor when asked for by name.
+        assertEquals(SaveSync.Settled.ANOTHER_GAMES, sync.resolve(7, keepDevice = false))
+        assertEquals("the other game's", save.readText())
+        assertEquals(8L, rows.owner("ppsspp", path))
+        assertTrue(uploads.isEmpty())
+    }
+
+    @Test
+    fun `a game started again before its last play was learned from loses nothing of that play`() = runBlocking {
+        val sync = sync()
+        sync.beforeLaunch(7, platform)
+        write(save, "made by the first play")
+        sync.beforeLaunch(7, platform)
+        assertEquals(listOf(path), rows.paths(7, "ppsspp"))
+    }
+
+    @Test
+    fun `a play is learned from at once, though another game's sync holds the line`() = runBlocking<Unit> {
+        val slow = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { api.negotiateSync(any()) } coAnswers { slow.await(); error("offline") }
+        val sync = sync()
+        sync.beforeLaunch(7, platform)
+        val other = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
+        other.launch { sync.sync(7, atStart = true) }
+        write(save, "made by the play")
+        sync.start()
+        withTimeout(5_000) { while (ended.subscriptionCount.value == 0) delay(10) }
+        ended.emit(SessionTracker.Ended(7, "org.ppsspp.ppsspp"))
+        withTimeout(5_000) { while (rows.paths(7, "ppsspp").isEmpty()) delay(10) }
+        slow.complete(Unit)
+    }
+
+    @Test
+    fun `a save begun from nothing while its own was with the other player is a conflict, not RomM's newest`() = runBlocking {
+        platform = "ngc"
+        builtIn = true
+        val gci = "GC/JAP/Card A/01-ABCJ-save.gci"
+        rows.claim(listOf(SaveFileEntity("dolphin", gci, 7)))
+        romm.put(zip(gci to "played in the app"), synced = true)
+        // RomM away at the start: the game makes a blank one of the same name.
+        val sync = sync()
+        sync.beforeLaunch(7, platform)
+        write(File(user, gci), "blank")
+        sync().sync(7, atStart = true)
+        assertEquals(listOf<String?>(null), uploads.map { it.slot })
+        assertEquals(SaveSync.Settled.DONE, sync().resolve(7, keepDevice = false))
+        assertEquals("played in the app", File(user, gci).readText())
+        // Settled: the next play goes up as ever.
+        write(File(user, gci), "played on")
+        sync().sync(7, atStart = true)
+        assertEquals(listOf(null, SaveSync.SLOT), uploads.map { it.slot })
+    }
+
+    @Test
+    fun `a save begun anew with none in RomM goes up, and so does the next`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7), SaveFileEntity("ppsspp", "PSP/SAVEDATA/GONE00001/DATA.BIN", 7)))
+        val sync = sync()
+        sync.beforeLaunch(7, platform)
+        write(save, "begun anew")
+        sync.sync(7, atStart = true)
+        write(save, "played on")
+        sync.sync(7, atStart = true)
+        assertEquals(listOf<String?>(SaveSync.SLOT, SaveSync.SLOT), uploads.map { it.slot })
+        assertNull(sync.conflictAt(7))
+    }
+
+    @Test
+    fun `conflicts kept by an earlier version don't hold a game's save back`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        write(save, "here")
+        File(context.filesDir, SyncLedger.FILE).apply { parentFile!!.mkdirs() }.writeText("""{"conflicts":{"7":1234},"pending":[9]}""")
+        sync().sync(7, atStart = true)
+        assertEquals(listOf<String?>(SaveSync.SLOT), uploads.map { it.slot })
+        assertEquals(setOf(9L), SyncLedger(File(context.filesDir, SyncLedger.FILE)).pending())
+    }
+
+    @Test
+    fun `a conflict clears when both hold the same, though RomM's answer carries no hash`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        romm.put(zip(path to "there"))
+        write(save, "here")
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertNotNull(sync.conflictAt(7))
+        write(save, "there")
+        romm.untracked = true
+        sync.sync(7, atStart = true)
+        assertNull(sync.conflictAt(7))
+    }
+
+    /** What's in RomM's slot now: its newest save's files. */
+    private fun newest(): Map<String, String> = unzip(romm.newest()!!.bytes)
+
+    /** A play: the save folders noted, [change]d, and the end of it told. */
+    private suspend fun play(sync: SaveSync, change: () -> Unit) {
+        sync.beforeLaunch(7, platform)
+        change()
+        // The next start learns from a play whose end wasn't told yet.
+        sync.beforeLaunch(7, platform)
+    }
+
+    @Test
+    fun `a save whose download broke off isn't taken for received, and a blank one never replaces it`() = runBlocking {
+        romm.put(zip(path to "the save"))
+        val sync = sync()
+        romm.cutDownload = true
+        sync.sync(7, atStart = true)
+        play(sync) { write(save, "blank") }
+        sync.sync(7, atStart = true)
+        assertEquals(mapOf(path to "the save"), newest())
+        assertNotNull(sync.conflictAt(7))
+        assertEquals("blank", save.readText())
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = false))
+        assertEquals("the save", save.readText())
+    }
+
+    @Test
+    fun `nor does the built-in player's own battery save after a download that broke off`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val srm = File(storage, "Genkan/saves/pcsx_rearmed/Game.srm")
+        romm.put("the save".toByteArray(), "Game.srm")
+        val sync = sync()
+        romm.cutDownload = true
+        sync.sync(7, atStart = true)
+        write(srm, "blank")
+        sync.sync(7, atStart = true)
+        assertEquals("the save", romm.newest()!!.bytes.decodeToString())
+        assertNotNull(sync.conflictAt(7))
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = false))
+        assertEquals("the save", srm.readText())
+    }
+
+    private val second = File(storage, "ppsspp/PSP/SAVEDATA/ABCD00002/DATA.BIN")
+    private val secondPath = "PSP/SAVEDATA/ABCD00002/DATA.BIN"
+
+    @Test
+    fun `a restore that failed halfway never becomes RomM's newest`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7), SaveFileEntity("ppsspp", secondPath, 7)))
+        write(save, "old")
+        write(second, "old")
+        romm.put(zip(path to "old", secondPath to "old"), synced = true)
+        val new = mapOf(path to "new", secondPath to "new")
+        romm.put(zip(path to "new", secondPath to "new"))
+        second.parentFile!!.setWritable(false)
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertEquals("the case: one file new, one old", listOf("new", "old"), listOf(save, second).map { it.readText() })
+        second.parentFile!!.setWritable(true)
+        sync.sync(7, atStart = true)
+        assertEquals(new, newest())
+        assertNotNull(sync.conflictAt(7))
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = false))
+        assertEquals(listOf("new", "new"), listOf(save, second).map { it.readText() })
+    }
+
+    @Test
+    fun `an upload RomM refuses for a newer save of another device's is a conflict to settle`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        romm.put(zip(path to "another device's"))
+        write(save, "here")
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertTrue("${sync.status.value[7]}", sync.status.value[7] is SaveStatus.Conflict)
+        assertEquals(0, sync.counts.value.waiting)
+        assertEquals(mapOf(path to "another device's"), newest())
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = true))
+        assertEquals(mapOf(path to "here"), newest())
+    }
+
+    private val gci = "GC/JAP/Card A/01-ABCJ-save.gci"
+
+    /** v1 synced from the built-in player, then v2 from Dolphin's app on this same device; the built-in one's copy, still v1. */
+    private suspend fun playedInBoth(): File {
+        platform = "ngc"
+        builtIn = true
+        rows.claim(listOf(SaveFileEntity("dolphin", gci, 7)))
+        val here = File(user, gci)
+        write(here, "v1")
+        sync().sync(7, atStart = false)
+        romm.put(zip(gci to "v2"), synced = true)
+        return here
+    }
+
+    @Test
+    fun `back to a player whose folder has an older copy, RomM's newer one comes down before the play`() = runBlocking {
+        val v1 = playedInBoth()
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertEquals("v2", v1.readText())
+        assertEquals(listOf("v1"), backups())
+        assertNull(sync.conflictAt(7))
+        sync.sync(7, atStart = true)
+        assertEquals("settled, not fetched at every sync", listOf("v1"), backups())
+    }
+
+    @Test
+    fun `what's left of another game's save folder is never claimed nor sent as this game's`() = runBlocking {
+        val folder = "PSP/SAVEDATA/ABCD00001"
+        // An earlier version learned only the file that changed.
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 8)))
+        write(save, "the other game's")
+        write(File(storage, "ppsspp/$folder/ICON0.PNG"), "icon")
+        val sync = sync()
+        play(sync) { write(save, "played in this one"); write(second, "this one's own") }
+        assertEquals(listOf(secondPath), rows.paths(7, "ppsspp"))
+        sync.sync(7, atStart = true)
+        assertEquals("this one's own", uploads.single().bytes.let { unzip(it) }[secondPath])
+        assertEquals(setOf(secondPath), newest().keys)
+    }
+
+    @Test
+    fun `a conflict never takes over the rest of another game's save folder`() = runBlocking {
+        val icon = "PSP/SAVEDATA/ABCD00001/ICON0.PNG"
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 8)))
+        write(save, "the other game's")
+        write(File(storage, "ppsspp/$icon"), "here")
+        romm.put(zip(icon to "there"))
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertTrue(rows.paths(7, "ppsspp").isEmpty())
+        assertNull(sync.conflictAt(7))
+        assertTrue((sync.status.value[7] as SaveStatus.Failed).reason.contains("Game 8"))
+        assertEquals("here", File(storage, "ppsspp/$icon").readText())
+        assertTrue(uploads.isEmpty())
+        assertTrue("nothing replaced, no copy kept", backups().isEmpty())
+    }
+
+    @Test
+    fun `a play that changed one file of a save folder is learned as the whole folder`() = runBlocking {
+        val keys = "PSP/SAVEDATA/ABCD00001/KEYS.BIN"
+        write(save, "before")
+        write(File(storage, "ppsspp/$keys"), "unchanged")
+        play(sync()) { write(save, "after") }
+        assertEquals(listOf(path, keys), rows.paths(7, "ppsspp"))
+    }
+
+    @Test
+    fun `a restore cut short has its files known for the game's already`() = runBlocking {
+        second.parentFile!!.mkdirs()
+        second.parentFile!!.setWritable(false)
+        romm.put(zip(path to "new", secondPath to "new"))
+        sync().sync(7, atStart = true)
+        assertEquals("the case: only the first came", listOf(true, false), listOf(save, second).map { it.isFile })
+        assertEquals(listOf(path, secondPath), rows.paths(7, "ppsspp"))
+    }
+
+    @Test
+    fun `a save that can't be backed up is never written over`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        write(save, "the only copy")
+        romm.put(zip(path to "the only copy"), synced = true)
+        romm.put(zip(path to "newer"))
+        // No folder can be made where a file is.
+        write(File(storage, "Genkan/save-backups"), "")
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertEquals("the only copy", save.readText())
+        assertTrue("${sync.status.value[7]}", sync.status.value[7] is SaveStatus.Failed)
+        assertEquals("tried again later", 1, SyncLedger(File(context.filesDir, SyncLedger.FILE)).pending().size)
+    }
+
+    @Test
+    fun `a launch that came to nothing claims nothing that changes later`() = runBlocking {
+        val sync = sync()
+        sync.beforeLaunch(7, platform)
+        sync.notPlayed(7)
+        write(save, "another game's, started outside Genkan")
+        sync.beforeLaunch(7, platform)
+        assertTrue(rows.paths(7, "ppsspp").isEmpty())
+    }
+
+    @Test
+    fun `a session too short to be a play claims nothing that changes later`() = runBlocking {
+        val sync = sync()
+        sync.start()
+        withTimeout(5_000) { while (dropped.subscriptionCount.value == 0) delay(10) }
+        sync.beforeLaunch(7, platform)
+        val note = File(context.filesDir, "${SnapshotStore.FOLDER}/7.txt")
+        assertTrue(note.isFile)
+        dropped.emit(7)
+        withTimeout(5_000) { while (note.isFile) delay(10) }
+        write(save, "another game's, started outside Genkan")
+        sync.beforeLaunch(7, platform)
+        assertTrue(rows.paths(7, "ppsspp").isEmpty())
+    }
+
+    @Test
+    fun `started without its save, it's a question in that player's folder and not in the other's`() = runBlocking {
+        // Away at the start in the built-in player, which has none of it.
+        platform = "ngc"
+        builtIn = true
+        rows.claim(listOf(SaveFileEntity("dolphin", gci, 7)))
+        val ledger = SyncLedger(File(context.filesDir, SyncLedger.FILE))
+        val sync = sync()
+        sync.beforeLaunch(7, platform)
+        sync.notPlayed(7)
+        assertTrue(ledger.startedWithout(7, user.path))
+        assertFalse(ledger.startedWithout(7, File(storage, "Android/data/org.dolphinemu.dolphinemu/files").path))
+        // In step there: no question is left.
+        romm.put(zip(gci to "the save"), synced = true)
+        sync.sync(7, atStart = true)
+        assertFalse(ledger.startedWithout(7, user.path))
+        write(File(user, gci), "the save, played on")
+        sync.sync(7, atStart = false)
+        assertNull(sync.conflictAt(7))
+        assertEquals(mapOf(gci to "the save, played on"), newest())
+    }
+
+    @Test
+    fun `a file of a game no longer in the library is nobody's`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 99)))
+        write(save, "here")
+        romm.put(zip(path to "there"))
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertNotNull("${sync.status.value[7]}", sync.conflictAt(7))
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = true))
+        assertEquals(mapOf(path to "here"), newest())
+        assertEquals(7L, rows.owner("ppsspp", path))
+    }
+
+    private fun learnedSave(text: String) = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        write(save, text)
+        romm.put(zip(path to text), synced = true)
+        romm.put(zip(path to "other device"))
+    }
+
+    @Test
+    fun `a game left open in the player keeps its save until it's closed, then gets RomM's at the next start`() = runBlocking {
+        learnedSave("start")
+        running.value = mockk(relaxed = true) { every { romId } returns 7 }
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertEquals("start", save.readText())
+        assertTrue((sync.status.value[7] as SaveStatus.Synced).what.contains("at the next start"))
+        assertEquals(0, sync.counts.value.waiting)
+        running.value = null
+        sync.sync(7, atStart = false)
+        assertEquals("closed, but not starting", "start", save.readText())
+        sync.sync(7, atStart = true)
+        assertEquals("other device", save.readText())
+        assertEquals(listOf("start"), backups())
+    }
+
+    @Test
+    fun `a play in an emulator app is never synced under when the network comes back`() = runBlocking {
+        learnedSave("start")
+        SyncLedger(File(context.filesDir, SyncLedger.FILE)).markPending(7, waiting = true)
+        playing = 7
+        val sync = sync()
+        sync.retryPending()
+        assertTrue(asked.isEmpty())
+        assertEquals("start", save.readText())
+        playing = null
+        sync.retryPending()
+        assertEquals("a retry never writes into the folder", "start", save.readText())
+        assertTrue(asked.isNotEmpty())
+        sync.sync(7, atStart = true)
+        assertEquals("other device", save.readText())
+    }
+
+    @Test
+    fun `an answer that comes after the game began to start waits`() = runBlocking {
+        learnedSave("start")
+        val sync = sync()
+        sync.gameStarting(7)
+        sync.sync(7, atStart = true)
+        assertEquals("start", save.readText())
+        sync.gameStarted(7)
+        sync.sync(7, atStart = true)
+        assertEquals("other device", save.readText())
+    }
+
+    @Test
+    fun `a game that starts while RomM's save is on its way down keeps its own`() = runBlocking {
+        learnedSave("start")
+        val sync = sync()
+        romm.duringDownload = { runBlocking { sync.gameStarting(7) } }
+        sync.sync(7, atStart = true)
+        assertEquals("start", save.readText())
+        assertTrue((sync.status.value[7] as SaveStatus.Synced).what.contains("at the next start"))
+    }
+
+    @Test
+    fun `an open game's own save still goes up`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        romm.put(zip(path to "before"), synced = true)
+        write(save, "start")
+        playing = 7
+        sync().sync(7, atStart = true)
+        assertEquals(SaveSync.SLOT, uploads.single().slot)
+    }
+
+    @Test
+    fun `RomM's save chosen under an open game asks to close it first`() = runBlocking {
+        learnedSave("start")
+        write(save, "here")
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        playing = 7
+        assertEquals(SaveSync.Settled.GAME_OPEN, sync.resolve(7, keepDevice = false))
+        assertEquals("here", save.readText())
+        assertNotNull(sync.conflictAt(7))
+    }
+
+    /** A start of the game while RomM can't be reached: noted, its sync failed, its game running. */
+    private suspend fun startOffline(sync: SaveSync) {
+        signedIn = false
+        sync.beforeLaunch(7, platform)
+        sync.sync(7, atStart = true)
+        SyncLedger(File(context.filesDir, SyncLedger.FILE)).markPending(7, waiting = true)
+        signedIn = true
+    }
+
+    @Test
+    fun `the network back in the middle of a play brings nothing down, and the blank save is a question`() = runBlocking {
+        platform = "ngc"
+        builtIn = true
+        rows.claim(listOf(SaveFileEntity("dolphin", gci, 7)))
+        romm.put(zip(gci to "the save"), synced = true)
+        val sync = sync()
+        startOffline(sync)
+        sync.retryPending()
+        assertFalse(File(user, gci).exists())
+        write(File(user, gci), "blank, from the running game")
+        sync.sync(7, atStart = false)
+        assertEquals(mapOf(gci to "the save"), newest())
+        assertNotNull(sync.conflictAt(7))
+    }
+
+    @Test
+    fun `the same for the built-in player's own battery save, had by this device before`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val srm = File(storage, "Genkan/saves/pcsx_rearmed/Game.srm")
+        romm.put("the save".toByteArray(), "Game.srm", synced = true)
+        val sync = sync()
+        startOffline(sync)
+        sync.retryPending()
+        assertFalse(srm.exists())
+        write(srm, "blank, from the running game")
+        sync.sync(7, atStart = false)
+        assertEquals("the save", romm.newest()!!.bytes.decodeToString())
+        assertNotNull(sync.conflictAt(7))
+    }
+
+    @Test
+    fun `an older save played on from an offline start never replaces another device's newer one`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        write(save, "v1")
+        val sync = sync()
+        sync.sync(7, atStart = false)
+        romm.put(zip(path to "v2"))
+        startOffline(sync)
+        sync.retryPending()
+        assertEquals("v1", save.readText())
+        write(save, "v1, played on")
+        sync.sync(7, atStart = false)
+        assertEquals(mapOf(path to "v2"), newest())
+        assertNotNull(sync.conflictAt(7))
+    }
+
+    @Test
+    fun `a save made while the one before was still going up is never replaced by it`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        write(save, "play 1")
+        romm.during = { write(save, "play 2") }
+        val sync = sync()
+        sync.sync(7, atStart = false)
+        assertEquals(mapOf(path to "play 1"), newest())
+        sync.sync(7, atStart = true)
+        assertEquals("play 2", save.readText())
+        assertNotNull(sync.conflictAt(7))
+    }
+
+    @Test
+    fun `RomM's save with an older time than the one here is a question, though the one here was in step`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        write(save, "v1")
+        romm.put(zip(path to "v1"), synced = true)
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        romm.put(zip(path to "v2"))
+        save.setLastModified(System.currentTimeMillis() + 86_400_000)
+        sync.sync(7, atStart = true)
+        assertEquals("v1", save.readText())
+        assertNotNull(sync.conflictAt(7))
+    }
+
+    @Test
+    fun `a save that changes while RomM's is on its way down is never replaced by it`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        write(save, "v1")
+        romm.put(zip(path to "v1"), synced = true)
+        romm.put(zip(path to "v2"))
+        romm.duringDownload = { write(save, "just made") }
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertEquals("just made", save.readText())
+        sync.sync(7, atStart = true)
+        assertEquals("just made", save.readText())
+        assertNotNull(sync.conflictAt(7))
+    }
+
+    @Test
+    fun `a backup put back by hand with its old date is never replaced unasked`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        write(save, "the backup")
+        val sync = sync()
+        sync.sync(7, atStart = false)
+        val old = save.lastModified()
+        write(save, "now")
+        sync.sync(7, atStart = false)
+        write(save, "the backup")
+        save.setLastModified(old)
+        sync.sync(7, atStart = true)
+        assertEquals("the backup", save.readText())
+        assertNotNull(sync.conflictAt(7))
+        assertTrue(sync.resolve(7, keepDevice = true) == SaveSync.Settled.DONE)
+        assertEquals(mapOf(path to "the backup"), newest())
+    }
+
+    @Test
+    fun `an older copy in the other player's folder, played on offline, is a question`() = runBlocking {
+        val v1 = playedInBoth()
+        val sync = sync()
+        startOffline(sync)
+        write(v1, "v1, played on")
+        sync.sync(7, atStart = false)
+        assertEquals(mapOf(gci to "v2"), newest())
+        assertNotNull(sync.conflictAt(7))
+    }
+
+    /** As [playedInBoth], but by an earlier version, which noted nothing. */
+    private suspend fun fromAnEarlierVersion(): File = playedInBoth().also { File(context.filesDir, SyncLedger.FILE).delete() }
+
+    @Test
+    fun `an older copy from before Genkan kept note, played on offline, is a question`() = runBlocking {
+        val v1 = fromAnEarlierVersion()
+        val sync = sync()
+        startOffline(sync)
+        write(v1, "v1, played on")
+        sync.sync(7, atStart = false)
+        assertEquals(mapOf(gci to "v2"), newest())
+        assertNotNull(sync.conflictAt(7))
+    }
+
+    @Test
+    fun `a copy RomM never had, where only the other player was ever in step, is a question when played on`() = runBlocking {
+        platform = "ngc"
+        rows.claim(listOf(SaveFileEntity("dolphin", gci, 7)))
+        romm.put(zip(gci to "v2"), synced = true)
+        SyncLedger(File(context.filesDir, SyncLedger.FILE))
+            .setInStep(7, File(storage, "Android/data/org.dolphinemu.dolphinemu/files").path, SyncLedger.InStep("v2", "v2"))
+        // The built-in player's, from before any of it was noted or sent.
+        builtIn = true
+        write(File(user, gci), "its own")
+        val sync = sync()
+        startOffline(sync)
+        write(File(user, gci), "its own, played on")
+        sync.sync(7, atStart = false)
+        assertEquals(mapOf(gci to "v2"), newest())
+        assertNotNull(sync.conflictAt(7))
+    }
+
+    @Test
+    fun `an older copy from before Genkan kept note gives way to RomM's, as RomM has it too`() = runBlocking {
+        val v1 = fromAnEarlierVersion()
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertEquals("v2", v1.readText())
+        assertNull(sync.conflictAt(7))
+    }
+
+    @Test
+    fun `an ordinary game's play from before Genkan kept note goes up, with no question`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        write(save, "in step")
+        romm.put(zip(path to "in step"), synced = true)
+        val sync = sync()
+        startOffline(sync)
+        write(save, "played on")
+        sync.sync(7, atStart = false)
+        assertNull(sync.conflictAt(7))
+        assertEquals(mapOf(path to "played on"), newest())
+    }
+
+    @Test
+    fun `left with Home before its first save, the blank it makes later is still a question`() = runBlocking {
+        platform = "ngc"
+        builtIn = true
+        rows.claim(listOf(SaveFileEntity("dolphin", gci, 7)))
+        romm.put(zip(gci to "the save"), synced = true)
+        val sync = sync()
+        sync.start()
+        withTimeout(5_000) { while (ended.subscriptionCount.value == 0) delay(10) }
+        startOffline(sync)
+        // Home: the play ends for Genkan, with nothing made yet.
+        val note = File(context.filesDir, "${SnapshotStore.FOLDER}/7.txt")
+        ended.emit(SessionTracker.Ended(7, context.packageName))
+        withTimeout(5_000) { while (note.isFile) delay(10) }
+        // Back through recents, it saves.
+        write(File(user, gci), "blank")
+        sync.sync(7, atStart = false)
+        assertEquals(mapOf(gci to "the save"), newest())
+        assertNotNull(sync.conflictAt(7))
+    }
+
+    @Test
+    fun `a file another game had, gone from the device, stops nothing`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 8)))
+        romm.put(zip(path to "this game's"))
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertEquals("this game's", save.readText())
+        assertEquals(7L, rows.owner("ppsspp", path))
+    }
+
+    @Test
+    fun `a save RomM couldn't be told of is a failed sync, tried again`() = runBlocking {
+        romm.put(zip(path to "the save"))
+        romm.loseConfirm = true
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertEquals("the save", save.readText())
+        assertTrue("${sync.status.value[7]}", sync.status.value[7] is SaveStatus.Failed)
+        assertEquals(1, sync.counts.value.waiting)
+        sync.retryPending()
+        assertEquals(0, sync.counts.value.waiting)
+        write(save, "played on")
+        sync.sync(7, atStart = false)
+        assertEquals(mapOf(path to "played on"), newest())
+    }
+
+    @Test
+    fun `a Wii save whose copy in RomM still has Dolphin's own files is in step, with no question`() = runBlocking {
+        wii()
+        rows.claim(listOf(SaveFileEntity("dolphin", wiiSave, 7)))
+        write(File(user, wiiSave), "the save")
+        romm.put(zip(wiiSave to "the save", playRec to "old"), synced = true)
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        sync.sync(7, atStart = true)
+        assertNull(sync.conflictAt(7))
+        assertTrue(uploads.isEmpty())
+        assertTrue(backups().isEmpty())
+        // Played on, it goes up, without them.
+        write(File(user, wiiSave), "played on")
+        sync.sync(7, atStart = false)
+        assertEquals(mapOf(wiiSave to "played on"), newest())
+    }
+
+    @Test
+    fun `another device's archived save never stands in the way of this one's`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        romm.put(zip(path to "there"))
+        write(save, "here")
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        // The other device is in conflict over the game too, and its save has the same name.
+        romm.archivedElsewhere("Game.zip", zip(path to "the other's"))
+        romm.archivedElsewhere("DATA.BIN", zip(path to "the other's"))
+        write(save, "here, played on")
+        sync.sync(7, atStart = false)
+        assertTrue("${sync.status.value[7]}", sync.status.value[7] is SaveStatus.Conflict)
+        assertEquals(0, sync.counts.value.waiting)
+        val archived = romm.archive().values.map { unzip(it).values.single() }
+        assertEquals(setOf("here", "here, played on", "the other's"), archived.toSet())
+        assertTrue("${romm.archive().keys}", romm.archive().keys.count { it.matches(Regex("Game-\\d{8}-\\d{6}-[0-9a-f]{8}\\.zip")) } == 2)
+    }
+
+    @Test
+    fun `a conflict stays one to settle when archiving this device's save fails`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        romm.put(zip(path to "there"))
+        write(save, "here")
+        val sync = sync()
+        romm.refuseArchive = true
+        repeat(2) {
+            sync.sync(7, atStart = true)
+            assertTrue("${sync.status.value[7]}", sync.status.value[7] is SaveStatus.Conflict)
+            assertEquals("tried again later", 1, sync.counts.value.waiting)
+        }
+        romm.refuseArchive = false
+        sync.retryPending()
+        assertEquals(0, sync.counts.value.waiting)
+        assertEquals(listOf("here"), romm.archive().values.map { unzip(it).values.single() })
+        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = true))
+        assertEquals(mapOf(path to "here"), newest())
+    }
+
+    @Test
+    fun `an old copy RomM no longer keeps, first played on offline, is a question`() = runBlocking {
+        platform = "ngc"
+        builtIn = true
+        rows.claim(listOf(SaveFileEntity("dolphin", gci, 7)))
+        write(File(user, gci), "from long ago")
+        // Played in the emulator's app since, by a version that noted nothing.
+        romm.put(zip(gci to "the newest"), synced = true)
+        val sync = sync()
+        startOffline(sync)
+        write(File(user, gci), "from long ago, played on")
+        sync.sync(7, atStart = false)
+        assertEquals(mapOf(gci to "the newest"), newest())
+        assertNotNull(sync.conflictAt(7))
+    }
+
+    @Test
+    fun `an older version of RomM's is one by what it holds, though its file has a later date`() = runBlocking {
+        val v1 = fromAnEarlierVersion()
+        // As a file put there by a download, or copied back by hand, has the time of that.
+        write(v1, "v1")
+        val sync = sync()
+        startOffline(sync)
+        write(v1, "v1, played on")
+        sync.sync(7, atStart = false)
+        assertEquals(mapOf(gci to "v2"), newest())
+        assertNotNull(sync.conflictAt(7))
+    }
+
+    @Test
+    fun `a save not sent yet, newer than RomM's and played on offline, goes up with no question`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        romm.put(zip(path to "sent"), synced = true)
+        write(save, "played, not sent")
+        val sync = sync()
+        startOffline(sync)
+        write(save, "played on")
+        sync.sync(7, atStart = false)
+        assertNull(sync.conflictAt(7))
+        assertEquals(mapOf(path to "played on"), newest())
+    }
+
+    @Test
+    fun `a first offline play goes up though RomM's copy still has Dolphin's own files`() = runBlocking {
+        wii()
+        rows.claim(listOf(SaveFileEntity("dolphin", wiiSave, 7)))
+        write(File(user, wiiSave), "the save")
+        romm.put(zip(wiiSave to "the save", playRec to "old"), synced = true)
+        val sync = sync()
+        startOffline(sync)
+        write(File(user, wiiSave), "played on")
+        sync.sync(7, atStart = false)
+        assertNull(sync.conflictAt(7))
+        assertEquals(mapOf(wiiSave to "played on"), newest())
+    }
+
+    @Test
+    fun `a game set to its console's app syncs the app's save, not the built-in player's`() = runBlocking {
+        platform = "ngc"
+        builtIn = true
+        ownChoice = CoreCatalog.EXTERNAL
+        shizuku = mockk { coEvery { files() } returns app.genkan.privileged.FileService() }
+        val app = File(storage, "Android/data/org.dolphinemu.dolphinemu/files/$gci")
+        write(File(user, gci), "the built-in player's")
+        write(app, "before")
+        rows.claim(listOf(SaveFileEntity("dolphin", gci, 7)))
+        val sync = sync()
+        play(sync) { write(app, "played in the app") }
+        sync.sync(7, atStart = false)
+        assertEquals(mapOf(gci to "played in the app"), newest())
+        // And RomM's newer one comes down to the app's folder.
+        romm.put(zip(gci to "another device's"))
+        sync.sync(7, atStart = true)
+        assertEquals("another device's", app.readText())
+        assertEquals("the built-in player's", File(user, gci).readText())
+    }
+
+    @Test
+    fun `a game set to the built-in player on a console played by its app syncs the built-in save`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        CoreCatalog.choice = mapOf(platform to CoreCatalog.EXTERNAL)
+        ownChoice = "pcsx_rearmed"
+        write(File(storage, "Genkan/saves/pcsx_rearmed/Game.srm"), "the game's")
+        sync().sync(7, atStart = false)
+        assertEquals("the game's", romm.newest()?.bytes?.decodeToString())
+    }
+
+    private fun nameOf(part: MultipartBody.Part): String =
+        Regex("filename=\"([^\"]*)\"").find(part.headers!!["Content-Disposition"]!!)!!.groupValues[1]
+
+    private class FakeSaveFileDao : SaveFileDao {
+        private val rows = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, Long>()
+        override suspend fun paths(romId: Long, emulator: String) =
+            rows.filter { (key, rom) -> key.first == emulator && rom == romId }.keys.map { it.second }.sorted()
+        override suspend fun claim(files: List<SaveFileEntity>) = files.forEach { rows.putIfAbsent(it.emulator to it.path, it.romId) }
+        override suspend fun owner(emulator: String, path: String) = rows[emulator to path]
+        override suspend fun forget(romId: Long, emulator: String, paths: List<String>) = paths.forEach { rows.remove(emulator to it, romId) }
+    }
+
+    private fun zip(vararg files: Pair<String, String>): ByteArray = ByteArrayOutputStream().also { out ->
+        ZipOutputStream(out).use { zip -> files.forEach { (name, text) -> zip.putNextEntry(ZipEntry(name)); zip.write(text.toByteArray()); zip.closeEntry() } }
+    }.toByteArray()
+
+    private fun unzip(bytes: ByteArray): Map<String, String> = java.util.zip.ZipInputStream(bytes.inputStream()).use { zip ->
+        generateSequence { zip.nextEntry }.associate { it.name to zip.readBytes().decodeToString() }
+    }
+
+    private fun hashOf(bytes: ByteArray): String =
+        File.createTempFile("romm", null).let { file -> file.writeBytes(bytes); SaveHash.ofUpload(file).also { file.delete() } }
+
+    private fun bytesOf(part: MultipartBody.Part): ByteArray = Buffer().also { part.body.writeTo(it) }.readByteArray()
+}

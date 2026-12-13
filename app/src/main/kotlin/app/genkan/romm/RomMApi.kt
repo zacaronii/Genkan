@@ -126,6 +126,11 @@ interface RomMApi {
         @Path("id") saveId: Long,
         @Query("device_id") deviceId: String?,
         @Query("session_id") sessionId: Long?,
+        /**
+         * True (RomM's default) has RomM record the device as in step before it sends the first byte.
+         * Genkan says so itself once the save is in place ([confirmSaveDownloaded]).
+         */
+        @Query("optimistic") optimistic: Boolean = false,
     ): Response<ResponseBody>
 
     @POST("api/saves/{id}/downloaded")
