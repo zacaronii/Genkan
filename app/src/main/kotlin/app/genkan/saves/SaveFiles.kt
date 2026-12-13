@@ -37,7 +37,8 @@ interface SaveFileDao {
  * [bases] (relative to shared storage) that exists. [privileged] when that is another app's
  * Android/data, which only Shizuku can reach. Files named in [notSaves] (any case) sit there too
  * but are the emulator's own, never a game's, as is all under [notSaveFolders]. [saveFolders] are
- * the folders that hold one save each: their files are a save only together.
+ * the folders that hold one save each: their files are a save only together. [keepsPrivate] when no
+ * other app can read what it writes there, so its saves can't be synced.
  */
 data class WatchedEmulator(
     val emulator: String,
@@ -47,6 +48,7 @@ data class WatchedEmulator(
     val notSaves: Set<String> = emptySet(),
     val notSaveFolders: List<String> = emptyList(),
     val saveFolders: Regex? = null,
+    val keepsPrivate: Boolean = false,
 ) {
     /**
      * Whether [path] can be a game's save: not one of the emulator's own files, nor one an earlier
@@ -91,7 +93,9 @@ data class WatchedEmulator(
 
         /** By RomM platform: the emulator Genkan launches for it and where its saves are. */
         val BY_PLATFORM = mapOf(
-            "psx" to WatchedEmulator("duckstation", androidData("com.github.stenzek.duckstation"), listOf("memcards"), privileged = true),
+            // It writes its cards readable by itself only (mkstemp's 0600), out of even Shizuku's reach:
+            // what goes in never comes out again.
+            "psx" to WatchedEmulator("duckstation", androidData("com.github.stenzek.duckstation"), listOf("memcards"), privileged = true, keepsPrivate = true),
             "ngc" to WatchedEmulator("dolphin", androidData("org.dolphinemu.dolphinemu"), listOf("GC"), privileged = true, notSaves = DOLPHIN_OWN),
             "wii" to WatchedEmulator("dolphin", androidData("org.dolphinemu.dolphinemu"), listOf("Wii/title"), privileged = true, notSaves = DOLPHIN_OWN, notSaveFolders = WII_SYSTEM, saveFolders = WII_SAVE),
             // PPSSPP's memory stick: a folder chosen in PPSSPP, or PSP/ at the root of storage.

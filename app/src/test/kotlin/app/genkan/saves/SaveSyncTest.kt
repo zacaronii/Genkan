@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.genkan.core.BuiltInPlayer
 import app.genkan.core.CoreCatalog
+import app.genkan.core.CoreSaves
 import app.genkan.core.CoreGame
 import app.genkan.core.GamePlayers
 import app.genkan.core.NewerSave
@@ -2508,6 +2509,91 @@ class SaveSyncTest {
         assertTrue(backups().isEmpty())
         TestMode(context).off()
         assertEquals(NewerSave.COPIED, sync().newerThanResume(7, platform))
+    }
+
+    private val cards = File(storage, "Android/data/com.github.stenzek.duckstation/files/memcards")
+
+    @Test
+    fun `a PlayStation game in DuckStation isn't synced, and it says so`() = runBlocking {
+        platform = "psx"
+        shizuku = mockk { coEvery { files() } returns FileService() }
+        romm.put("the built-in player's card".toByteArray(), "Game.srm")
+        write(File(cards, "Another_1.mcd"), "another game's")
+        val sync = sync()
+        sync.beforeLaunch(7, platform)
+        sync.sync(7, atStart = true)
+        assertEquals(listOf("Another_1.mcd"), cards.list()!!.toList())
+        assertTrue(sync.status.value[7].toString(), (sync.status.value[7] as? SaveStatus.NotSynced)?.reason.orEmpty().contains("DuckStation"))
+        // Played there: its card is its own business, and RomM's stays the built-in player's.
+        write(File(cards, "Game_1.mcd"), "DuckStation's card")
+        sync.start()
+        withTimeout(5_000) { while (ended.subscriptionCount.value == 0) delay(10) }
+        ended.emit(SessionTracker.Ended(7, "com.github.stenzek.duckstation"))
+        delay(300)
+        sync.sync(7, atStart = false)
+        assertTrue(uploads.isEmpty())
+        assertTrue(rows.paths(7, "duckstation").isEmpty())
+        assertNull(sync.conflictAt(7))
+        assertEquals(0, sync.counts.value.waiting)
+        // Back in the built-in player, RomM's comes down as ever.
+        builtIn = true
+        sync.sync(7, atStart = true)
+        assertEquals("the built-in player's card", srm.readText())
+    }
+
+    @Test
+    fun `a question left over about DuckStation's cards goes, the built-in player's stays`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        ledger().setConflict(7, cards.parentFile!!.path, 1_000)
+        ledger().setConflict(8, cards.parentFile!!.path, 1_000)
+        ledger().setConflict(8, srm.path, 2_000)
+        // One from before the place was noted may be the built-in player's: it stays too.
+        File(context.filesDir, SyncLedger.FILE).apply { writeText(org.json.JSONObject(readText()).also { it.getJSONObject("conflicts").put("8", 3_000) }.toString()) }
+        val sync = sync()
+        sync.start()
+        withTimeout(5_000) { while (sync.counts.value.conflicts != 1) delay(10) }
+        assertNull(sync.conflictAt(7))
+        assertNull(sync.status.value[7])
+        assertEquals(setOf("8", "8|${srm.path}"), org.json.JSONObject(File(context.filesDir, SyncLedger.FILE).readText()).getJSONObject("conflicts").keys().asSequence().toSet())
+    }
+
+    @Test
+    fun `a zip never becomes the save of a player that keeps one file`() = runBlocking {
+        builtIn = true
+        for ((console, core) in listOf("psx" to "pcsx_rearmed", "sfam" to "snes9x")) for (name in listOf("Game.zip", "Game.srm")) {
+            clean()
+            romm.forgetAll()
+            platform = console
+            romName = if (console == "sfam") "Game.sfc" else null
+            rom.apply { parentFile!!.mkdirs() }.writeText("rom")
+            val file = CoreSaves.fileFor(console, CoreCatalog.forGame(console, null)!!, rom)
+            write(file, "v1")
+            val sync = sync()
+            sync.sync(7, atStart = false)
+            assertEquals("the case, $console $core", "v1", romm.newest()!!.bytes.decodeToString())
+            val theirs = zip("memcards/Game_1.mcd" to "DuckStation's card", "memcards/Game.srm" to "v1")
+            romm.put(theirs, name)
+            val what = "$console, named $name"
+            sync.sync(7, atStart = true)
+            assertEquals(what, "v1", file.readText())
+            assertTrue("$what: ${sync.status.value[7]}", sync.status.value[7] is SaveStatus.NotSynced)
+            assertEquals(what, 0, sync.counts.value.waiting)
+            // Played on here: a question, as RomM's newest isn't the one it began with.
+            sync.beforeLaunch(7, platform)
+            write(file, "v2")
+            sync.sync(7, atStart = false)
+            val asked = sync.status.value[7]
+            assertTrue("$what: $asked", asked is SaveStatus.Conflict)
+            // Only one place of a PlayStation game's counts, so no player is named.
+            if (console == "psx") assertNull((asked as SaveStatus.Conflict).player)
+            // Even chosen it can't be had; this device's can.
+            assertEquals(what, SaveSync.Settled.FAILED, sync.resolve(7, keepDevice = false))
+            assertEquals(what, "v2", file.readText())
+            assertNotNull(what, sync.conflictAt(7))
+            assertEquals(what, SaveSync.Settled.DONE, sync.resolve(7, keepDevice = true))
+            assertEquals(what, "v2", romm.newest()!!.bytes.decodeToString())
+        }
     }
 
     @Test
