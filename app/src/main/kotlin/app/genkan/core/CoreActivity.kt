@@ -118,6 +118,8 @@ class CoreActivity : ComponentActivity() {
     /** The Continue/Start question is up ([Resume]): the pad answers it, and leaving keeps nothing. */
     @Volatile private var resumeAsking = false
     private var resumeChoice = Resume.Choice.CONTINUE
+    /** The save this play started with is newer than where the game was left, and couldn't be copied aside. */
+    @Volatile private var resumeHeld = false
     /** The question as it's asked now. */
     private var resumeAsked: Resume.Question? = null
     /** When the game last came back to the front (uptime ms): a pause soon after has nothing new to keep. */
@@ -1109,6 +1111,7 @@ class CoreActivity : ComponentActivity() {
         }
         resumeAsking = true
         val newer = intent.getStringExtra(EXTRA_NEWER_SAVE)?.let { name -> NewerSave.entries.firstOrNull { it.name == name } }
+        resumeHeld = newer == NewerSave.NOT_COPIED
         askResume(Resume.Question(clock(savedAt), newer), picture)
         Log.i(TAG, "Resume offered: state from ${clock(savedAt)}" + (newer?.let { ", the save is newer ($it)" } ?: ""))
     }
@@ -1496,8 +1499,12 @@ class CoreActivity : ComponentActivity() {
             achievements = achievements?.takeIf { it.active }?.achievements(),
             hardcore = achievements?.takeIf { !it.softcoreOnly }?.hardcore,
             hardcoreRules = hardcoreRules(),
+            held = heldStates(),
         )
     }
+
+    /** The states a play started with a newer save that couldn't be copied doesn't load. */
+    private fun heldStates(): Set<Int> = if (resumeHeld) SaveStates.before(thisPlay = keptThisPlay) else emptySet()
 
     private fun menuRows() = PauseMenu.rows(menuPage, menuInfo, ::clock)
 
@@ -1685,6 +1692,7 @@ class CoreActivity : ComponentActivity() {
         if (!gameLoaded()) return
         // The last guard: every way to a load comes here.
         if (hardcoreRules()) return runOnUiThread { say("Loading a state is off in hardcore", NOTE_MS) }
+        if (slot in heldStates()) return runOnUiThread { say(PauseMenu.NOT_COPIED, NOTE_MS) }
         val name = slotName(slot)
         // Its header first: only a state this core can load goes on to be read.
         val note = when (val peeked = states.peek(slot)) {

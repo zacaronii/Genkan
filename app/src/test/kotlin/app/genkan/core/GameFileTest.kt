@@ -154,7 +154,7 @@ class GameFileTest {
     fun `removing a game removes only its unpacked files`() {
         GameFile.prepare(mgba, zip("a.zip", "a.gba" to bytes(64, 13)), cache, "7")
         GameFile.prepare(mgba, zip("b.zip", "b.gba" to bytes(64, 14)), cache, "70")
-        UnpackedGames(cache).forget(7)
+        UnpackedGames(cache).forget(UnpackedGames.Game(7, "Game.zip"))
         assertEquals(listOf("70"), cache.listFiles()!!.map { it.name.substringBefore('-') })
     }
 

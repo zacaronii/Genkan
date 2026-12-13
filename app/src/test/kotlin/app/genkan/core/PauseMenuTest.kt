@@ -49,6 +49,16 @@ class PauseMenuTest {
     }
 
     @Test
+    fun `where the game was left isn't loaded over a newer save that couldn't be copied, but this play's own is`() {
+        val saved = mapOf(1 to 1L, SaveStates.RESUME to 9L, SaveStates.RESUME_BEFORE to 8L, SaveStates.RESUME_BEFORE_THAT to 7L)
+        fun held(slots: Set<Int>) = PauseMenu.rows(PauseMenu.Page.LOAD, PauseMenu.Info(savedAt = saved, held = slots), clock).filter { it.detail == PauseMenu.NOT_COPIED }
+            .onEach { assertFalse(it.enabled) }.map { it.slot }
+        assertEquals(emptyList<Int>(), held(emptySet()))
+        assertEquals(listOf(SaveStates.RESUME, SaveStates.RESUME_BEFORE, SaveStates.RESUME_BEFORE_THAT), held(SaveStates.before(thisPlay = false)))
+        assertEquals(listOf(SaveStates.RESUME_BEFORE, SaveStates.RESUME_BEFORE_THAT), held(SaveStates.before(thisPlay = true)))
+    }
+
+    @Test
     fun `saving offers the four slots, each with when it was saved, and never the resume or before-load states`() {
         val rows = PauseMenu.rows(PauseMenu.Page.SAVE, PauseMenu.Info(savedAt = mapOf(2 to 5L, SaveStates.RESUME to 9L, SaveStates.BEFORE_LOAD to 7L)), clock)
         assertEquals((1..SaveStates.SLOTS).map { PauseMenu.Action.Save(it) } + PauseMenu.Action.Back, rows.map { it.action })

@@ -12,9 +12,11 @@ import app.genkan.romm.RomMUnauthorizedException
 import app.genkan.romm.describeFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -125,20 +127,23 @@ class DownloadQueue @Inject constructor(
             val row = dao.get(romId)
             if (row != null && row.state != DownloadState.INSTALLED) {
                 removeFiles(File(row.path), partsOnly = false)
-                unpacked.forget(romId)
+                unpacked.forget(unpackedOf(row))
                 dao.delete(romId)
             }
         }
     }
 
-    /** Deletes an installed game's files and forgets it. */
-    fun delete(romId: Long) = scope.launch {
-        val row = dao.get(romId) ?: return@launch
+    /** Deletes an installed game's files and forgets it. Answers whether where it was left stayed here ([UnpackedGames.forget]). */
+    fun delete(romId: Long): Deferred<Boolean> = scope.async {
+        val row = dao.get(romId) ?: return@async false
         removeFiles(File(row.path), partsOnly = false)
         // The built-in player's unpacked copy of it, if it made one.
-        unpacked.forget(romId)
+        val stayed = unpacked.forget(unpackedOf(row))
         noted { dao.delete(romId) }
+        stayed
     }
+
+    private fun unpackedOf(row: DownloadEntity) = UnpackedGames.Game(row.romId, File(row.path).name)
 
     /** Whether anything is queued or running that can be taken up. */
     suspend fun hasWork(): Boolean = !stuck && dao.next() != null
@@ -212,6 +217,8 @@ class DownloadQueue @Inject constructor(
                 finished += size
             }
             dao.progress(row.romId, total, total)
+            // Before it can be started.
+            unpacked.bringBack(unpackedOf(row))
             dao.setState(row.romId, DownloadState.INSTALLED)
             Log.i(TAG, "Installed ${row.name} at ${row.path}")
         } catch (e: CancellationException) {

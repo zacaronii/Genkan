@@ -28,7 +28,12 @@ put there would never come back out, so PlayStation games played in DuckStation 
 and the status says so. RomM has the built-in player's.
 
 A player that keeps a game's save in one file is never given a zip, whatever RomM has. The save here
-stays, and the status says it's another player's.
+stays, and the status says it's another player's, at a play's end as well: it never comes down by
+itself. A zip already in that file's place, put there by an earlier version, counts as no save here.
+In a conflict with no save here that this player can read, only RomM's can be kept.
+
+The status is about the save of what plays the game. Once something else is chosen to play it there
+is none until the next sync, but for a conflict, which stays.
 
 ## Which start a play goes by
 
@@ -121,15 +126,25 @@ stays there until the next start.
 
 A state known to be from before the save here isn't sent as the game's own, as another device would
 take it for a newer one. It goes up beside RomM's as `resume-before-save-<time>`, the same file each
-time, and no device takes it by itself. Once the game is left with its save again, its state is the
+time, and no device takes it by itself. One from before another save than the last such state gets a
+file of its own. Once the game is left with its save again, its state is the
 game's own again, and that file stays in RomM as it is.
 
 There's no question in any other case, nor where the saves aren't synced (3DS, PS2). The pause menu's
-"Where you left off" doesn't ask.
+"Where you left off" doesn't ask. Where the copy couldn't be made, the menu doesn't load the states
+from before this play either.
+
+A state that comes down goes with RomM's newest save, which in a conflict isn't the one here: it's
+asked about until RomM's save is taken.
 
 Whether RomM's state changed since the last sync goes by its time, id and size. RomM's answer to an
 upload has the time to the millisecond and its list to the second, so less than a second apart is the
 same time; a state replaced within that second shows by its id or its size.
+
+## Test plays
+
+What's noted of test plays is kept apart from the real games, and dropped with their scratch saves
+once test mode is switched off.
 
 ## Known limits
 
@@ -159,11 +174,20 @@ Nothing here says that state is the older one, so a device that takes it goes on
 question. The same goes for a state sent while that device's save is in conflict. Saving in the game
 then replaces the newer save, with no copy on that device; it's among the slot's older versions in RomM.
 
+**A needless question after "Keep this device's".** The state of that play went up during the
+conflict, before its save did. RomM's times then say it's from before the save, so another device
+that takes both is asked though they belong together. Nothing is lost by either answer.
+
 ## Deleting
 
 A save deleted in RomM is never deleted here. One deleted only here comes down again at the next
 start, as it may just be with the game's other player: delete it in RomM too.
 
 Deleting a download deletes its save states here. But where the game was left last stays on the device
-if it isn't the game's own state in RomM: never sent, or only kept beside it. It's there again once
-the game is downloaded again.
+if it isn't the game's own state in RomM: never sent, or only kept beside it. The message after the
+delete says so. On a console whose states aren't synced one always stays. It takes space until then.
+
+It's there again once the same game is downloaded again: the same id and exactly the same file name.
+Another game under that id, as another RomM can have, doesn't get it; the state stays where it is,
+for its own game. RomM's address isn't compared: one RomM can be reached at several, and another
+with the same id and file name would have the same game.
