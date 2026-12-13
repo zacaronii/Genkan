@@ -118,6 +118,7 @@ class SaveSync @Inject constructor(
         scope.launch { sessions.dropped.collect { notPlayed(it) } }
         // A conflict waits for the player's choice across restarts: shown again on its details.
         scope.launch {
+            ledger.conflicts().filterKeys { it > 0 }.keys.forEach { forgetPrivate(it) }
             ledger.conflicts().filterKeys { it > 0 }.keys.forEach { romId -> conflictOf(romId, SyncScope(test = false))?.let { report(romId, it) } }
             refreshCounts()
         }
@@ -552,13 +553,22 @@ class SaveSync @Inject constructor(
     /** Where [rom]'s save is when [core] runs it ([SaveIo.place]), whether it can be reached or not; null when it can't be told. */
     private fun placeOf(platformSlug: String, rom: File, core: CoreDef?): String? =
         core?.let { CoreSaves.ownTarget(platformSlug, it, rom, File(storage)) }?.path?.path
-            ?: watchedOf(core, platformSlug)?.let(::filesDir)
+            ?: watchedOf(core, platformSlug)?.let { if (it.keepsPrivate) return null else filesDir(it) }
             ?: locator.locate(platformSlug, rom)?.path?.path
 
     /** The places [rom]'s save can be in, first that of the player that runs it, and whose each is: nobody's in particular where there's one. */
     private fun placesOf(platformSlug: String, rom: File, runs: CoreDef?): List<Triple<String, CoreDef?, SavePlayer?>> {
         val places = playersOf(platformSlug, runs).mapNotNull { core -> placeOf(platformSlug, rom, core)?.let { it to core } }.distinctBy { it.first }
         return places.map { (place, core) -> Triple(place, core, if (places.size < 2) null else playerNamed(platformSlug, rom, core)) }
+    }
+
+    /**
+     * Drops [romId]'s conflict about a save its app keeps private ([WatchedEmulator.keepsPrivate]),
+     * from before such saves were left alone: there's nothing to settle it with.
+     */
+    private suspend fun forgetPrivate(romId: Long) {
+        val watched = library.game(romId)?.let { WatchedEmulator.BY_PLATFORM[it.platformSlug] }?.takeIf { it.keepsPrivate } ?: return
+        ledger.forgetConflict(romId, filesDir(watched))
     }
 
     private fun playerNamed(platformSlug: String, rom: File, core: CoreDef?): SavePlayer {
@@ -619,6 +629,7 @@ class SaveSync @Inject constructor(
         if (own != null) return DirectIo(if (scope.test) scratchTarget(romId, own, rom) else own)
         if (scope.test) return null
         val watched = watchedOf(core, platformSlug) ?: return locator.locate(platformSlug, rom)?.let(::DirectIo)
+        if (watched.keepsPrivate) throw NotSynced("${playerNamed(platformSlug, rom, core).name} keeps its saves where other apps can't read them; the built-in player's are synced")
         val files = filesFor(watched) ?: throw Unreachable("Shizuku isn't running, so ${watched.emulator} saves can't be reached")
         return WatchedIo(romId, watched, files, saveFiles.paths(romId, watched.emulator), rom.nameWithoutExtension)
     }
@@ -755,11 +766,12 @@ class SaveSync @Inject constructor(
     /**
      * The shared save folders of the player that runs [romId], a game of [platformSlug]: the built-in
      * player's own when it keeps them in a folder of its own, none when it keeps one file per game,
-     * else the emulator app's (which the built-in PPSSPP shares).
+     * else the emulator app's (which the built-in PPSSPP shares), unless that keeps them private.
      */
     private suspend fun watchedFor(romId: Long, platformSlug: String): WatchedEmulator? =
-        watchedOf(builtInFor(romId, platformSlug, romOf(romId)), platformSlug)
+        watchedOf(builtInFor(romId, platformSlug, romOf(romId)), platformSlug)?.takeUnless { it.keepsPrivate }
 
+    /** The shared save folders of [core], or of [platformSlug]'s app without one, reachable or not. */
     private fun watchedOf(core: CoreDef?, platformSlug: String): WatchedEmulator? {
         if (core != null) {
             WatchedEmulator.BUILT_IN[platformSlug]?.let { return it }
@@ -865,7 +877,7 @@ class SaveSync @Inject constructor(
         var done = 0
         var failed = 0
         var waits: StillOpen? = null
-        var anothers: NotSynced? = null
+        var notSynced: NotSynced? = null
         var status: SaveStatus = SaveStatus.Synced(System.currentTimeMillis(), "up to date")
         // A conflict waits for the player's choice: until then neither side replaces the other,
         // whatever the times say. Settled by itself only when both hold the same save.
@@ -936,7 +948,7 @@ class SaveSync @Inject constructor(
                 local != null && theirs != null && inStep == SyncLedger.InStep(local.hash, theirs) -> true
                 // Another game's, left in the file they share: this one has saved nothing there yet.
                 op.saveId == null && local != null && ledger.leftByAnother(ledgerId, io.place) == local.hash -> {
-                    anothers = NotSynced("its save file still holds the save of another game with the same file name; this game's goes up once it has saved")
+                    notSynced = NotSynced("its save file still holds the save of another game with the same file name; this game's goes up once it has saved")
                     true
                 }
                 op.action == "conflict" && !playedOn -> local != null && ask(local, op, "both sides changed")
@@ -973,6 +985,9 @@ class SaveSync @Inject constructor(
                 } catch (e: StillOpen) {
                     waits = e
                     false
+                } catch (e: NotSynced) {
+                    notSynced = e
+                    true
                 } catch (e: Occupied) {
                     // A save RomM wasn't told of, as Genkan didn't know it for this game's: it does now.
                     Log.i(TAG, "Rom $romId: ${e.message}; kept both")
@@ -989,7 +1004,7 @@ class SaveSync @Inject constructor(
         local?.discard()
         api.completeSync(negotiated.sessionId, RomMSyncCompletePayload(done, failed))
         waits?.let { throw it }
-        anothers?.let { throw it }
+        notSynced?.let { throw it }
         if (failed > 0) error("$failed step(s) failed")
         reportSynced(romId, scope, status)
     }
@@ -1081,6 +1096,11 @@ class SaveSync @Inject constructor(
         val incoming = File(context.cacheDir, "save-$saveId.part")
         body.byteStream().use { input -> incoming.outputStream().use { input.copyTo(it) } }
         try {
+            // A zip there would be a save the player can't read, whoever sent it.
+            if (io.oneFile && (op.fileName.endsWith(".zip", ignoreCase = true) || SaveHash.isZip(incoming))) {
+                Log.w(TAG, "Save $saveId (${op.fileName}) is a zip: not put in place of ${io.name}")
+                throw NotSynced("RomM's newest save is another player's, which this one can't read")
+            }
             val hash = SaveHash.ofUpload(incoming)
             // RomM is told in the same breath: only then may what's played on it replace RomM's.
             withContext(NonCancellable) {
@@ -1156,6 +1176,8 @@ class SaveSync @Inject constructor(
         val place: String
         /** Whether [place] is one file or folder named after the game, so that only its name makes it this one's. */
         val ownFile: Boolean get() = false
+        /** Whether its player reads the save from one plain file, never from a zip of several. */
+        val oneFile: Boolean get() = false
         /** Whether there's a save of the game's here. */
         fun present(): Boolean
         fun read(): LocalSave?
@@ -1197,6 +1219,7 @@ class SaveSync @Inject constructor(
         override val emulator = target.emulator
         override val place: String = target.path.path
         override val ownFile = true
+        override val oneFile = !target.folder
         override fun present() = if (target.folder) target.path.walkTopDown().any { it.isFile } else target.path.isFile
         override fun read() = LocalSave.read(target, context.cacheDir)
         // One file or folder of the player's own, copied in one go.
@@ -1270,10 +1293,9 @@ class SaveSync @Inject constructor(
             if (present.isEmpty()) return null
             val stage = staging("out")
             present.forEach {
-                // DuckStation writes its cards private to itself (mkstemp), out of even Shizuku's reach.
                 if (!files.copy("$base/$it", File(stage, it).path)) {
                     stage.deleteRecursively()
-                    error(if (watched.emulator == "duckstation") "DuckStation keeps its memory cards private; they can't be synced" else "couldn't read $it")
+                    error("couldn't read $it")
                 }
             }
             single?.let {

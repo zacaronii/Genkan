@@ -54,7 +54,7 @@ object SaveHash {
             .sortedBy { it.first }
             .toList()
 
-    private fun isZip(file: File): Boolean = file.inputStream().use { input ->
+    fun isZip(file: File): Boolean = file.inputStream().use { input ->
         val head = ByteArray(4)
         input.read(head) == 4 && head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte() && head[2] == 3.toByte() && head[3] == 4.toByte()
     }

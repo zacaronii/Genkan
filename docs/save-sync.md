@@ -23,6 +23,13 @@ The built-in player keeps 3DS saves as folders in Azahar's own data, and all PS2
 card, which Genkan can't sync yet: nothing goes either way, and the status says so, as a plain fact
 and not as a failure. The resume state still syncs.
 
+DuckStation writes its memory cards so that only it can read them, also where Shizuku helps. A save
+put there would never come back out, so PlayStation games played in DuckStation aren't synced either,
+and the status says so. RomM has the built-in player's.
+
+A player that keeps a game's save in one file is never given a zip, whatever RomM has. The save here
+stays, and the status says it's another player's.
+
 ## When RomM's save may come down
 
 1. Only in the launch's own sync, just before the game starts, or when the player picks RomM's save

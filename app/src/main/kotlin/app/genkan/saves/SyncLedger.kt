@@ -87,6 +87,12 @@ class SyncLedger(private val file: File) {
         if (at == null) it.optJSONObject(ARCHIVED)?.remove(key(romId, place))
     }
 
+    /** Drops what is kept of [romId]'s conflict at [place] alone: one from before the place was noted may be about another. */
+    @Synchronized fun forgetConflict(romId: Long, place: String) {
+        if (read().optJSONObject(CONFLICTS)?.has(key(romId, place)) != true) return
+        edit { all -> for (kept in listOf(CONFLICTS, CONFLICT_SAVES, ARCHIVED)) all.optJSONObject(kept)?.remove(key(romId, place)) }
+    }
+
     /** What the save in one player's folder ([mine]) and RomM's newest ([romm]) were when last in step: their hashes. */
     data class InStep(val mine: String, val romm: String)
 

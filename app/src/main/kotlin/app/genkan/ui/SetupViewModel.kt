@@ -163,7 +163,7 @@ class SetupViewModel @Inject constructor(
     }
 
     private val _shizuku = MutableStateFlow(privileged.state())
-    /** Whether DuckStation's and Dolphin's saves (in their own Android/data) can be synced. */
+    /** Whether Dolphin's saves (in its own Android/data) can be synced, and DuckStation be given its BIOS. */
     val shizuku: StateFlow<Privileged.State> = _shizuku.asStateFlow()
 
     /** What Storage holds (the manuals, the art), in bytes; null until measured. */

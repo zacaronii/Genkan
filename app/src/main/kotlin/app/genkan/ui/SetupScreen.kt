@@ -518,10 +518,10 @@ private fun explanation(row: SettingsRow, state: SetupState): String = when (row
         }
         SetupAction.SIGN_OUT -> "Forget the RomM account on this device"
         SetupAction.SHIZUKU -> when (state.shizuku) {
-            Privileged.State.READY -> "Syncs DuckStation and Dolphin saves"
+            Privileged.State.READY -> "Syncs Dolphin saves"
             Privileged.State.NOT_ALLOWED -> "Running: press to allow Genkan"
-            Privileged.State.STOPPED -> "Start it to sync DuckStation and Dolphin saves"
-            Privileged.State.MISSING -> "Install it to sync DuckStation and Dolphin saves"
+            Privileged.State.STOPPED -> "Start it to sync Dolphin saves"
+            Privileged.State.MISSING -> "Install it to sync Dolphin saves"
         }
         SetupAction.USAGE_ACCESS -> if (state.usageAccess) {
             "Only time in the game counts"

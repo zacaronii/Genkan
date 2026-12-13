@@ -59,8 +59,8 @@ object SettingsHelp {
 
     private val buttons = mapOf(
         SetupAction.SHIZUKU to
-            "DuckStation and Dolphin keep their saves in their own app folders, which other apps can't open. Shizuku " +
-            "lets Genkan reach them to sync those saves with RomM. It stops at every reboot: start it again in its app.",
+            "Dolphin keeps its saves in its own app folder, which other apps can't open. Shizuku lets Genkan reach " +
+            "them to sync them with RomM, and give DuckStation its BIOS. DuckStation's own saves can't be synced. It stops at every reboot: start it again in its app.",
         SetupAction.USAGE_ACCESS to
             "With usage access, play time counts only while the game is in front. Without it, play time runs from the " +
             "launch until Genkan is back, sleep and other apps included.",
