@@ -161,6 +161,25 @@ class CharTable private constructor(
         two.count { it.endsWith("00") } > two.count { it.startsWith("00") }
     }
 
+    /** Every code's width in bytes, the longest first, and by first byte the width of the codes longer than the shortest. */
+    private val widths: List<Int> by lazy { (chars.keys + ends + newlines).map { it.length / 2 }.distinct().sortedDescending() }
+    private val longLeads: Map<Int, Int> by lazy {
+        val shortest = widths.lastOrNull() ?: 0
+        (chars.keys + ends + newlines).filter { it.length / 2 > shortest }.sortedBy { it.length }.associate { it.take(2).toInt(16) to it.length / 2 }
+    }
+
+    /**
+     * How many bytes the code at [at] has, as the catalog's `cut` has it: the longest listed code there
+     * (before [until]); none listed, as many as the listed codes that begin with its first byte; else [unit].
+     */
+    fun widthAt(bytes: ByteArray, at: Int, until: Int, unit: Int): Int {
+        if (widths.size > 1) {
+            for (w in widths) if (at + w <= until && hex(bytes, at, w).let { it in chars || isBreak(it) }) return w
+            longLeads[bytes[at].toInt() and 0xFF]?.takeIf { it > unit }?.let { return it }
+        }
+        return unit
+    }
+
     /** Whether [code] (hex, memory byte order) is one the tables mark as an end (`/`). */
     fun isEnd(code: String): Boolean = code.uppercase() in ends
 
