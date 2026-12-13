@@ -215,6 +215,29 @@ class SyncLedger(private val file: File) {
     }
 
     /**
+     * A resume state from before the save here, kept in RomM beside the game's own under a name of its
+     * own: its id there, and the time of the file that was sent. Apart from [StateMark.own], by which
+     * every later state would go beside RomM's.
+     */
+    data class Aside(val id: Long, val at: Long)
+
+    @Synchronized fun stateAside(romId: Long, core: String): Aside? =
+        read().optJSONObject(STATES_ASIDE)?.optJSONArray(key(romId, core))?.let { Aside(it.optLong(0), it.optLong(1)) }
+
+    /** Null: the game is left with its save again, or took another state. The next one from before gets a file of its own. */
+    @Synchronized fun setStateAside(romId: Long, core: String, aside: Aside?) = edit {
+        val all = it.optJSONObject(STATES_ASIDE) ?: JSONObject()
+        if (aside == null) all.remove(key(romId, core)) else all.put(key(romId, core), JSONArray(listOf(aside.id, aside.at)))
+        it.put(STATES_ASIDE, all)
+    }
+
+    /**
+     * Whether [romId]'s resume state from [localAt] is, or was, the game's own in RomM, which comes
+     * down again by itself. One never sent isn't, nor one kept beside it.
+     */
+    @Synchronized fun isGamesState(romId: Long, localAt: Long): Boolean = stateMark(romId)?.let { it.localModified == localAt && it.own == null } ?: false
+
+    /**
      * A resume state and the game's save as they were left together: the state's time, and the save's
      * hash ([OTHER_SAVE]: the state is from before the save that came with it). [over]: the save that
      * was here when the next start found the state to be from before it.
@@ -306,6 +329,7 @@ class SyncLedger(private val file: File) {
         private const val KEPT_SENT = 10
         private const val VERSION = "version"
         private const val RESUME_NOTES = "resumeNotes"
+        private const val STATES_ASIDE = "statesAside"
         private const val STATES_COMING = "statesComing"
         private const val COPIED_ASIDE = "copiedAside"
         /** In place of a save's hash: none the state was left with. */
