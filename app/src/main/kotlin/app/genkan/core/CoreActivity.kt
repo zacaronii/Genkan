@@ -312,7 +312,8 @@ class CoreActivity : ComponentActivity() {
             val controller = wiiControllerOf(def)
             wiiController = controller[WiiController.OPTION] ?: def.variables[WiiController.OPTION]
             val drawsWith = renderer?.let { def.renderers?.assignment(it) } ?: emptyMap()
-            variables = (def.variables + controller + (tuningStep?.let { TuningLadders.of(def.tuning)?.assignment(it) } ?: emptyMap()) + drawsWith + pins)
+            val step = tuningStep?.let { TuningLadders.of(def.tuning)?.assignment(it) } ?: emptyMap()
+            variables = def.optionsFor(controller, step, drawsWith, pins, testSaves)
                 .map { (key, value) -> Variable(key, value) }.toTypedArray()
             portDevices = def.portDevices.toIntArray()
             sticksOnly = def.sticksOnly
