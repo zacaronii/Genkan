@@ -1650,6 +1650,11 @@ class SaveSyncTest {
         write(local, "here, longer 5")
         sync.sync(7, atStart = false)
         assertEquals(listOf("the other's 2", "here, longer 5"), states.map { it.text })
+        // This one's deleted in RomM: it goes up anew, still beside the other's.
+        states.removeAt(1)
+        write(local, "here, longer 6")
+        sync.sync(7, atStart = false)
+        assertEquals(listOf("the other's 2", "here, longer 6"), states.map { it.text })
         // Only the other: its state comes down, and from there it's one line again.
         states.first().apply { text = "the other's 3"; at = tick() }
         sync.sync(7, atStart = true)
@@ -1657,7 +1662,7 @@ class SaveSyncTest {
         write(local, "played on from the other's")
         sync.sync(7, atStart = false)
         assertEquals("played on from the other's", states.first().text)
-        assertEquals("here, longer 5", states.last().text)
+        assertEquals("here, longer 6", states.last().text)
     }
 
     private fun nameOf(part: MultipartBody.Part): String =
