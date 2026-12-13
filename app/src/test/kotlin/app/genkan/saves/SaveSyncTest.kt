@@ -2976,6 +2976,43 @@ class SaveSyncTest {
         assertEquals(setOf("here", "there, half", "there's"), backups().toSet())
     }
 
+    @Test
+    fun `a save two mixed, that can't be put back yet, isn't sent by the player's choice either`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        write(save, "there, half")
+        val log = PlacementLog(File(context.filesDir, PlacementLog.FOLDER))
+        val backup = File(storage, "Genkan/save-backups/ppsspp/rom-7/earlier")
+        write(File(backup, path), "here")
+        // Shizuku's, which doesn't answer.
+        shizuku = mockk { coEvery { files() } returns null }
+        log.begin(7, PlacementLog.Placement("ppsspp", File(storage, "ppsspp").path, true, backup.path, listOf(path), emptyList()))
+        romm.put(zip(path to "there"))
+        ledger().setConflict(7, File(storage, "ppsspp").path, 5_000L)
+        val sync = sync()
+        assertEquals(SaveSync.Settled.FAILED, sync.resolve(7, keepDevice = true))
+        sync.sync(7, atStart = true)
+        assertTrue(uploads.isEmpty())
+        assertEquals("there, half", save.readText())
+        assertEquals(setOf(7L), ledger().pending())
+        assertEquals(listOf(7L), log.pending())
+    }
+
+    @Test
+    fun `a save folder whose swap was cut short is there again at a start without RomM`() = runBlocking {
+        platform = "3ds"
+        romName = "Game.cci"
+        rom.apply { parentFile!!.mkdirs() }.writeBytes(ByteArray(0x110).also { "NCSD".toByteArray().copyInto(it, 0x100); it[0x108] = 1 })
+        File(storage, "Azahar/sdmc").mkdirs()
+        val folder = SaveLocator(storage).locate(platform, rom)!!.path
+        write(File(folder.path + ".genkan-old/main"), "here")
+        write(File(folder.path + ".genkan-new/main"), "there, half")
+        signedIn = false
+        sync().beforeLaunch(7, platform)
+        assertEquals("here", File(folder, "main").readText())
+        assertFalse(ledger().startedWithout(7, folder.path))
+        assertEquals(listOf(folder.name), folder.parentFile!!.list()!!.toList())
+    }
+
     private class FakeSaveFileDao : SaveFileDao {
         private val rows = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, Long>()
         override suspend fun paths(romId: Long, emulator: String) =

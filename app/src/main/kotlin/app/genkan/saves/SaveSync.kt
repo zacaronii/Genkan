@@ -215,6 +215,7 @@ class SaveSync @Inject constructor(
             val installed = File(download.path)
             val rom = if (installed.isDirectory) LaunchCommandBuilder.bootFileIn(installed) ?: return@withLock Settled.FAILED else installed
             val scope = SyncScope(test = testMode.active())
+            if (mixed(romId)) return@withLock Settled.FAILED
             var about: SaveIo? = null
             try {
                 val io = disputed(romId, game.platformSlug, rom, scope, place) ?: return@withLock Settled.FAILED
@@ -533,6 +534,16 @@ class SaveSync @Inject constructor(
         }
     }
 
+    /** Whether [romId]'s save is two mixed, as it still couldn't be put back: not one to send, nor to compare with RomM's. It says so. */
+    private suspend fun mixed(romId: Long): Boolean {
+        if (romId in placements.pending()) undoPlacement(romId)
+        if (romId !in placements.pending()) return false
+        ledger.markPending(romId, waiting = true)
+        reportFailed(romId, SyncScope(test = false), "the save was only partly replaced and couldn't be put back yet; will try again")
+        refreshCounts()
+        return true
+    }
+
     private val locator = SaveLocator()
     private val lock = Mutex()
     private val _status = MutableStateFlow<Map<Long, SaveStatus>>(emptyMap())
@@ -545,16 +556,7 @@ class SaveSync @Inject constructor(
      * any other time the game may be running with its own in memory.
      */
     suspend fun sync(romId: Long, atStart: Boolean, dryRun: Boolean = false): Boolean = withContext(Dispatchers.IO) {
-        lock.withLock {
-            if (romId in placements.pending()) undoPlacement(romId)
-            if (romId in placements.pending()) {
-                // Two saves mixed: not one to send, nor to compare with RomM's.
-                ledger.markPending(romId, waiting = true)
-                report(romId, SaveStatus.Failed(System.currentTimeMillis(), "the save was only partly replaced and couldn't be put back yet; will try again"))
-                refreshCounts()
-                return@withContext true
-            }
-        }
+        if (lock.withLock { mixed(romId) }) return@withContext true
         // A device round's test play keeps its saves in scratch (TestSaves): while test mode is on,
         // only those scratch copies sync, filed as genkan-test, never the real save or slot.
         val scope = SyncScope(test = testMode.active())
@@ -1341,11 +1343,10 @@ class SaveSync @Inject constructor(
         override val place: String = target.path.path
         override val ownFile = true
         override val oneFile = !target.folder
-        override fun present() = if (target.folder) target.path.walkTopDown().any { it.isFile } else target.path.length() > 0
-        override fun read(): LocalSave? {
-            if (target.folder) WholeFile.recover(target.path)
-            return LocalSave.read(target, context.cacheDir)
-        }
+        override fun present(): Boolean = if (whole().folder) target.path.walkTopDown().any { it.isFile } else target.path.length() > 0
+        override fun read() = LocalSave.read(whole(), context.cacheDir)
+        /** The save, a swap of its folder that was cut short put right first: before that there can seem to be none. */
+        private fun whole(): SaveTarget = target.also { if (it.folder) WholeFile.recover(it.path) }
         // One file or folder of the player's own, copied in one go.
         override fun copyAside(stopped: () -> Boolean) = checkNotNull(backUp(target)) { "no save to copy" }
         override fun refusal(incoming: File, fileName: String): String? = when {
