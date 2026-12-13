@@ -52,13 +52,13 @@ public:
         return canChange() && functions.set_eject_state(true);
     }
 
-    /** Puts disk [index] in and closes the drive. */
+    /** Puts disk [index] in and closes the drive; on the disk it had when the core doesn't take that one. */
     bool insert(unsigned index) const {
         if (index >= count()) return false;
         // The tray must be open to change what's in it; a core may close it itself.
         functions.set_eject_state(true);
-        if (!functions.set_image_index(index)) return false;
-        return functions.set_eject_state(false);
+        bool taken = functions.set_image_index(index);
+        return functions.set_eject_state(false) && taken;
     }
 
 private:

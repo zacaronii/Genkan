@@ -34,6 +34,7 @@ bool setIndex(unsigned index) {
     disk = index;
     return true;
 }
+bool refuseIndex(unsigned) { return false; }
 unsigned getCount() { return disks; }
 unsigned otherCount() { return 5; }
 bool replaceDisk(unsigned, const retro_game_info *) { return false; }
@@ -125,6 +126,16 @@ void keepsACopy() {
     changes(control, "the core's own older struct can go");
 }
 
+void notTaken() {
+    newDrive(2);
+    auto given = newer();
+    given.set_image_index = refuseIndex;
+    DiskControl control;
+    control.answer(RETRO_ENVIRONMENT_SET_DISK_CONTROL_EXT_INTERFACE, &given);
+    check(control.eject() && trayOpen, "the drive is opened for a disk");
+    check(!control.insert(1) && !trayOpen && control.current() == 0, "a disk the core doesn't take leaves the drive closed on the one before");
+}
+
 void nothing(const DiskControl &control, const char *when) {
     newDrive(2);
     check(control.count() == 0 && control.current() == 0 && !control.eject() && !control.insert(0) && !trayOpen, when);
@@ -172,6 +183,7 @@ int main() {
     version();
     bothCalls();
     keepsACopy();
+    notTaken();
     noneLeft();
     missingFunctions();
     if (failures == 0) std::puts("disk control: ok");

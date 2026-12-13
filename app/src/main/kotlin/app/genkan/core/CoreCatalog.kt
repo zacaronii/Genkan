@@ -458,7 +458,7 @@ object CoreCatalog {
             pointerMask = 0x81FFFFFFL,
             // Its Sys folder: per-game settings, fonts and shaders, built with the core.
             assets = "dolphin.zip" to "dolphin-emu",
-            extensions = setOf("rvz", "iso", "gcm", "gcz", "ciso", "m3u"),
+            extensions = setOf("rvz", "iso", "gcm", "gcz", "ciso"),
             bigEndian = true,
             savesFolder = "Genkan/saves/dolphin",
             // A frame of 20 to 30 ms now and then emptied the four-frame buffer: gaps of silence.
@@ -495,7 +495,7 @@ object CoreCatalog {
             // 0xC0000000 and 0xD0000000 are the same RAM uncached.
             pointerMask = 0x93FFFFFFL,
             assets = "dolphin.zip" to "dolphin-emu",
-            extensions = setOf("rvz", "iso", "wbfs", "wia", "gcz", "ciso", "m3u"),
+            extensions = setOf("rvz", "iso", "wbfs", "wia", "gcz", "ciso"),
             bigEndian = true,
             // The GameCube's User folder: Wii saves go to its Wii/title.
             savesFolder = "Genkan/saves/dolphin",
