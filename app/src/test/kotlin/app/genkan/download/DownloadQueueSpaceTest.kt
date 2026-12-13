@@ -37,6 +37,8 @@ class DownloadQueueSpaceTest {
     private val kept = FakeDownloadDao()
     private val dao = object : DownloadDao by kept {
         private fun write() { if (full) throw SQLiteFullException("database or disk is full") }
+        override suspend fun upsert(download: DownloadEntity) { write(); kept.upsert(download) }
+        override suspend fun delete(romId: Long) { write(); kept.delete(romId) }
         override suspend fun setState(romId: Long, state: DownloadState, error: String?) { write(); kept.setState(romId, state, error) }
         override suspend fun progress(romId: Long, done: Long, total: Long) { write(); kept.progress(romId, done, total) }
         override suspend fun requeueInterrupted() { write(); kept.requeueInterrupted() }
@@ -116,6 +118,46 @@ class DownloadQueueSpaceTest {
         assertTrue(queue.hasWork())
         run()
         assertEquals(listOf(DownloadState.INSTALLED, DownloadState.INSTALLED), listOf(dao.get(1)!!.state, dao.get(2)!!.state))
+    }
+
+    /** What ends Genkan: an exception nothing caught. */
+    private fun uncaught(what: suspend () -> Unit): List<Throwable> {
+        val caught = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> caught += e }
+        try {
+            runBlocking { what() }
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(before)
+        }
+        return caught
+    }
+
+    @Test
+    fun `queueing, cancelling and deleting on a full database never end Genkan, and the files go first`() = runBlocking {
+        for (id in 1L..2L) queue.enqueue(game(id)).join()
+        val part = File(dao.get(1)!!.path + ".part").apply { parentFile!!.mkdirs(); writeText("ab") }
+        val installed = File(dao.get(2)!!.path).apply { writeText("abc") }
+        kept.setState(2, DownloadState.INSTALLED, null)
+        full = true
+        assertEquals(emptyList<Throwable>(), uncaught { queue.enqueue(game(3)).join(); queue.cancel(1).join(); queue.delete(2).join() })
+        assertFalse("its space is free again", part.exists() || installed.exists())
+        // With the space the database writes again.
+        full = false
+        queue.cancel(1).join()
+        queue.delete(2).join()
+        assertEquals(listOf(null, null, null), (1L..3L).map { dao.get(it) })
+    }
+
+    @Test
+    fun `an older copy of another size is no space already used`() = runBlocking {
+        queue.enqueue(game(1)).join()
+        File(dao.get(1)!!.path).apply { parentFile!!.mkdirs() }.writeText("an older copy")
+        queue.freeSpace = { DownloadQueue.SPACE_MARGIN_BYTES + 2 }
+        run()
+        assertEquals(DownloadState.FAILED, dao.get(1)!!.state)
+        assertTrue(fetched.isEmpty())
+        assertEquals("an older copy", File(dao.get(1)!!.path).readText())
     }
 
     @Test

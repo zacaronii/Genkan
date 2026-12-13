@@ -99,7 +99,7 @@ class Downloader(
                 return true
             }
             requireSuccess(response, target)
-            if (response.code == 206 && !continues(response, have, expectedBytes)) return false
+            if (response.code == 206 && !continues(response, have, expectedBytes, mark)) return false
             // Anything but a 206 is the whole file again: another version, or a server without ranges.
             val rest = response.code == 206
             receive(response, target, if (rest) have else 0, expectedBytes, onBytes)
@@ -109,8 +109,10 @@ class Downloader(
         }
     }
 
-    /** Whether a 206 starts where the .part ends, in a file of the size expected. */
-    private fun continues(response: Response, have: Long, expectedBytes: Long?): Boolean {
+    /** Whether a 206 starts where the .part ends, in a file of the size expected and of no other version than [mark]'s (a server may not know If-Range). */
+    private fun continues(response: Response, have: Long, expectedBytes: Long?, mark: String): Boolean {
+        val version = if (mark.startsWith('"')) response.header("ETag")?.removePrefix("W/") else response.header("Last-Modified")
+        if (version != null && version != mark) return false
         val range = CONTENT_RANGE.find(response.header("Content-Range").orEmpty()) ?: return false
         val (start, total) = range.destructured
         return start.toLongOrNull() == have && (expectedBytes == null || total == "*" || total.toLongOrNull() == expectedBytes)
@@ -125,10 +127,14 @@ class Downloader(
     ) {
         val part = partOf(target)
         if (startAt == 0L) {
+            // Not the file (a login page): what is here of it stays to go on from.
+            val length = response.body.contentLength()
+            if (expectedBytes != null && length >= 0 && length != expectedBytes) throw IOException("${target.name}: the server has $length of $expectedBytes bytes")
             // The old bytes go before the new mark is written, so a mark never vouches for them.
             part.delete()
             markOf(target).delete()
-            markIn(response)?.let { markOf(target).writeText(it) }
+            // A mark that can't be written (its name is longer than the .part's, at the limit) is none: such a file starts over.
+            markIn(response)?.let { mark -> runCatching { markOf(target).writeText(mark) }.onFailure { markOf(target).delete() } }
         }
         var written = startAt
         onBytes(written)
@@ -205,8 +211,8 @@ class Downloader(
         /** Android says ENOSPC, and the same in words. */
         private fun isStorageFull(e: IOException) = e.message.orEmpty().let { "ENOSPC" in it || "No space left" in it }
 
-        /** What is here of [target] already, whole or in part. */
-        fun bytesHere(target: File): Long = if (target.exists()) target.length() else partOf(target).length()
+        /** What is here already of [target], a file of [bytes], whole or in part. One of another size is an older copy, there until the new one is whole. */
+        fun bytesHere(target: File, bytes: Long): Long = if (target.length() == bytes) bytes else partOf(target).length()
 
         /** Removes what an unfinished download of [target] left. */
         fun discard(target: File) {
