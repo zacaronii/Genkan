@@ -1,0 +1,25 @@
+diff --git a/core/hw/maple/maple_devs.cpp b/core/hw/maple/maple_devs.cpp
+index ecb89c7..9a53d65 100755
+--- a/core/hw/maple/maple_devs.cpp
++++ b/core/hw/maple/maple_devs.cpp
+@@ -407,7 +407,9 @@ struct maple_sega_vmu: maple_base
+ 			ERROR_LOG(MAPLE, "VMU %s: I/O error", logical_port);
+ 			return false;
+ 		}
+-		if (std::fwrite(flash_data, sizeof(flash_data), 1, file) != 1) {
++		// Genkan: flushed, here and after each block: the last piece of a save stayed in the
++		// stream's buffer, and was lost when the process ended without closing the file.
++		if (std::fwrite(flash_data, sizeof(flash_data), 1, file) != 1 || std::fflush(file) != 0) {
+ 			ERROR_LOG(MAPLE, "Failed to write the VMU %s to disk", logical_port);
+ 			return false;
+ 		}
+@@ -704,7 +706,8 @@ struct maple_sega_vmu: maple_base
+ 									return MDRE_FileError;
+ 							}
+ 							else if (std::fseek(file, write_adr, SEEK_SET) != 0
+-									|| std::fwrite(&flash_data[write_adr], write_len, 1, file) != 1)
++									|| std::fwrite(&flash_data[write_adr], write_len, 1, file) != 1
++									|| std::fflush(file) != 0)
+ 							{
+ 								ERROR_LOG(MAPLE, "Failed to save VMU %s: I/O error", logical_port);
+ 								return MDRE_FileError; // I/O error
