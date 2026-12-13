@@ -46,6 +46,21 @@ class SaveStates(private val dir: File, private val core: String) {
         if (!part.renameTo(target)) part.delete()
     }
 
+    /**
+     * Says of the resume state just kept whether its play loaded no state ([fromStart]): it then goes
+     * with the save the game started with, and isn't the older state's later self ([resumeFromStart]).
+     */
+    fun markResume(fromStart: Boolean) {
+        val mark = File(dir, FROM_START)
+        val at = savedAt(RESUME)
+        if (fromStart && at != null) mark.writeText(at.toString()) else mark.delete()
+    }
+
+    /** Whether the resume state here is of a play that loaded no state; false when nobody said so. */
+    fun resumeFromStart(): Boolean = savedAt(RESUME)?.let { at ->
+        runCatching { File(dir, FROM_START).takeIf { it.isFile }?.readText() }.getOrNull() == at.toString()
+    } ?: false
+
     /** When [slot] was saved, or null when it's empty. */
     fun savedAt(slot: Int): Long? = file(slot).takeIf { it.isFile }?.lastModified()
 
@@ -198,6 +213,7 @@ class SaveStates(private val dir: File, private val core: String) {
         /** The resume states before the newest: the one before it, and the one before that. */
         const val RESUME_BEFORE = -2
         const val RESUME_BEFORE_THAT = -3
+        private const val FROM_START = "resume.from-start"
         private const val MAGIC = "GENKAN-STATE"
         private const val VERSION = "1"
         private const val MAX_HEADER = 128
