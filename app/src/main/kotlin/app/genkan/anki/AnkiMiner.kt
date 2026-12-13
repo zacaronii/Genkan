@@ -10,6 +10,7 @@ import androidx.core.graphics.scale
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,12 +22,12 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -38,6 +39,8 @@ sealed interface AnkiStatus {
     data object Idle : AnkiStatus
     data class Unreachable(val reason: String) : AnkiStatus
     data class Sent(val count: Int) : AnkiStatus
+    /** Anki answered, but not with a place for the cards: they wait for [reason] to be put right. */
+    data class Waiting(val reason: String) : AnkiStatus
 }
 
 /**
@@ -77,12 +80,27 @@ class AnkiMiner @Inject constructor(
         if (started) return
         started = true
         scope.launch {
+            takeBackRefused()
             while (true) {
                 send()
                 delay(RETRY_MS)
             }
         }
     }
+
+    /** Cards an earlier Genkan refused for an answer that was about the settings, not the card, wait again. */
+    private suspend fun takeBackRefused() {
+        try {
+            dao.refused().first().filterNot { AnkiConnectError.isTheCards(it.error.orEmpty()) }.forEach { dao.retry(it.id) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Refused cards stay refused", e)
+        }
+    }
+
+    /** The settings changed: every refused card waits for another try. */
+    suspend fun retryRefused() = dao.retryAll()
 
     /**
      * Queues a card for [source], with [picture] (the top screen) and [audio] (the line's voice,
@@ -140,16 +158,33 @@ class AnkiMiner @Inject constructor(
         }
     }
 
-    /** Sends what's queued; stops at the first sign Anki can't be reached. */
+    /**
+     * Sends what's queued; stops at the first sign Anki can't be reached. Whatever goes wrong, the
+     * cards wait and the status says why: this runs at every start, so it never throws.
+     */
     suspend fun send() = sendLock.withLock {
+        try {
+            sendQueued()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.i(TAG, "Cards wait: $e")
+            _status.value = AnkiStatus.Unreachable(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    private suspend fun sendQueued() {
         val config = settings.current()
         if (!config.configured) {
             _status.value = AnkiStatus.NotSet
-            return@withLock
+            return
         }
         var sent = 0
+        // Cards this pass couldn't send, kept for the next one, and the last reason.
+        val kept = mutableSetOf<Long>()
+        var reason: String? = null
         while (true) {
-            val batch = dao.pending(BATCH)
+            val batch = dao.pending(BATCH + kept.size).filter { it.id !in kept }
             if (batch.isEmpty()) break
             for (card in batch) {
                 try {
@@ -165,20 +200,29 @@ class AnkiMiner @Inject constructor(
                     if (e.isDuplicate) {
                         // Already in the deck: as good as sent.
                         onDelivered(card)
-                    } else {
+                    } else if (e.isTheCards) {
                         dao.refuse(card.id, e.message.orEmpty())
                         Log.w(TAG, "Anki refused the card for ${card.expression}: ${e.message}")
+                    } else {
+                        Log.w(TAG, "The card for ${card.expression} waits: ${e.message}")
+                        reason = e.message.orEmpty()
+                        if (e.isEveryCards) {
+                            _status.value = AnkiStatus.Waiting(reason)
+                            return
+                        }
+                        kept += card.id
                     }
-                } catch (e: IOException) {
-                    _status.value = AnkiStatus.Unreachable(e.message ?: e.javaClass.simpleName)
-                    return@withLock
                 } finally {
                     // The word's recording is fetched for each try: it's only kept until sent.
                     mediaDir.listFiles { f -> f.name.startsWith(WORD_AUDIO_PREFIX) }?.forEach { it.delete() }
                 }
             }
         }
-        _status.value = if (sent > 0) AnkiStatus.Sent(sent) else AnkiStatus.Idle
+        _status.value = when {
+            reason != null -> AnkiStatus.Waiting(reason)
+            sent > 0 -> AnkiStatus.Sent(sent)
+            else -> AnkiStatus.Idle
+        }
         if (sent > 0) Log.i(TAG, "Sent $sent cards to Anki")
     }
 

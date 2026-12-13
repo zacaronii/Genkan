@@ -30,6 +30,15 @@ object DownloadPaths {
     fun isGameFile(file: RomMRomFile): Boolean =
         (file.filePath.split('/', '\\') + file.fileName).none { it.equals("@eaDir", ignoreCase = true) }
 
+    /**
+     * The MD5 [file] has as it is downloaded, when RomM gives that one. An archive's is of what it
+     * holds, so it says nothing about the archive.
+     */
+    fun md5(file: RomMRomFile): String? =
+        file.md5Hash?.takeIf { it.isNotBlank() && file.fileName.substringAfterLast('.').lowercase() !in ARCHIVES }
+
+    private val ARCHIVES = setOf("zip", "7z", "tar", "gz", "bz2", "tgz", "rar")
+
     /** Path segments from the server never climb out of the downloads folder. */
     internal fun safe(segment: String): String {
         val cleaned = segment.replace('/', '_').replace('\\', '_').replace('\u0000', '_')

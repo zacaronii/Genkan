@@ -37,6 +37,10 @@ target_include_directories(frames_origin_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR
 add_executable(audio_pace_test audio_pace_test.cpp)
 target_include_directories(audio_pace_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../main/cpp)
 
+# A core's save state, taken whole or not at all (src/main/cpp/corestate.h).
+add_executable(core_state_test core_state_test.cpp)
+target_include_directories(core_state_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../main/cpp)
+
 # One sector of a CHD's data track, through libchdr (src/main/cpp/discsector.cpp), on a made-up disc.
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(WITH_SYSTEM_ZLIB ON CACHE BOOL "" FORCE)

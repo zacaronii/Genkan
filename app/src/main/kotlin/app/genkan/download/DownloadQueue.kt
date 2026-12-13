@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
+import java.io.IOException
 import java.net.URLEncoder
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -55,11 +56,22 @@ class DownloadQueue @Inject constructor(
         dao.all().map { rows -> rows.associateBy { it.romId } }
             .stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
+    /** The free space at a folder; a test says its own. */
+    internal var freeSpace: (File) -> Long = { it.usableSpace }
+
+    /**
+     * How a download went couldn't be written down (the storage is full): nothing more is taken up
+     * until Genkan comes to the front again or a game is queued, as the same row would come up for
+     * ever.
+     */
+    @Volatile private var stuck = false
+
     @Volatile private var current: Pair<Long, Job>? = null
 
     val root: File get() = File(Environment.getExternalStorageDirectory(), ROOT_FOLDER)
 
     fun enqueue(game: GameEntity) = scope.launch {
+        stuck = false
         val existing = dao.get(game.id)
         if (existing?.state == DownloadState.INSTALLED) return@launch
         if (existing?.state == DownloadState.RUNNING) {
@@ -88,6 +100,7 @@ class DownloadQueue @Inject constructor(
      * whenever the launcher comes to the front.
      */
     fun resume() = scope.launch {
+        stuck = false
         if (current != null || dao.next() == null) return@launch
         startService()
     }
@@ -124,22 +137,34 @@ class DownloadQueue @Inject constructor(
         dao.delete(romId)
     }
 
-    /** Whether anything is queued or running. */
-    suspend fun hasWork(): Boolean = dao.next() != null
+    /** Whether anything is queued or running that can be taken up. */
+    suspend fun hasWork(): Boolean = !stuck && dao.next() != null
 
     /**
      * Works through the queue until it is empty. Called by [DownloadService]; [onProgress] feeds
      * its notification. A game that fails is marked FAILED and the next one runs.
      */
     suspend fun runQueue(onProgress: (DownloadEntity) -> Unit) {
-        dao.requeueInterrupted()
-        while (true) {
+        if (!noted { dao.requeueInterrupted() }) return
+        while (!stuck) {
             val next = dao.next() ?: return
-            val job = scope.launch { runOne(next, onProgress) }
+            val job = scope.launch { noted { runOne(next, onProgress) } }
             current = next.romId to job
             job.join()
             current = null
         }
+    }
+
+    /** Runs [what], which writes to the database; false, with the queue [stuck], when that fails. */
+    private suspend fun noted(what: suspend () -> Unit): Boolean = try {
+        what()
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "The downloads' state couldn't be written; they wait", e)
+        stuck = true
+        false
     }
 
     private suspend fun runOne(row: DownloadEntity, onProgress: (DownloadEntity) -> Unit) {
@@ -157,16 +182,22 @@ class DownloadQueue @Inject constructor(
             val files = if (rom.hasMultipleFiles || rom.hasNestedSingleFile) {
                 rom.files.orEmpty().filter(DownloadPaths::isGameFile).map { file ->
                     val url = account.baseUrl + "api/roms/${file.id}/files/content/" + encode(file.fileName)
-                    Triple(url, DownloadPaths.fileInGame(target, rom.filePath ?: "", file), file.fileSizeBytes)
+                    Wanted(url, DownloadPaths.fileInGame(target, rom.filePath ?: "", file), file.fileSizeBytes, DownloadPaths.md5(file))
                 }
             } else {
-                listOf(Triple(account.baseUrl + "api/roms/${rom.id}/content/" + encode(rom.fileName ?: target.name), target, rom.fileSize))
+                val md5 = rom.files?.singleOrNull()?.let(DownloadPaths::md5)
+                listOf(Wanted(account.baseUrl + "api/roms/${rom.id}/content/" + encode(rom.fileName ?: target.name), target, rom.fileSize, md5))
             }
-            val total = files.sumOf { it.third }
+            val total = files.sumOf { it.bytes }
+            val needed = files.sumOf { (it.bytes - Downloader.bytesHere(it.file)).coerceAtLeast(0) }
+            val free = freeSpace(root.apply { mkdirs() })
+            if (needed > 0 && free < needed + SPACE_MARGIN_BYTES) {
+                throw IOException("Not enough free space: needs ${size(needed + SPACE_MARGIN_BYTES)}, ${size(free)} free")
+            }
             var finished = 0L
             var lastReport = 0L
-            for ((url, file, size) in files) {
-                downloader.download(url, account.token, file, size) { bytes ->
+            for ((url, file, size, md5) in files) {
+                downloader.download(url, account.token, file, size, md5) { bytes ->
                     val done = finished + bytes
                     val now = System.currentTimeMillis()
                     if (now - lastReport >= PROGRESS_INTERVAL_MS || done == total) {
@@ -191,18 +222,29 @@ class DownloadQueue @Inject constructor(
         }
     }
 
+    /** One file of a game: where it is, where it goes, how long it is and its MD5 if that is known. */
+    private data class Wanted(val url: String, val file: File, val bytes: Long, val md5: String?)
+
     private suspend fun removeFiles(path: File, partsOnly: Boolean) = withContext(Dispatchers.IO) {
         coroutineScope {
             if (!partsOnly) path.deleteRecursively()
-            File(path.parentFile, path.name + Downloader.PART_SUFFIX).delete()
+            Downloader.discard(path)
         }
     }
+
+    /** [bytes] as a screen says it: "850 MB", "4.2 GB". */
+    private fun size(bytes: Long): String =
+        if (bytes < GB) "${bytes / MB} MB" else String.format(java.util.Locale.ROOT, "%.1f GB", bytes.toDouble() / GB)
 
     private fun encode(name: String) = URLEncoder.encode(name, "UTF-8").replace("+", "%20")
 
     companion object {
         private const val TAG = "DownloadQueue"
         const val ROOT_FOLDER = "ROMs"
+        private const val MB = 1L shl 20
+        private const val GB = 1L shl 30
+        /** Left free beside a download: saves, states and Genkan's database are on the same storage. */
+        internal const val SPACE_MARGIN_BYTES = 256 * MB
         private const val PROGRESS_INTERVAL_MS = 500L
     }
 }

@@ -548,7 +548,8 @@ class GLRetroView(
         }
 
         latch.awaitUninterruptibly()
-        return result!!
+        // Genkan: let go of here, as the queued event may outlive this call and a save state is over 100 MB.
+        return result!!.also { result = null }
     }
 
     private fun buildShader(config: ShaderConfig): GLRetroShader {

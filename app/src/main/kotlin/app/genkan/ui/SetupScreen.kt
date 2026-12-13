@@ -458,6 +458,7 @@ fun statusLines(state: SetupState): List<StatusLine> = listOf(
 private fun ankiLine(status: AnkiStatus): StatusLine = when (status) {
     is AnkiStatus.Sent -> StatusLine("AnkiConnect", "Reachable, ${status.count} cards sent")
     is AnkiStatus.Unreachable -> StatusLine("AnkiConnect", "Unreachable: ${status.reason}", attention = true)
+    is AnkiStatus.Waiting -> StatusLine("AnkiConnect", "Cards wait: ${status.reason}", attention = true)
     AnkiStatus.NotSet -> StatusLine("AnkiConnect", "No server set")
     AnkiStatus.Idle -> StatusLine("AnkiConnect", "Nothing sent yet")
 }

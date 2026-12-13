@@ -10,8 +10,8 @@ import kotlinx.coroutines.flow.Flow
 
 /**
  * A card waiting to reach Anki. Made offline, it waits here with its picture; sent, it is
- * deleted. A card AnkiConnect refuses for good (a duplicate, a missing deck) is kept with
- * [error] so it isn't retried forever and the reason can be shown.
+ * deleted. A card that can't be a note (AnkiConnectError.isTheCards) is kept with [error], so it
+ * isn't retried forever and the reason can be shown; saving the Anki settings tries it again.
  */
 @Entity(tableName = "anki_outbox")
 data class OutboxCard(
@@ -51,6 +51,13 @@ interface AnkiDao {
 
     @Query("UPDATE anki_outbox SET error = :error WHERE id = :id")
     suspend fun refuse(id: Long, error: String)
+
+    /** Back among the waiting. */
+    @Query("UPDATE anki_outbox SET error = NULL WHERE id = :id")
+    suspend fun retry(id: Long)
+
+    @Query("UPDATE anki_outbox SET error = NULL")
+    suspend fun retryAll()
 
     @Query("DELETE FROM anki_outbox WHERE id = :id")
     suspend fun sent(id: Long)
