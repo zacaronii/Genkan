@@ -149,6 +149,21 @@ Whether RomM's state changed since the last sync goes by its time, id and size. 
 upload has the time to the millisecond and its list to the second, so less than a second apart is the
 same time; a state replaced within that second shows by its id or its size.
 
+## How the built-in player writes a save
+
+1. The battery save is written beside its place, flushed to storage and then renamed over the one
+   before. Save states, but for the one that undoes a load, and the sync's notes are flushed too.
+2. Before a play's first write, the save it started with is copied to
+   `Genkan/save-backups/<player>/<game>/last-play.srm` (or the save's own ending), over the one of
+   the play before. No copy, no write.
+3. A save that can't be written (the storage full, the access withdrawn) leaves the old one as it was
+   and the game running. The player is told why, and it is tried again every 30 seconds, at Home and
+   at the end; one that fails at the end is said not to be saved.
+4. An empty save file starts the game as having none.
+
+The cores that write their saves themselves (PSP, PlayStation 2, GameCube, Wii, Dreamcast, 3DS) don't
+go through this.
+
 ## Test plays
 
 What's noted of test plays is kept apart from the real games, and dropped with their scratch saves

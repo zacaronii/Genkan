@@ -36,6 +36,15 @@ class CoreSavesTest {
     }
 
     @Test
+    fun `the save a play started with is kept apart from the emulators' folders`() {
+        val core = CoreCatalog.forPlatform("gba")!!
+        assertEquals(
+            File("/storage/Genkan/save-backups/${core.ownSaves}/Game (Japan)/last-play.srm"),
+            CoreSaves.previousFor(core, File("/storage/RetroArch/saves/mGBA/Game (Japan).srm"), storage),
+        )
+    }
+
+    @Test
     fun `a PS1 game saves in Genkan's own folder`() {
         val core = CoreCatalog.forPlatform("psx")!!
         assertEquals(

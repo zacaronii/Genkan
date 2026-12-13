@@ -37,5 +37,9 @@ object CoreSaves {
      */
     fun clockFor(save: File): File = File(save.parentFile, save.nameWithoutExtension + ".rtc")
 
+    /** Where the save a play started with is kept, until the next play's: apart from the emulators' folders. */
+    fun previousFor(core: CoreDef, save: File, storage: File = Environment.getExternalStorageDirectory()): File =
+        File(storage, "Genkan/save-backups/${core.ownSaves}/${save.nameWithoutExtension}/last-play.${save.extension}")
+
     private fun ownFile(core: CoreDef, rom: File, storage: File) = File(storage, "Genkan/saves/${core.ownSaves}/${rom.nameWithoutExtension}.srm")
 }

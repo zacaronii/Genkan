@@ -74,6 +74,8 @@ class CoreActivity : ComponentActivity() {
     private lateinit var notice: TextView
     private lateinit var root: FrameLayout
     @Volatile private var quitting = false
+    /** Whether the player was told, as the game closed, that its save couldn't be written. */
+    private var saidNotSaved = false
     /** A Disk System game's sides, and the one in (swapFdsSide); 0 for any other game. */
     @Volatile private var fdsSides = 0
     @Volatile private var fdsSide = 0
@@ -382,7 +384,8 @@ class CoreActivity : ComponentActivity() {
             portDevices = def.portDevices.toIntArray()
             sticksOnly = def.sticksOnly
             stickAsDpad = intent.getBooleanExtra(EXTRA_STICK_DPAD, def.dpadOnly)
-            saveRAMState = saveFile.takeIf { it.isFile }?.readBytes()
+            // An empty file is what a battery gone flat can leave: no save.
+            saveRAMState = saveFile.takeIf { it.isFile && it.length() > 0 }?.readBytes()
             rtcState = CoreSaves.clockFor(saveFile).takeIf { it.isFile }?.readBytes()
             shader = look.shader(::readAsset)
             // Per console (Settings > Playing): low latency unless it was switched off there, or the
@@ -392,7 +395,11 @@ class CoreActivity : ComponentActivity() {
             vulkan = this@CoreActivity.vulkan
             vulkanFailure = if (this@CoreActivity.vulkan) switches.vulkanFailure else 0
         }
-        saver = SramSaver(saveFile, loaded = ::gameLoaded, read = { retroView.serializeSRAM(useEmulationThread = false) }, last = data.saveRAMState)
+        saver = SramSaver(
+            saveFile, loaded = ::gameLoaded, read = { retroView.serializeSRAM(useEmulationThread = false) }, last = data.saveRAMState,
+            // A test play's scratch copy has the real save it was made from.
+            previous = if (testSaves) null else CoreSaves.previousFor(def, saveFile),
+        )
         // A game without a clock gives none, and nothing is written.
         clockSaver = SramSaver(CoreSaves.clockFor(saveFile), loaded = ::gameLoaded, read = { retroView.serializeRTC(useEmulationThread = false) }, last = data.rtcState)
         retroView = GLRetroView(this, data).apply {
@@ -976,6 +983,17 @@ class CoreActivity : ComponentActivity() {
     private fun save() {
         if (::saver.isInitialized) saver.save()
         if (::clockSaver.isInitialized) clockSaver.save()
+        val problem = (if (::saver.isInitialized) saver.problem else null) ?: (if (::clockSaver.isInitialized) clockSaver.problem else null) ?: return
+        val leaving = quitting || isFinishing
+        val text = PlayerMessages.notSaved(problem, leaving)
+        runOnUiThread {
+            // Closing saves twice, as it quits and as it leaves the screen: said once.
+            if (leaving && saidNotSaved) return@runOnUiThread
+            saidNotSaved = leaving
+            // The game is leaving the screen: its own notice would go with it.
+            if (leaving || !hasWindowFocus()) android.widget.Toast.makeText(applicationContext, text, android.widget.Toast.LENGTH_LONG).show()
+            else say(text, NOTE_MS)
+        }
     }
 
     private fun quit() {

@@ -3,10 +3,13 @@ package app.genkan.core
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
 
 /** The battery save: never asked of a core with no game in it, never written over by nothing. */
 class SramSaverTest {
@@ -44,6 +47,70 @@ class SramSaverTest {
         val save = temp.newFile("game.srm").apply { writeBytes(byteArrayOf(9, 9)) }
         assertFalse(SramSaver(save, loaded = { true }, read = { ByteArray(0) }).save())
         assertArrayEquals(byteArrayOf(9, 9), save.readBytes())
+    }
+
+    @Test
+    fun `a save that can't be written says why, leaves the file as it was and is tried again`() {
+        // A file where its folder should be: every write fails, as with a full storage.
+        val blocked = temp.newFile("saves")
+        val save = File(blocked, "game.srm")
+        val saver = SramSaver(save, loaded = { true }, read = { byteArrayOf(1) })
+        assertFalse(saver.save())
+        assertNotNull(saver.problem)
+        blocked.delete()
+        assertTrue(saver.save())
+        assertNull(saver.problem)
+        assertArrayEquals(byteArrayOf(1), save.readBytes())
+    }
+
+    @Test
+    fun `a save that failed is said no more once there's nothing left to write`() {
+        val blocked = temp.newFile("saves")
+        var sram = byteArrayOf(1)
+        fun failed() = SramSaver(File(blocked, "game.srm"), loaded = { true }, read = { sram }, last = byteArrayOf(0)).also {
+            sram = byteArrayOf(1)
+            assertFalse(it.save())
+            assertNotNull(it.problem)
+        }
+        // The game is back at the save it had.
+        failed().let {
+            sram = byteArrayOf(0)
+            assertFalse(it.save())
+            assertNull(it.problem)
+        }
+        // A state was loaded over it.
+        failed().let {
+            it.stateLoaded()
+            assertNull(it.problem)
+        }
+    }
+
+    @Test
+    fun `the save a play started with is kept once, one play back`() {
+        val save = temp.newFile("game.srm").apply { writeBytes(byteArrayOf(1)) }
+        val previous = temp.root.resolve("backups/last-play.srm")
+        var sram = byteArrayOf(2)
+        val saver = SramSaver(save, loaded = { true }, read = { sram }, last = byteArrayOf(1), previous = previous)
+        assertTrue(saver.save())
+        sram = byteArrayOf(3)
+        assertTrue(saver.save())
+        assertArrayEquals(byteArrayOf(1), previous.readBytes())
+        assertArrayEquals(byteArrayOf(3), save.readBytes())
+    }
+
+    @Test
+    fun `a save whose copy can't be kept isn't written over`() {
+        val save = temp.newFile("game.srm").apply { writeBytes(byteArrayOf(1)) }
+        val blocked = temp.newFile("backups")
+        val saver = SramSaver(save, loaded = { true }, read = { byteArrayOf(2) }, last = byteArrayOf(1), previous = File(blocked, "last-play.srm"))
+        assertFalse(saver.save())
+        assertArrayEquals(byteArrayOf(1), save.readBytes())
+        assertNotNull(saver.problem)
+    }
+
+    @Test
+    fun `a failed write's reason reads as one`() {
+        assertEquals("the storage is full", SramSaver.reason(java.io.IOException("write failed: ENOSPC (No space left on device)")))
     }
 
     private val keep get() = temp.root.resolve("game.srm" + SramSaver.KEEP_SUFFIX)

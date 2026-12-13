@@ -22,4 +22,10 @@ class PlayerMessagesTest {
     fun `running warm says the next start is cooler but may be slower`() {
         assertEquals("Running warm: next start uses GL, cooler but it may run slower", PlayerMessages.runningWarm("GL"))
     }
+
+    @Test
+    fun `a save that can't be written promises another try only while the game goes on`() {
+        assertEquals("Couldn't save: the storage is full. Genkan keeps trying", PlayerMessages.notSaved("the storage is full", leaving = false))
+        assertEquals("The game couldn't be saved: the storage is full", PlayerMessages.notSaved("the storage is full", leaving = true))
+    }
 }
