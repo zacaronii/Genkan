@@ -1064,7 +1064,9 @@ class CoreActivity : ComponentActivity() {
         if (!keep) return finish()
         lifecycleScope.launch {
             val waiting = !keepOverWaiting && kotlinx.coroutines.withContext(Dispatchers.IO) { resumeWaits() }
-            say(if (waiting) "Where you left off before stays kept, not where you are now" else "Keeping where you are…")
+            // Over the launcher: with nothing to keep, the player closes before its own line could be read.
+            if (waiting) android.widget.Toast.makeText(applicationContext, "Where you left off before stays kept, not where you are now", android.widget.Toast.LENGTH_LONG).show()
+            else say("Keeping where you are…")
             kotlinx.coroutines.withTimeoutOrNull(QUIT_RESUME_WAIT_MS) { kotlinx.coroutines.withContext(Dispatchers.IO) { keepResume() } }
                 ?: Log.w(TAG, "Resume state not kept in time: the one before stays")
             finish()
