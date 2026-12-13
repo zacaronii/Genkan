@@ -9,6 +9,8 @@ import androidx.lifecycle.lifecycleScope
 import com.swordfish.libretrodroid.GLRetroView
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import io.mockk.verify
 import kotlinx.coroutines.cancelChildren
 import org.junit.After
@@ -28,6 +30,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowProcess
 import org.robolectric.shadows.ShadowToast
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Which start the player goes by. Android makes its screen again from the start it had, after it
@@ -44,16 +48,26 @@ class PlayerStartTest {
     private val second = rom("second")
     private val host = mockk<ICoreHost>(relaxed = true)
     private val made = mutableListOf<ActivityController<CoreActivity>>()
+    private val stopped = CountDownLatch(1)
 
     @Before
     fun clean() {
         File(app.filesDir, TestSaves.FOLDER).deleteRecursively()
+        // A start waits here, at getting the game's file ready: on a slow machine it would otherwise
+        // reach the core before it's stopped ([opened]), and fail some later test.
+        mockkObject(GameFile)
+        every { GameFile.prepare(any(), any(), any(), any()) } answers {
+            stopped.await(30, TimeUnit.SECONDS)
+            GameFile.Prepared.Unplayable("no core runs here")
+        }
     }
 
     @After
     fun close() {
         // Whatever was left to do on the main thread never reaches a core.
-        made.forEach { runCatching { it.get().finish() } }
+        made.forEach { runCatching { it.get().lifecycleScope.coroutineContext.cancelChildren(); it.get().finish() } }
+        stopped.countDown()
+        unmockkObject(GameFile)
     }
 
     private fun rom(name: String) = File(roms.apply { mkdirs() }, "$name.gb").apply { writeBytes(ByteArray(512) { name.length.toByte() }) }

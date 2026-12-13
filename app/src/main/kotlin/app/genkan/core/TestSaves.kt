@@ -1,5 +1,6 @@
 package app.genkan.core
 
+import android.util.Log
 import app.genkan.saves.WholeFile
 import java.io.File
 
@@ -101,7 +102,7 @@ object TestSaves {
     /** A test play's own PS2 card in its scratch [saves] folder, formatted and empty; null when it can't be made. */
     fun ps2Card(saves: File): File? = runCatching {
         File(saves, "card.ps2").also { card -> WholeFile.write(card) { it.write(Ps2Card.formatted()) } }
-    }.getOrNull()
+    }.onFailure { Log.w("TestSaves", "No memory card for the test play", it) }.getOrNull()
 
     /** Beside the cores' scratch folders: one copy, as one game plays at a time. */
     private const val SYSTEM = "system"
