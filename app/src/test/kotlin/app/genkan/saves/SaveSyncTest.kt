@@ -2611,6 +2611,58 @@ class SaveSyncTest {
     private fun nameOf(part: MultipartBody.Part): String =
         Regex("filename=\"([^\"]*)\"").find(part.headers!!["Content-Disposition"]!!)!!.groupValues[1]
 
+    @Test
+    fun `a test play's sync leaves what is noted of the real game as it was`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val test = app.genkan.core.TestSaves.redirect(
+            File(context.filesDir, app.genkan.core.TestSaves.FOLDER), "pcsx_rearmed", app.genkan.core.GameFile.keyFor(7, rom),
+            app.genkan.core.TestSaves.Paths(srm, File("x"), File("x")),
+        )
+        val states = mutableListOf<app.genkan.romm.RomMSaveState>()
+        coEvery { api.getStates(any()) } answers { Response.success(states.toList()) }
+        coEvery { api.uploadState(any(), any(), any()) } answers {
+            Response.success(app.genkan.romm.RomMSaveState(200L + states.size, 7, nameOf(thirdArg()), 1, tick().toString(), secondArg()).also { states += it })
+        }
+        // The real game: its state in step, its save's last sync failed.
+        write(srm, "real")
+        write(resumeOf("pcsx_rearmed"), "left here")
+        val sync = sync()
+        sync.sync(7, atStart = false)
+        ledger().markPending(7, waiting = true)
+        val mark = ledger().stateMark(7)
+        assertNotNull("the case", mark)
+        sync.sync(7, atStart = false, dryRun = true)
+        assertEquals("a dry run does nothing", setOf(7L), ledger().pending())
+        TestMode(context).on(60_000)
+        write(test.saveFile, "the test play's")
+        write(File(test.statesDirectory, resumeOf("pcsx_rearmed").name), "left by the test play")
+        sync.sync(7, atStart = false)
+        assertEquals("the case: the test play's synced, apart", listOf("genkan-pcsx_rearmed", SyncScope.TEST), states.map { it.emulator })
+        assertEquals(mark, ledger().stateMark(7))
+        assertEquals(setOf(7L), ledger().pending())
+        // Its own note holds: nothing new, nothing sent again.
+        sync.sync(7, atStart = false)
+        assertEquals(2, states.size)
+        // Nor does a test state that comes down.
+        ledger().setResumeNote(7, "pcsx_rearmed", SyncLedger.ResumeNote(1, "real"))
+        ledger().setStateAside(7, "pcsx_rearmed", SyncLedger.Aside(1, 1))
+        states[1] = states[1].copy(updatedAt = Instant.now().plusSeconds(60).toString())
+        coEvery { api.downloadState(201) } answers { Response.success("from RomM".toResponseBody()) }
+        sync.sync(7, atStart = true)
+        assertEquals("from RomM", File(test.statesDirectory, resumeOf("pcsx_rearmed").name).readText())
+        assertEquals("left here", resumeOf("pcsx_rearmed").readText())
+        assertEquals(mark, ledger().stateMark(7))
+        assertEquals(SyncLedger.ResumeNote(1, "real"), ledger().resumeNote(7, "pcsx_rearmed"))
+        assertEquals(SyncLedger.Aside(1, 1), ledger().stateAside(7, "pcsx_rearmed"))
+        // Nor does one that fails leave the real game waiting.
+        ledger().markPending(7, waiting = false)
+        coEvery { api.getStates(any()) } throws IOException("gone")
+        sync.sync(7, atStart = false)
+        assertTrue(ledger().pending().isEmpty())
+        TestMode(context).off()
+    }
+
     private class FakeSaveFileDao : SaveFileDao {
         private val rows = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, Long>()
         override suspend fun paths(romId: Long, emulator: String) =

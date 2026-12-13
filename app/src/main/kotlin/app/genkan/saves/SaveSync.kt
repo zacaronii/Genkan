@@ -289,8 +289,8 @@ class SaveSync @Inject constructor(
         val server = states.filter { it.emulator == emulator && it.fileName == RESUME_NAME }.maxByOrNull { StateSync.millis(it.updatedAt) ?: 0 }
         val serverAt = server?.let { StateSync.millis(it.updatedAt) ?: error("RomM's state ${it.id} has a time that doesn't read: ${it.updatedAt}") }
         val localAt = local.takeIf { it.isFile }?.lastModified()
-        ledger.settleState(romId, core.id, localAt)
-        val mark = ledger.stateMark(romId)
+        ledger.settleState(scope.ledgerId(romId), core.id, localAt)
+        val mark = ledger.stateMark(scope.ledgerId(romId))
         val action = StateSync.decide(localAt, serverAt, mark, sameSize = server != null && local.isFile && server.fileSizeBytes == local.length())
         Log.i(TAG, "Rom $romId's resume state (local ${localAt ?: "none"}, RomM ${serverAt ?: "none"}): $action")
         // A dry run says what it would do, and does nothing. RomM's comes down only before a start.
@@ -317,12 +317,12 @@ class SaveSync @Inject constructor(
         // Sent as the game's it would count as newer than the save: another device would go on from it
         // unasked. It's kept beside RomM's, in one file until the game is left with its save again.
         if ((action == StateSync.Action.UPLOAD_NEW || action == StateSync.Action.UPLOAD_REPLACE) && isFromBefore(romId, platformSlug)) {
-            val aside = ledger.stateAside(romId, core.id)?.takeIf { kept -> states.any { it.id == kept.id } }
+            val aside = ledger.stateAside(scope.ledgerId(romId), core.id)?.takeIf { kept -> states.any { it.id == kept.id } }
             if (aside?.at == localAt) return
             val what = "Resume state from before the save, kept beside RomM's"
             val sent = if (aside != null) checked(what, api.updateState(aside.id, part(RESUME_NAME)))
             else checked(what, api.uploadState(romId, emulator, part("resume-before-save-${stamp()}.state.gz")))
-            ledger.setStateAside(romId, core.id, SyncLedger.Aside(sent.id, localAt!!))
+            ledger.setStateAside(scope.ledgerId(romId), core.id, SyncLedger.Aside(sent.id, localAt!!))
             return
         }
         var own: Long? = null
@@ -338,18 +338,14 @@ class SaveSync @Inject constructor(
                 val incoming = File(dir.apply { mkdirs() }, "resume.state.gz.part")
                 body.byteStream().use { input -> incoming.outputStream().use { input.copyTo(it) } }
                 val at = incoming.lastModified()
-                val note = when {
-                    scope.test -> ledger.resumeNote(romId, core.id)
-                    saveAt != null && saveAt > serverAt!! -> SyncLedger.ResumeNote(at, SyncLedger.OTHER_SAVE)
-                    else -> null
-                }
+                val note = if (saveAt != null && saveAt > serverAt!!) SyncLedger.ResumeNote(at, SyncLedger.OTHER_SAVE) else null
                 place(romId) {
-                    ledger.setStateComing(romId, core.id, at, serverAt!!, note)
+                    ledger.setStateComing(scope.ledgerId(romId), core.id, at, serverAt!!, note)
                     // The device's kept once, as SaveStates keeps a slot's: resume.state.gz.bak.
                     if (local.isFile) local.copyTo(File(local.path + ".bak"), overwrite = true)
                     check(incoming.renameTo(local)) { "couldn't put the downloaded state in place" }
-                    ledger.setStateCame(romId, core.id, at, serverAt, note)
-                    ledger.setStateAside(romId, core.id, null)
+                    ledger.setStateCame(scope.ledgerId(romId), core.id, at, serverAt, note)
+                    ledger.setStateAside(scope.ledgerId(romId), core.id, null)
                 }
                 return
             }
@@ -367,8 +363,8 @@ class SaveSync @Inject constructor(
         // Recorded after any step, and when the same state is found on both sides with none yet.
         if (action != StateSync.Action.NOTHING || (mark == null && serverAt != null && localAt != null)) {
             val nowServer = synced?.let { StateSync.millis(it.updatedAt) } ?: serverAt ?: 0
-            ledger.setStateMark(romId, SyncLedger.StateMark(nowServer, local.takeIf { it.isFile }?.lastModified() ?: 0, own))
-            ledger.setStateAside(romId, core.id, null)
+            ledger.setStateMark(scope.ledgerId(romId), SyncLedger.StateMark(nowServer, local.takeIf { it.isFile }?.lastModified() ?: 0, own))
+            ledger.setStateAside(scope.ledgerId(romId), core.id, null)
         }
     }
 
@@ -504,6 +500,10 @@ class SaveSync @Inject constructor(
         // A device round's test play keeps its saves in scratch (TestSaves): while test mode is on,
         // only those scratch copies sync, filed as genkan-test, never the real save or slot.
         val scope = SyncScope(test = testMode.active())
+        // The list of games to try again is the real ones': not a test play's, and a dry run does nothing.
+        fun waits(again: Boolean) {
+            if (!scope.test && !dryRun) ledger.markPending(romId, waiting = again)
+        }
         lock.withLock {
             val api = session.api() ?: return@withLock false
             val deviceId = session.deviceId() ?: return@withLock false
@@ -532,23 +532,23 @@ class SaveSync @Inject constructor(
                 }
                 if (builtInFor(romId, game.platformSlug, rom)?.let { CoreSaves.ownTarget(game.platformSlug, it, rom, File(storage)) } != null) syncResume(api, romId, game.platformSlug, rom, scope, atStart, dryRun)
                 held?.let { throw it }
-                ledger.markPending(romId, waiting = false)
+                waits(false)
                 refreshCounts()
             } catch (e: Taken) {
                 // No conflict to choose in, and trying again won't help: it says whose file it is.
                 about?.let { ledger.setConflict(scope.ledgerId(romId), it.place, null) }
-                ledger.markPending(romId, waiting = false)
+                waits(false)
                 reportNotSynced(romId, scope, e.message.orEmpty())
                 refreshCounts()
             } catch (e: StillOpen) {
                 // The next start's own sync brings it down.
                 Log.i(TAG, "Rom $romId is open: RomM's save waits")
-                ledger.markPending(romId, waiting = false)
+                waits(false)
                 reportSynced(romId, scope, SaveStatus.Synced(System.currentTimeMillis(), e.message.orEmpty()))
                 refreshCounts()
             } catch (e: Unreachable) {
                 if (e is NotSynced) {
-                    ledger.markPending(romId, waiting = false)
+                    waits(false)
                     reportNotSynced(romId, scope, e.message.orEmpty())
                 } else {
                     reportFailed(romId, scope, e.message.orEmpty())
@@ -557,7 +557,7 @@ class SaveSync @Inject constructor(
             } catch (e: Exception) {
                 Log.w(TAG, "Save sync of rom $romId failed; tried again when the network is back", e)
                 // Tried again later: at the next start, and when the network comes back.
-                ledger.markPending(romId, waiting = true)
+                waits(true)
                 reportFailed(romId, scope, (e.message ?: e.javaClass.simpleName) + "; will try again")
                 refreshCounts()
             }
