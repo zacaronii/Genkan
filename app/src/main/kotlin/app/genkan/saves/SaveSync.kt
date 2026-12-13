@@ -32,8 +32,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -195,15 +204,39 @@ class SaveSync @Inject constructor(
     /** Games waiting to sync again and conflicts waiting for a choice, for Settings' status. */
     val counts: StateFlow<SyncCounts> = _counts.asStateFlow()
 
-    private suspend fun refreshCounts() {
-        val unsynced = downloads.all().first().count { it.state == DownloadState.INSTALLED && neverSyncs(it.romId, it.platformSlug) }
-        _counts.value = SyncCounts(ledger.pending().size, ledger.conflicts().keys.count { it > 0 }, unsynced)
+    private fun refreshCounts() {
+        _counts.value = SyncCounts(ledger.pending().size, ledger.conflicts().keys.count { it > 0 })
     }
+
+    /**
+     * How many downloaded games have a player that keeps its saves where they can't be synced
+     * ([SaveStatus.NotSynced]). Counted only while someone looks (Settings), never as part of a
+     * sync: again when a game comes or goes, or what plays one changes.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val unsynced: Flow<Int> = flow {
+        emitAll(
+            combine(
+                downloads.all().map { all -> all.filter { it.state == DownloadState.INSTALLED }.map { it.romId to it.platformSlug }.toSet() }.distinctUntilChanged(),
+                player.coreChoice.distinctUntilChanged(), player.enabled.distinctUntilChanged(), players.changes,
+            ) { games, choice, _, _ -> games to choice }.mapLatest { (games, choice) ->
+                // The choice is mirrored there by another reader of the same setting, maybe a moment later.
+                withTimeoutOrNull(CHOICE_WAIT_MS) { while (CoreCatalog.choice != choice) delay(20) }
+                games.count { (romId, platformSlug) -> neverSyncs(romId, platformSlug) }
+            },
+        )
+    }.catch {
+        Log.w(TAG, "The games that can't be synced couldn't be counted", it)
+        emit(0)
+    }.flowOn(Dispatchers.IO)
 
     /** Whether the player that runs [romId] keeps its save where Genkan can't sync it at all, as [ioOf] refuses it. */
     private suspend fun neverSyncs(romId: Long, platformSlug: String): Boolean {
-        val core = builtInFor(romId, platformSlug, romOf(romId))
-        return if (core != null) !core.batterySave else WatchedEmulator.BY_PLATFORM[platformSlug]?.keepsPrivate == true
+        val app = WatchedEmulator.BY_PLATFORM[platformSlug]?.keepsPrivate == true
+        val core = builtInFor(romId, platformSlug, rom = null) ?: return app
+        // Only where its app would give another answer does it matter whether the core takes the file.
+        if (core.batterySave != app) return !core.batterySave
+        return if (builtInFor(romId, platformSlug, romOf(romId)) != null) !core.batterySave else app
     }
 
     /** [romId]'s conflict found at, in any of its players' folders, or null: both copies kept until the player chooses ([resolve]). */
@@ -1628,6 +1661,8 @@ class SaveSync @Inject constructor(
         const val RESUME_NAME = "resume.state.gz"
         /** What a file name may be long, here and in RomM. */
         private const val MAX_NAME_BYTES = 255
+        /** How long the count of unsynced games waits for a changed choice to be mirrored in [CoreCatalog]. */
+        private const val CHOICE_WAIT_MS = 1_000L
         private const val CONFIRM_TIMEOUT_MS = 5_000L
         /** How long a start waits for a newer save's copy ([newerThanResume]). */
         private const val COPY_ASIDE_MS = 5_000L
@@ -1635,8 +1670,5 @@ class SaveSync @Inject constructor(
     }
 }
 
-/**
- * Games waiting to sync again, conflicts waiting for the player's choice, and downloaded games whose
- * player keeps its saves where they can't be synced ([SaveStatus.NotSynced]).
- */
+/** Games waiting to sync again, conflicts waiting for the player's choice, and downloaded games that can't be synced ([SaveSync.unsynced]). */
 data class SyncCounts(val waiting: Int, val conflicts: Int, val unsynced: Int = 0)

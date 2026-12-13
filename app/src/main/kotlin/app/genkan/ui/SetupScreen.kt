@@ -55,8 +55,9 @@ import app.genkan.yomikata.CatalogStatus
 fun SetupScreen(viewModel: SetupViewModel, onAction: (SetupAction) -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val focus by viewModel.focus.collectAsStateWithLifecycle()
+    val unsynced by remember(viewModel) { viewModel.unsynced }.collectAsStateWithLifecycle(0)
     SetupContent(
-        state = state,
+        state = state.copy(saveSync = state.saveSync.copy(unsynced = unsynced)),
         groups = viewModel.groups,
         focus = focus,
         onSelectGroup = viewModel::selectGroup,
