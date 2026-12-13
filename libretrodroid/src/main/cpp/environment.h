@@ -31,6 +31,7 @@
 #include "../../libretro-common/include/libretro.h"
 #include "log.h"
 #include "rumblestate.h"
+#include "diskcontrol.h"
 
 class Environment {
 public:
@@ -84,7 +85,8 @@ public:
     retro_hw_context_reset_t getHwContextReset() const;
     retro_hw_context_reset_t getHwContextDestroy() const;
 
-    struct retro_disk_control_callback* getRetroDiskControlCallback() const;
+    /** Genkan: the game's disks, as the core gave them to change (diskcontrol.h). */
+    const libretrodroid::DiskControl& getDiskControl() const;
 
     int getPixelFormat() const;
     bool isUseHwAcceleration() const;
@@ -119,7 +121,7 @@ private:
 private:
     retro_hw_context_reset_t hw_context_reset = nullptr;
     retro_hw_context_reset_t hw_context_destroy = nullptr;
-    struct retro_disk_control_callback *retro_disk_control_callback = nullptr;
+    libretrodroid::DiskControl diskControl;
 
     std::string savesDirectory;
     std::string systemDirectory;
