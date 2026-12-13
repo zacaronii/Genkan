@@ -1760,6 +1760,19 @@ class SaveSyncTest {
     }
 
     @Test
+    fun `a note is for its own state alone - a play whose end wasn't seen goes by time`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val sync = sync()
+        leave(sync, srm, "v1")
+        write(srm, "v2")
+        write(resumeOf("pcsx_rearmed"), "left with v2")
+        assertNull(sync.newerThanResume(7, platform))
+        write(srm, "v3")
+        assertEquals(NewerSave.COPIED, sync.newerThanResume(7, platform))
+    }
+
+    @Test
     fun `an older save put back by hand is another one too, whatever its time`() = runBlocking {
         platform = "psx"
         builtIn = true
