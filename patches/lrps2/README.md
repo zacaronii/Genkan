@@ -32,3 +32,11 @@ BIOS's (`libretrodroid/src/main/cpp/gameid.h`, tested by `gameIdTest`). A fronte
 know the call refuses it, and the core goes on as before.
 
 Drop it if LRPS2 or libretro gains a way to tell the frontend which game it runs.
+
+## 0003-write-card-changes-through.patch
+
+The core writes each change of a memory card to its file at once, but through a stdio buffer of
+64 KB that only the next write's seek or closing the card empties. When the player ends without
+closing (Android ends it in the background, or a crash), the last piece of a save was never in the
+file. The patch flushes after each write. The seek before the next write did the same, so a save
+makes the same number of writes as before, each a little earlier.

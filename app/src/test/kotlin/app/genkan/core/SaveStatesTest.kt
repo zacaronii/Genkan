@@ -129,6 +129,28 @@ class SaveStatesTest {
     }
 
     @Test
+    fun `a state that can't be set aside leaves the one kept before it, and isn't said to have stayed`() {
+        // The longest name a folder can have: the one it goes by on its way there is longer.
+        val aside = "a".repeat(253)
+        val kept = SaveStates.dirFor(root, "mgba", aside)
+        states(core = "mgba", game = aside).write(SaveStates.RESUME, byteArrayOf(5))
+        states(core = "mgba", game = "7").write(SaveStates.RESUME, byteArrayOf(6))
+        assertTrue("the case", kept.isDirectory)
+        assertFalse(SaveStates.forget(root, "7", aside) { false })
+        assertArrayEquals(byteArrayOf(5), (states(core = "mgba", game = aside).read(SaveStates.RESUME) as SaveStates.Read.State).bytes)
+        assertArrayEquals(byteArrayOf(6), (states(core = "mgba", game = "7").read(SaveStates.RESUME) as SaveStates.Read.State).bytes)
+    }
+
+    @Test
+    fun `a state whose setting aside was cut off comes back before the older one`() {
+        states(core = "mgba", game = "7-x").write(SaveStates.RESUME, byteArrayOf(5))
+        states(core = "mgba", game = "7-x.new").write(SaveStates.RESUME, byteArrayOf(6))
+        SaveStates.bringBack(root, "7", "7-x")
+        assertArrayEquals(byteArrayOf(6), (states(core = "mgba", game = "7").read(SaveStates.RESUME) as SaveStates.Read.State).bytes)
+        assertEquals(listOf("7"), SaveStates.dirFor(root, "mgba", "7").parentFile!!.list()!!.toList())
+    }
+
+    @Test
     fun `peeking reads the header alone, and says what reading would`() {
         val states = states()
         assertEquals(SaveStates.Read.Empty, states.peek(1))

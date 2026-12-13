@@ -253,11 +253,13 @@ class SaveStates(private val dir: File, private val core: String) {
          * Removes a removed game's states, whichever core wrote them; but a resume state that
          * [comesBack] doesn't know, by its time, stays with its picture: it's nowhere else, and the
          * game may be downloaded again. It stays under [aside], a folder no game is played from, until
-         * [bringBack]: the same id can be another game's by then. Says whether one stayed.
+         * [bringBack]: the same id can be another game's by then. Says whether one stayed there; one
+         * that couldn't be moved is left where it was, and so is the one kept before it.
          */
         fun forget(root: File, gameKey: String, aside: String, comesBack: (Long) -> Boolean = { true }): Boolean {
             var stayed = false
             root.listFiles()?.forEach { core ->
+                settleAside(core, aside)
                 val states = SaveStates(File(core, gameKey), core.name)
                 val at = states.savedAt(RESUME)
                 if (at == null || comesBack(at)) {
@@ -265,19 +267,30 @@ class SaveStates(private val dir: File, private val core: String) {
                 } else {
                     val stays = setOf(states.file(RESUME).name, states.picture(RESUME).name, FROM_START)
                     states.dir.listFiles()?.forEach { if (it.name !in stays) it.deleteRecursively() }
-                    val kept = File(core, aside)
-                    // One never brought back is older than this one.
-                    kept.deleteRecursively()
-                    states.dir.renameTo(kept)
-                    stayed = true
+                    if (states.dir.renameTo(arriving(core, aside))) {
+                        settleAside(core, aside)
+                        stayed = true
+                    }
                 }
             }
             return stayed
         }
 
+        /** Where a state on its way to [aside] is first, whole, so the one there goes only once this one is safe. */
+        private fun arriving(core: File, aside: String) = File(core, "$aside.new")
+
+        /** Puts what has arrived in [aside]'s place, also where that was cut off: one never brought back is older. */
+        private fun settleAside(core: File, aside: String) {
+            val arrived = arriving(core, aside)
+            if (!arrived.isDirectory) return
+            File(core, aside).deleteRecursively()
+            arrived.renameTo(File(core, aside))
+        }
+
         /** The states kept under [aside] are [gameKey]'s again; not where it has some by now. */
         fun bringBack(root: File, gameKey: String, aside: String) {
             root.listFiles()?.forEach { core ->
+                settleAside(core, aside)
                 val kept = File(core, aside)
                 val states = File(core, gameKey)
                 if (kept.isDirectory && !states.exists()) kept.renameTo(states)

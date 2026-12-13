@@ -22,3 +22,9 @@ device has.
 The same fix is upstream on Flycast's `dev` branch (flyinghead/flycast#2598, merged 2026-11-04),
 not yet on its master, which the pinned commit follows. Drop this patch when `flycastCommit` moves to
 a commit that includes #2598 (it will no longer apply then).
+
+## 0002-write-vmu-changes-through.patch
+
+The same as LRPS2's 0003: a VMU's blocks go to its file through a stdio buffer that only the next
+block's seek or closing the file empties, so the last piece of a save was lost when the player ended
+without closing. The patch flushes after each block.

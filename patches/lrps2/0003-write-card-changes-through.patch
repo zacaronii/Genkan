@@ -1,0 +1,37 @@
+diff --git a/pcsx2/MemoryCardFile.c b/pcsx2/MemoryCardFile.c
+index 01c9dec..3a06b63 100644
+--- a/pcsx2/MemoryCardFile.c
++++ b/pcsx2/MemoryCardFile.c
+@@ -198,6 +198,14 @@ static bool create_card(const char* path, uint size_mb)
+ 	}
+ }
+ 
++/* Genkan: a write to a card, on its way to the file before the next one. The
++ * stream keeps up to 64 KB in memory until the next seek or the close, so the
++ * last piece of a save was lost when the process ended without closing. */
++static bool write_through(RFILE* file, const u8* src, int64_t size)
++{
++	return filestream_write(file, src, size) == size && filestream_flush(file) == 0;
++}
++
+ static char* dup_string(const char* s)
+ {
+ 	const size_t n = strlen(s) + 1;
+@@ -427,7 +435,7 @@ s32 FileMcd_Save(uint port, uint slot, const u8* src, u32 adr, int size)
+ 	/* Just the changed region goes to the file, at once. */
+ 	if (filestream_seek(c->file, adr, RETRO_VFS_SEEK_POSITION_START) != 0)
+ 		return 0;
+-	return filestream_write(c->file, dst, size) == (int64_t)size;
++	return write_through(c->file, dst, (int64_t)size);
+ }
+ 
+ s32 FileMcd_EraseBlock(uint port, uint slot, u32 adr)
+@@ -442,7 +450,7 @@ s32 FileMcd_EraseBlock(uint port, uint slot, u32 adr)
+ 	memset(c->data + adr, 0xff, MC2_ERASE_SIZE);
+ 	if (filestream_seek(c->file, adr, RETRO_VFS_SEEK_POSITION_START) != 0)
+ 		return 0;
+-	return filestream_write(c->file, c->data + adr, MC2_ERASE_SIZE) == (int64_t)MC2_ERASE_SIZE;
++	return write_through(c->file, c->data + adr, (int64_t)MC2_ERASE_SIZE);
+ }
+ 
+ u64 FileMcd_GetCRC(uint port, uint slot)
