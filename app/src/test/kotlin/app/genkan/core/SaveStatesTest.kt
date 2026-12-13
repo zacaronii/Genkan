@@ -99,6 +99,24 @@ class SaveStatesTest {
     }
 
     @Test
+    fun `a play kept over a state that waits moves it back, and it loads once its disc is here`() {
+        var here = 1
+        val states = SaveStates(File(temp.root, "chosen"), "lrps2") { here }
+        states.leave("on disc 2", DiscNote(2, 3))
+        assertEquals(DiscNote(2, 3), states.missing(SaveStates.RESUME))
+        // The player chose to have this play kept; it and those after it are.
+        for (text in listOf("a", "b", "c")) states.leave(text)
+        assertNull(states.missing(SaveStates.RESUME))
+        assertEquals(listOf("c", "b", "on disc 2"), states.kept())
+        val given = mutableListOf<Pair<String, Int?>>()
+        val mover = StateMover(states, { "now".toByteArray() }) { state, disc -> given += state.decodeToString() to disc; StateMover.Given.DONE }
+        assertEquals(StateMover.Loaded.OtherDiscs(DiscNote(2, 3)), mover.load(SaveStates.RESUME_BEFORE_THAT))
+        here = 3
+        assertTrue(mover.load(SaveStates.RESUME_BEFORE_THAT) is StateMover.Loaded.Done)
+        assertEquals(listOf<Pair<String, Int?>>("on disc 2" to 1), given)
+    }
+
+    @Test
     fun `another device's resume state doesn't push out one that waits either`() {
         val states = states(here = 1)
         states.leave("waits", DiscNote(2, 3))

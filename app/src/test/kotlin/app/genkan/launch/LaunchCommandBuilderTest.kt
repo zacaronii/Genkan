@@ -113,6 +113,12 @@ class LaunchCommandBuilderTest {
         File(game, ".Disc 3.chd").writeBytes(ByteArray(10))
         assertEquals(2, LaunchCommandBuilder.discsOf(list))
         assertEquals(1, LaunchCommandBuilder.discsOf(File(game, ".Disc 1.chd")))
+        // A playlist Genkan makes itself is what both the player and the sync start from.
+        val made = tmp.newFolder("Made")
+        for (n in 1..3) File(made, "Made (Disc $n).chd").writeBytes(ByteArray(10))
+        val boot = LaunchCommandBuilder.bootFileIn(made)!!
+        assertEquals("m3u", boot.extension)
+        assertEquals(3, LaunchCommandBuilder.discsOf(boot))
         // These can hold several, and a playlist that can't be read says nothing.
         for (name in listOf("Game.pbp", "Game.PBP", "Game.zip", "Game.7z", "gone.m3u")) assertNull(name, LaunchCommandBuilder.discsOf(File(game, name)))
     }

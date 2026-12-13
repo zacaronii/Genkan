@@ -48,23 +48,28 @@ object Resume {
 
     /**
      * How a resume state taken now is kept, so a short play can't push a long one out:
-     * - while the newest waits for its discs ([SaveStates.missing], [waiting]), nothing is kept over it;
+     * - while the newest waits for its discs ([SaveStates.missing], [waiting]), nothing is kept over it,
+     *   unless the player chose to have this play kept ([Choice.START_KEPT], [chosen]): then it is, however short;
      * - a play that already kept one replaces its own (a pause, then the quit: one rotation a play);
      * - a play of [SHORT_PLAY_MS] or more rotates;
      * - a short play that continued from the newest replaces it (it carries on from it);
      * - a short play that started fresh (Start by mistake, a quick look) keeps nothing, unless
      *   there's no resume state at all.
      */
-    fun keepAs(keptThisPlay: Boolean, playedMs: Long, continued: Boolean, hasNewest: Boolean, waiting: Boolean = false): Keep = when {
-        waiting -> Keep.SKIP
+    fun keepAs(keptThisPlay: Boolean, playedMs: Long, continued: Boolean, hasNewest: Boolean, waiting: Boolean = false, chosen: Boolean = false): Keep = when {
+        waiting && !chosen -> Keep.SKIP
         keptThisPlay -> Keep.REPLACE
-        playedMs >= SHORT_PLAY_MS || !hasNewest -> Keep.ROTATE
+        playedMs >= SHORT_PLAY_MS || !hasNewest || chosen -> Keep.ROTATE
         continued -> Keep.REPLACE
         else -> Keep.SKIP
     }
 
-    /** The question's choices; [BACK] is only in the second one, asked for a [NewerSave]. */
-    enum class Choice { CONTINUE, START, BACK }
+    /**
+     * The question's choices; [BACK] is only in the second one, asked for a [NewerSave]. [START_KEPT]
+     * is only offered over a state that waits for its discs: this play is kept in its place, and it
+     * moves back along the kept ones. Without it a game whose disc never comes back would never continue again.
+     */
+    enum class Choice { CONTINUE, START, START_KEPT, BACK }
 
     /**
      * The question as it stands: [newer] as the game started, and whether Continue was chosen over it
@@ -74,7 +79,7 @@ object Resume {
     data class Question(val savedAt: String, val newer: NewerSave? = null, val again: Boolean = false, val discs: String? = null) {
         /** Its choices, left to right; the first is the one picked first. */
         val choices: List<Choice> = when {
-            discs != null -> listOf(Choice.START)
+            discs != null -> listOf(Choice.START, Choice.START_KEPT)
             again -> listOf(Choice.BACK, Choice.CONTINUE)
             newer == NewerSave.COPIED -> listOf(Choice.START, Choice.CONTINUE)
             newer == NewerSave.NOT_COPIED -> listOf(Choice.START)
@@ -83,7 +88,8 @@ object Resume {
 
         val text: String = when {
             discs != null -> "You left this game at $savedAt\non $discs, so you can't continue from there now.\n" +
-                "That place stays kept. Where you leave this time isn't, so save in the game."
+                "Start: that place stays, and where you stop this time isn't kept.\n" +
+                "Start and keep my place: you continue from where you stop this time. The old place moves back in the list under Load."
             again -> "Your save is newer than where you left off.\nIf you go on from there and save in the game, the newer save is replaced.\n" +
                 "A copy of it is in Genkan/save-backups."
             newer == NewerSave.COPIED -> "You left this game at $savedAt\nYour save is newer than that"
@@ -94,6 +100,7 @@ object Resume {
         fun label(choice: Choice): String = when (choice) {
             Choice.CONTINUE -> if (newer != null && !again) "Continue from before the newer save" else "Continue"
             Choice.START -> "Start"
+            Choice.START_KEPT -> "Start and keep my place"
             Choice.BACK -> "Back"
         }
 

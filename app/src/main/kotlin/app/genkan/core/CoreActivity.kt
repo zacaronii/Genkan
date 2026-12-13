@@ -97,6 +97,8 @@ class CoreActivity : ComponentActivity() {
     @Volatile private var discGoingIn = -1
     /** The resume state's disc wasn't taken by the core: the state stays as it is, whatever this play does. */
     @Volatile private var resumeDiscNotTaken = false
+    /** The player chose to have this play kept over a resume state that waits for its discs ([Resume.Choice.START_KEPT]). */
+    @Volatile private var keepOverWaiting = false
     /** The slot the state shortcuts save to and load from; [SaveStates.BEFORE_LOAD] undoes a load. */
     private var slot = 1
     private var fastForward = 1
@@ -1061,7 +1063,7 @@ class CoreActivity : ComponentActivity() {
         save()
         if (!keep) return finish()
         lifecycleScope.launch {
-            val waiting = kotlinx.coroutines.withContext(Dispatchers.IO) { resumeWaits() }
+            val waiting = !keepOverWaiting && kotlinx.coroutines.withContext(Dispatchers.IO) { resumeWaits() }
             say(if (waiting) "Where you left off before stays kept, not where you are now" else "Keeping where you are…")
             kotlinx.coroutines.withTimeoutOrNull(QUIT_RESUME_WAIT_MS) { kotlinx.coroutines.withContext(Dispatchers.IO) { keepResume() } }
                 ?: Log.w(TAG, "Resume state not kept in time: the one before stays")
@@ -1077,8 +1079,8 @@ class CoreActivity : ComponentActivity() {
         try {
             val played = android.os.SystemClock.uptimeMillis() - playStartedAt
             val waiting = resumeWaits()
-            val keep = Resume.keepAs(keptThisPlay, played, continuedThisPlay, states.savedAt(SaveStates.RESUME) != null, waiting)
-            if (waiting) {
+            val keep = Resume.keepAs(keptThisPlay, played, continuedThisPlay, states.savedAt(SaveStates.RESUME) != null, waiting, keepOverWaiting)
+            if (waiting && keep == Resume.Keep.SKIP) {
                 Log.i(TAG, "The resume state waits for its disc (${states.disc(SaveStates.RESUME)?.label}): it stays, this play's isn't kept")
                 return@withLock
             }
@@ -1298,9 +1300,10 @@ class CoreActivity : ComponentActivity() {
         resumePicture = null
         // The play starts with the answer: the question's time isn't play.
         playStartedAt = android.os.SystemClock.uptimeMillis()
-        if (choice == Resume.Choice.START) {
+        if (choice != Resume.Choice.CONTINUE) {
+            keepOverWaiting = choice == Resume.Choice.START_KEPT
             resumeAsking = false
-            Log.i(TAG, "Resume: Start")
+            Log.i(TAG, "Resume: Start" + if (keepOverWaiting) ", this play kept over the state that waits for its disc" else "")
             return
         }
         stateWork = lifecycleScope.launch(Dispatchers.IO) {
@@ -1737,7 +1740,11 @@ class CoreActivity : ComponentActivity() {
         return DiscNote.at(discGoingIn.takeIf { it >= 0 } ?: retroView.getCurrentDisk(), count)
     }
 
-    /** Gives the core [state], with disc [disc] (from 0) in first when the state says which. */
+    /**
+     * Gives the core [state], with disc [disc] (from 0) in first when the state says which. Only from
+     * [stateWork], on a background thread: it waits for a disc going in, which the emulation thread puts in.
+     */
+    @androidx.annotation.WorkerThread
     private fun giveState(state: ByteArray, disc: Int?): StateMover.Given {
         // A disc on its way in would go into the drive after the state's.
         discSwap?.let { kotlinx.coroutines.runBlocking { it.join() } }
