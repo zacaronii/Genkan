@@ -62,7 +62,7 @@ class CoreActivity : ComponentActivity() {
     private var romId = 0L
     /** What the game is drawn with: the launcher's choice, or the reader's while it plays. */
     private var look = ScreenLook.DEFAULT
-    private var host: ICoreHost? = null
+    @androidx.annotation.VisibleForTesting internal var host: ICoreHost? = null
     /** The last script load's outcome as logged, so a refusal tried again isn't logged each time. */
     @Volatile private var lastScriptLine: String? = null
     /** The core is offered Vulkan: its ladder step asks for it, and it hasn't failed this game. */
@@ -185,8 +185,64 @@ class CoreActivity : ComponentActivity() {
     private val heat = HeatCeiling()
     private val tuningStore by lazy { TuningStore(File(filesDir, "tuning")) }
 
+    /**
+     * Made again by Android after the player's process ended in the background, from the start it had
+     * then: that one's answers (which save is newer, a test play or not) are from back then, and the
+     * start the player was opened with now, if any, comes right after ([onNewIntent]). Until then
+     * nothing is opened, read or written.
+     */
+    private var unsettled = false
+    /** The game being played, as it was started: never read again from an intent. */
+    private var startedRom: File? = null
+    /** Another start that came while this game is open: made once this one's process has ended. */
+    private var nextStart: Intent? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) {
+            unsettled = true
+            return
+        }
+        start()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (unsettled) {
+            Log.i(TAG, "The player had ended: the new start counts, not the one it had")
+            unsettled = false
+            setIntent(intent)
+            start()
+            return
+        }
+        if (isFinishing && !::core.isInitialized) return
+        // The same game, still open: it's back in front, and goes on.
+        if (!quitting && PlayerStart.sameAs(startedRom, testSaves, intent)) return
+        // Another game, or this one with other saves: this process holds one core. The game is kept
+        // and closed under what it was started with, and the launcher's process makes the new start.
+        if (host == null) {
+            Log.w(TAG, "Another start while a game is open, and the launcher isn't reached: not started")
+            say(PlayerMessages.CLOSE_FIRST, NOTE_MS)
+            return
+        }
+        Log.i(TAG, "Another start: this game is kept and closed first")
+        nextStart = intent
+        quit()
+    }
+
+    /** Asks the launcher's process for the start that waited for this game to close. */
+    private fun makeNextStart() {
+        val next = nextStart ?: return
+        nextStart = null
+        try {
+            host?.relaunch(next) ?: Log.w(TAG, "The launcher isn't reached: the other game isn't started")
+        } catch (e: RemoteException) {
+            Log.w(TAG, "The launcher isn't reached: the other game isn't started")
+        }
+    }
+
+    /** Opens the game [intent] names, with the saves it says: the one place a start is read. */
+    private fun start() {
         val rom = intent.getStringExtra(EXTRA_ROM)?.let(::File)
         val platform = intent.getStringExtra(EXTRA_PLATFORM).orEmpty()
         stickCycles = BottomCycle.takesStickClicks(platform)
@@ -198,6 +254,7 @@ class CoreActivity : ComponentActivity() {
             return
         }
         core = def
+        startedRom = rom
         romId = intent.getLongExtra(EXTRA_ROM_ID, 0)
         val ladder = TuningLadders.of(def.tuning)
         tuningStep = ladder?.let { it.step(intent.getStringExtra(EXTRA_TUNING_STEP))?.id ?: it.defaultId }
@@ -1655,6 +1712,14 @@ class CoreActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Opened again with no start of its own: the old one's answers can't be used, and only the
+        // launcher can look at the saves again.
+        if (unsettled) {
+            Log.i(TAG, "The player had ended, and no new start came: closed")
+            android.widget.Toast.makeText(this, PlayerMessages.START_AGAIN, android.widget.Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
         resumedAt = android.os.SystemClock.uptimeMillis()
     }
 
@@ -1679,9 +1744,11 @@ class CoreActivity : ComponentActivity() {
         menuScreen = null
         super.onDestroy()
         if (::core.isInitialized) {
+            makeNextStart()
             runCatching { unbindService(connection) }
             // The core can't be loaded again in this process: end it, and the reader sees the game go.
-            if (isFinishing) Process.killProcess(Process.myPid())
+            // Also when Android only takes the screen away: made again here, it would load a second one.
+            Process.killProcess(Process.myPid())
         }
     }
 

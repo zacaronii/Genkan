@@ -17,6 +17,12 @@ object PlayerMessages {
     /** Shown when a game's Vulkan context failed: it starts again on GL. */
     const val VULKAN_RESTART = "Vulkan stopped: starting the game again on GL"
 
+    /** Shown when the player is opened again after Android ended it in the background, with no start to go by. */
+    const val START_AGAIN = "The game was closed in the background: start it again"
+
+    /** Shown when another game is started over this one and can't be yet. */
+    const val CLOSE_FIRST = "Close this game first, then start the other"
+
     /** Shown when the game can't be heard: its sound stream wouldn't open, or stopped. */
     fun noSound(problem: String): String = "No sound: $problem"
 

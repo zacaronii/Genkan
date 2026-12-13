@@ -30,6 +30,19 @@ and the status says so. RomM has the built-in player's.
 A player that keeps a game's save in one file is never given a zip, whatever RomM has. The save here
 stays, and the status says it's another player's.
 
+## Which start a play goes by
+
+What a play writes to (the real saves, or a test play's scratch) and what it asks about a newer save
+come from its start, and are fixed there.
+
+1. The player ended by Android in the background is made again with the start it had then. Nothing is
+   opened, read or written until the new start arrives, and that one alone counts. Opened again with
+   no start of its own, it closes and says to start the game again.
+2. A game still open gets a start for another game, or for itself with the other kind of saves: it is
+   kept and closed first, under what it was started with, and the new start is made once its process
+   has ended. If the launcher can't be reached for that, the open game stays and says so.
+3. A start for the same game and the same saves goes back to the open game.
+
 ## When RomM's save may come down
 
 1. Only in the launch's own sync, just before the game starts, or when the player picks RomM's save
