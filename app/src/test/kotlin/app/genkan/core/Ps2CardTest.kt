@@ -8,6 +8,26 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 
+/** Card images for tests, made here: none is a game's. */
+internal object TestCards {
+    /** A formatted card with one save on it, named by [mark]. */
+    fun saved(mark: Int) = Ps2Card.formatted(1_600_000_000_000).also { third(it, 0x8427, 'A'.code + mark) }
+
+    /** [saved], its root folder's chain leading to a cluster that's free. */
+    fun broken(mark: Int) = saved(mark).also { put(it, 18, 3, 0) }
+
+    /** Puts [bytes] in a page, from [at] on. */
+    fun put(card: ByteArray, page: Int, at: Int, vararg bytes: Int) = bytes.forEachIndexed { i, b -> card[page * 528 + at + i] = b.toByte() }
+
+    /** Makes the root a folder of three, its third entry in a second cluster ([next]) with [mode]. */
+    fun third(card: ByteArray, mode: Int, name: Int, next: Int = 1) {
+        put(card, 82, 4, 3)
+        put(card, 18, 0, next, 0, 0, 0x80, 0xFF, 0xFF, 0xFF, 0xFF)
+        put(card, 84, 0, mode and 0xFF, mode shr 8)
+        put(card, 84, 64, name, 0)
+    }
+}
+
 /** The formatted PS2 card Genkan makes, and what it counts as having saves. */
 class Ps2CardTest {
 
@@ -16,8 +36,7 @@ class Ps2CardTest {
     private fun page(number: Int) = card.copyOfRange(number * 528, number * 528 + 528)
     private fun cluster(number: Int) = ByteBuffer.wrap(page(number * 2).copyOf(512) + page(number * 2 + 1).copyOf(512)).order(ByteOrder.LITTLE_ENDIAN)
 
-    /** Puts [bytes] in the page at [at] of it, as a game that wrote there. */
-    private fun ByteArray.with(page: Int, at: Int, vararg bytes: Int) = copyOf().also { c -> bytes.forEachIndexed { i, b -> c[page * 528 + at + i] = b.toByte() } }
+    private fun ByteArray.with(page: Int, at: Int, vararg bytes: Int) = copyOf().also { TestCards.put(it, page, at, *bytes) }
 
     @Test
     fun `a formatted card is the same bytes each time, but for its time`() {
@@ -89,25 +108,52 @@ class Ps2CardTest {
         assertFalse("a save deleted again", Ps2Card.hasSaves(withThird(mode = 0x0427)))
     }
 
-    /** A root folder of three, its third entry in a second cluster with [mode]. */
-    private fun withThird(mode: Int, next: Int = 1) = card
-        .with(82, 4, 3)
-        .with(18, 0, next, 0, 0, 0x80, 0xFF, 0xFF, 0xFF, 0xFF)
-        .with(84, 0, mode and 0xFF, mode shr 8)
-        .with(84, 64, 'S'.code, 0)
+    private fun withThird(mode: Int, next: Int = 1) = card.copyOf().also { TestCards.third(it, mode, 'S'.code, next) }
 
     @Test
-    fun `a card with a save has one`() {
+    fun `a card with a save has one, and is whole`() {
         assertTrue(Ps2Card.hasSaves(withThird(mode = 0x8427)))
+        assertTrue(Ps2Card.isWhole(withThird(mode = 0x8427)))
+        assertTrue(Ps2Card.isWhole(card))
+        assertFalse(Ps2Card.isBlank(card))
     }
 
     @Test
-    fun `one that can't be followed counts as having saves`() {
-        assertTrue("another size", Ps2Card.hasSaves(card.copyOf(card.size - 1)))
-        assertTrue("another format", Ps2Card.hasSaves(card.with(0, 0, 0)))
-        assertTrue("a root that ends early", Ps2Card.hasSaves(card.with(82, 4, 3)))
-        assertTrue("a root past the card", Ps2Card.hasSaves(card.with(0, 60, 0, 0, 0, 0x10)))
-        assertTrue("a chain through a free cluster", Ps2Card.hasSaves(withThird(mode = 0x0427).with(18, 3, 0)))
-        assertTrue("a chain past the card", Ps2Card.hasSaves(withThird(mode = 0x0427, next = 0xFF).with(18, 1, 0xFF, 0xFF, 0xFF)))
+    fun `one that can't be followed counts as having saves, and isn't whole`() {
+        val damaged = mapOf(
+            "another size" to card.copyOf(card.size - 1),
+            "a byte too many" to withThird(mode = 0x8427).copyOf(card.size + 1),
+            "another format" to card.with(0, 0, 0),
+            "another layout" to card.with(0, 42, 1),
+            "a root that ends early" to card.with(82, 4, 3),
+            "a root past the card" to card.with(0, 60, 0, 0, 0, 0x10),
+            "a chain through a free cluster" to withThird(mode = 0x0427).with(18, 3, 0),
+            "a chain past the card" to withThird(mode = 0x0427).with(18, 1, 0xFF, 0xFF, 0xFF),
+            "a save, then a broken chain" to withThird(mode = 0x8427).with(82, 4, 5),
+            "a root of nothing" to card.with(82, 4, 0),
+            "a root without its parent" to card.with(82, 4, 1),
+            "a root of less than nothing" to card.with(82, 4, 0xFF, 0xFF, 0xFF, 0xFF),
+            "a root larger than the card" to card.with(82, 4, 0xFF, 0xFF, 0xFF, 0x7F),
+        )
+        for ((what, bytes) in damaged) {
+            assertTrue(what, Ps2Card.hasSaves(bytes))
+            assertFalse(what, Ps2Card.isWhole(bytes))
+        }
+    }
+
+    @Test(timeout = 5_000)
+    fun `a chain that goes round isn't whole`() {
+        // The second cluster leads to itself, and the folder says it's as long as a card allows.
+        val round = withThird(mode = 0x0427).with(82, 4, 0x00, 0x40).with(18, 4, 1, 0, 0, 0x80)
+        assertFalse(Ps2Card.isWhole(round))
+        assertTrue(Ps2Card.hasSaves(round))
+    }
+
+    @Test
+    fun `a blank card is neither whole nor anything to keep`() {
+        val blank = ByteArray(Ps2Card.SIZE) { -1 }
+        assertTrue(Ps2Card.isBlank(blank))
+        assertFalse(Ps2Card.isWhole(blank))
+        assertFalse("one cut short isn't blank", Ps2Card.isBlank(blank.copyOf(2048)))
     }
 }

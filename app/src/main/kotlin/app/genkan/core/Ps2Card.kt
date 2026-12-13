@@ -61,40 +61,55 @@ object Ps2Card {
      * Whether [card] has anything on it to keep. Blank and only formatted ones haven't; one that can't
      * be followed (another size, a broken chain) counts as having something.
      */
-    fun hasSaves(card: ByteArray): Boolean {
-        if (card.all { it == (-1).toByte() }) return false
-        if (card.size != SIZE || !String(card, 0, MAGIC.length, Charsets.ISO_8859_1).startsWith(MAGIC)) return true
+    fun hasSaves(card: ByteArray): Boolean = !isBlank(card) && root(card) != Root.EMPTY
+
+    /** Whether [card] is a card a game can go on with: its size, its format, and its root folder followed to the end. */
+    fun isWhole(card: ByteArray): Boolean = root(card) != Root.BROKEN
+
+    /** Never formatted, or unformatted: a game offers to format it. */
+    fun isBlank(card: ByteArray): Boolean = card.size == SIZE && card.all { it == (-1).toByte() }
+
+    private enum class Root { EMPTY, HAS_SAVES, BROKEN }
+
+    private fun root(card: ByteArray): Root {
+        if (card.size != SIZE || !String(card, 0, MAGIC.length, Charsets.ISO_8859_1).startsWith(MAGIC)) return Root.BROKEN
         return try {
-            rootHasMore(card)
+            followRoot(card)
         } catch (_: IndexOutOfBoundsException) {
-            true
+            Root.BROKEN
+        } catch (_: ArithmeticException) {
+            Root.BROKEN
         }
     }
 
-    private fun rootHasMore(card: ByteArray): Boolean {
+    private fun followRoot(card: ByteArray): Root {
         val top = ByteBuffer.wrap(readPage(card, 0)).order(ByteOrder.LITTLE_ENDIAN)
-        // Another layout than the 8 MB card's: not read here, so kept.
-        if (top.getShort(40).toInt() != PAGE || top.getShort(42).toInt() != 2) return true
+        // Another layout than the 8 MB card's: not read here.
+        if (top.getShort(40).toInt() != PAGE || top.getShort(42).toInt() != 2) return Root.BROKEN
         val files = top.getInt(52)
         var at = top.getInt(60)
         val entries = readCluster(card, files + at).getInt(4)
+        // It has at least itself and its parent, and at most what fits the card.
+        if (entries !in 2..CLUSTERS * (CLUSTER / ENTRY)) return Root.BROKEN
+        val followed = mutableSetOf<Int>()
+        var found = Root.EMPTY
         var seen = 0
-        while (seen < entries) {
+        while (true) {
+            if (!followed.add(at)) return Root.BROKEN
             val part = readCluster(card, files + at)
             for (i in 0 until CLUSTER / ENTRY) {
                 if (seen++ >= entries) break
                 val exists = part.getShort(i * ENTRY).toInt() and EXISTS != 0
                 val name = ByteArray(32) { part.get(i * ENTRY + 64 + it) }.takeWhile { it != 0.toByte() }.toByteArray().toString(Charsets.ISO_8859_1)
-                if (exists && name != "." && name != "..") return true
+                if (exists && name != "." && name != "..") found = Root.HAS_SAVES
             }
-            if (seen >= entries) break
+            if (seen >= entries) return found
             val table = readCluster(card, top.getInt(80 + at / ENTRIES / ENTRIES * 4))
             val next = readCluster(card, table.getInt(at / ENTRIES % ENTRIES * 4)).getInt(at % ENTRIES * 4)
             // The chain ends before the folder does.
-            if (next >= 0 || next == LAST) return true
+            if (next >= 0 || next == LAST) return Root.BROKEN
             at = next and 0x7FFFFFFF
         }
-        return false
     }
 
     private fun superblock(): ByteArray {

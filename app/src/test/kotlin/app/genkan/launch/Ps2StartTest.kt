@@ -11,6 +11,7 @@ import app.genkan.core.Ps2Card
 import app.genkan.core.Ps2Cards
 import app.genkan.core.ScreenLook
 import app.genkan.core.ScreenLooks
+import app.genkan.core.TestCards
 import app.genkan.download.DownloadEntity
 import app.genkan.download.DownloadState
 import app.genkan.library.GameEntity
@@ -113,7 +114,7 @@ class Ps2StartTest {
     @Test
     fun `the shared card's copy is told to the player`() {
         shared.parentFile!!.mkdirs()
-        shared.writeBytes(ByteArray(2048) { 5 })
+        shared.writeBytes(TestCards.saved(5))
         val start = launch().second!!
         assertArrayEquals(shared.readBytes(), card.readBytes())
         assertEquals("Its memory card starts as a copy of the one all PS2 games had", start.getStringExtra(CoreActivity.EXTRA_CARD_NOTE))

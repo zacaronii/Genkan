@@ -181,11 +181,18 @@ Before, all of them wrote to one shared card in Genkan's own files.
    shared card can't be read, or the new one can't be written, the game doesn't start and says why.
 4. A game renamed in RomM, or given another id there, keeps its card. Two games with one file name have
    a card each: the second one's name has its RomM id in it. If `cards.json` is lost, the cards are
-   found by their names.
+   found by their names. Where two games have the name and it isn't clear whose `<file name>.ps2` is,
+   it isn't used, and the player is told. Renamed to `<file name> (<RomM id>).ps2`, in place of the new
+   one, it's that game's.
 5. Before each play the card is copied to `save-backups/lrps2/<card>/last-play.ps2`, over the copy of
-   the play before. If that fails the game starts, and says so.
+   the play before. If that fails the game starts, and says so. A damaged card (another size, not
+   formatted, its root folder can't be followed) never goes over that copy: the game doesn't start, and
+   says where the copy is. Only a blank card nothing was kept of is left to the game to format.
 6. A card that has gone is replaced by a new one as in 1, which the player is told. Its last copy stays
-   in `save-backups`, and later copies don't go over it.
+   in `save-backups`, and later copies don't go over it. A second card that has gone is told too; it's
+   made again only together with the first.
+7. A damaged shared card isn't given to a game, which then starts with an empty one and is told. Its
+   copy is in `save-backups/lrps2/shared`.
 
 ## Test plays
 

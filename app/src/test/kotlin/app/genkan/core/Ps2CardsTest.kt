@@ -41,8 +41,7 @@ class Ps2CardsTest {
         shared = temp.newFolder("system")
     }
 
-    /** A card with something on it: any that isn't a formatted one counts (Ps2CardTest). */
-    private fun saved(mark: Int) = ByteArray(2048) { mark.toByte() }
+    private fun saved(mark: Int) = TestCards.saved(mark)
     private fun File.holds(bytes: ByteArray) = assertArrayEquals(bytes, readBytes())
 
     private fun ready(game: Game, library: List<Game> = listOf(game), open: Boolean = false) = cards.forLaunch(game, library, open).let {
@@ -240,7 +239,7 @@ class Ps2CardsTest {
         card.writeBytes(ByteArray(0))
         val made = ready(one)
         made.first.holds(Ps2Card.formatted(1_700_000_000_000))
-        assertTrue(made.note!!, made.note!!.startsWith("Its memory card was gone: this is a new one"))
+        assertEquals("Its memory card was gone: this is a new one (the old one's last copy is Genkan/save-backups/lrps2/Sample (Japan)/gone-1700000000000.ps2)", made.note)
         made.first.writeBytes(saved(2))
         ready(one)
         File(backups, "Sample (Japan)/gone-1700000000000.ps2").holds(saved(1))
@@ -274,5 +273,146 @@ class Ps2CardsTest {
     @Test
     fun `a folder's name has no type`() {
         assertEquals("Sample Vol.2.ps2", ready(Game(8, "Sample Vol.2", "Volume", 8)).first.name)
+    }
+
+    private val last get() = File(backups, "Sample (Japan)/last-play.ps2")
+    private val firstCard get() = File(folder, "Sample (Japan).ps2")
+
+    @Test
+    fun `a damaged card never goes over its last good copy, and the game doesn't start`() {
+        val damaged = mapOf(
+            "cut short" to saved(2).copyOf(100_000),
+            "broken chain" to TestCards.broken(2),
+            "blank" to ByteArray(Ps2Card.SIZE) { -1 },
+        )
+        for ((what, bytes) in damaged) {
+            File(storage, "Genkan").deleteRecursively()
+            ready(one).first.writeBytes(saved(1))
+            ready(one)
+            last.holds(saved(1))
+            firstCard.writeBytes(bytes)
+            // Its time the same as the copy's, too: damage doesn't always change it.
+            firstCard.setLastModified(last.lastModified())
+            repeat(2) {
+                val reason = refused(one)
+                assertTrue("$what: $reason", reason.contains("Sample (Japan).ps2 in Genkan/saves/lrps2 is damaged") && reason.contains("Genkan/save-backups/lrps2/Sample (Japan)/last-play.ps2"))
+            }
+            last.holds(saved(1))
+            firstCard.holds(bytes)
+        }
+        // As the message says: the copy put back plays again.
+        firstCard.writeBytes(last.readBytes())
+        assertNull(ready(one).note)
+    }
+
+    @Test
+    fun `a damaged card with no copy says so, and deleted it's a new one`() {
+        ready(one).first.writeBytes(TestCards.broken(1))
+        assertTrue(refused(one).contains("no copy of it"))
+        assertFalse(last.exists())
+        firstCard.delete()
+        assertEquals("Its memory card was gone: this is a new one", ready(one).note)
+    }
+
+    @Test
+    fun `a blank card that never was more is the game's to format`() {
+        ready(one).first.writeBytes(ByteArray(Ps2Card.SIZE) { -1 })
+        assertNull(ready(one).note)
+    }
+
+    @Test
+    fun `a damaged second card stops the start too, also when the first is gone`() {
+        File(shared, "Mcd002.ps2").writeBytes(saved(2))
+        val made = ready(one)
+        ready(one)
+        made.second!!.writeBytes(TestCards.broken(3))
+        assertTrue(refused(one).contains("(card 2).ps2"))
+        made.first.delete()
+        assertTrue(refused(one).contains("(card 2).ps2"))
+        assertFalse(made.first.exists())
+        File(backups, "Sample (Japan) (card 2)/last-play.ps2").holds(saved(2))
+    }
+
+    @Test
+    fun `a damaged shared card isn't given to a game, and that's said`() {
+        File(shared, "Mcd001.ps2").writeBytes(TestCards.broken(1))
+        File(shared, "Mcd002.ps2").writeBytes(saved(2))
+        val made = ready(one)
+        made.first.holds(Ps2Card.formatted(1_700_000_000_000))
+        made.second!!.holds(saved(2))
+        assertTrue(made.note!!, made.note!!.contains("is damaged and wasn't copied (it's in Genkan/save-backups/lrps2/shared/Mcd001.ps2)"))
+        File(backups, "shared/Mcd001.ps2").holds(TestCards.broken(1))
+        assertNull(ready(one).note)
+    }
+
+    @Test
+    fun `a second card that's gone is said once, and its last copy stays`() {
+        File(shared, "Mcd002.ps2").writeBytes(saved(2))
+        val second = ready(one).second!!
+        ready(one)
+        for (gone in listOf<() -> Unit>({ second.delete() }, { second.writeBytes(ByteArray(0)) })) {
+            second.writeBytes(saved(3))
+            ready(one)
+            gone()
+            val start = ready(one)
+            assertNull(start.second)
+            assertEquals("Its second memory card was gone (the old one's last copy is Genkan/save-backups/lrps2/Sample (Japan) (card 2)/gone-1700000000000.ps2)", start.note)
+            assertNull(ready(one).note)
+            File(backups, "Sample (Japan) (card 2)/gone-1700000000000.ps2").holds(saved(3))
+        }
+    }
+
+    @Test
+    fun `with both cards gone, both last copies stay`() {
+        File(shared, "Mcd002.ps2").writeBytes(saved(2))
+        val made = ready(one)
+        made.first.writeBytes(saved(4))
+        made.second!!.writeBytes(saved(5))
+        ready(one)
+        made.first.delete()
+        made.second!!.delete()
+        val again = ready(one)
+        again.second!!.holds(saved(2))
+        assertTrue(again.note!!, again.note!!.contains("was gone: this is a new one") && again.note!!.contains("second memory card was gone"))
+        ready(one)
+        File(backups, "Sample (Japan)/gone-1700000000000.ps2").holds(saved(4))
+        File(backups, "Sample (Japan) (card 2)/gone-1700000000000.ps2").holds(saved(5))
+    }
+
+    @Test
+    fun `with the list lost, a card two games could own isn't guessed at`() {
+        ready(one, listOf(one, two)).first.writeBytes(saved(1))
+        File(folder, Ps2Cards.LIST).delete()
+        val start = ready(two, listOf(one, two))
+        assertEquals("Sample (Japan) (2).ps2", start.first.name)
+        assertTrue(start.note!!, start.note!!.contains("Sample (Japan).ps2 may be this one's, so it wasn't used"))
+        // The other has its own by now, so it's the first one's: still said.
+        val first = ready(one, listOf(one, two))
+        first.first.holds(saved(1))
+        assertTrue(first.note!!, first.note!!.contains("Sample (Japan).ps2 was taken as this one's"))
+        assertNull(ready(one, listOf(one, two)).note)
+    }
+
+    @Test
+    fun `an empty card two games could own is taken without a word`() {
+        ready(one, listOf(one, two))
+        File(folder, Ps2Cards.LIST).delete()
+        val start = ready(two, listOf(one, two))
+        assertEquals("Sample (Japan).ps2", start.first.name)
+        assertNull(start.note)
+    }
+
+    @Test
+    fun `with the list lost, a card with the game's id is its own whatever else is there`() {
+        ready(one, listOf(one, two)).first.writeBytes(saved(1))
+        ready(two, listOf(one, two)).first.writeBytes(saved(2))
+        File(folder, Ps2Cards.LIST).delete()
+        val start = ready(two, listOf(one, two))
+        start.first.holds(saved(2))
+        assertNull(start.note)
+        // And with the other game's gone, its name free.
+        File(folder, Ps2Cards.LIST).delete()
+        firstCard.delete()
+        ready(two, listOf(one, two)).first.holds(saved(2))
     }
 }
