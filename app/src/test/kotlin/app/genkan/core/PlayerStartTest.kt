@@ -171,6 +171,20 @@ class PlayerStartTest {
     }
 
     @Test
+    fun `the launcher's word to close keeps and closes the open game`() {
+        val player = player(start(first, test = true)).opened { create() }.start().resume()
+        val game = player.get()
+        loaded(game, byteArrayOf(1, 2, 3), byteArrayOf(4, 5, 6))
+        // As it arrives: on a thread of the binder's.
+        Thread { game.field<app.genkan.core.ICoreSession>("session").quit() }.apply { start(); join() }
+        settle(game)
+        assertArrayEquals(byteArrayOf(1, 2, 3), game.savesTo().readBytes())
+        assertArrayEquals(byteArrayOf(4, 5, 6), (game.statesTo().read(SaveStates.RESUME) as SaveStates.Read.State).bytes)
+        player.pause().stop().destroy()
+        verify(exactly = 0) { host.relaunch(any()) }
+    }
+
+    @Test
     fun `the same game goes on when it is started again`() {
         val player = player(start(first, test = true)).opened { create() }.start().resume()
         loaded(player.get(), byteArrayOf(1), byteArrayOf(2))
