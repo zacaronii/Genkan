@@ -295,11 +295,6 @@ class SaveSync @Inject constructor(
         Log.i(TAG, "Rom $romId's resume state (local ${localAt ?: "none"}, RomM ${serverAt ?: "none"}): $action")
         // A dry run says what it would do, and does nothing. RomM's comes down only before a start.
         if (dryRun || (action == StateSync.Action.DOWNLOAD && !atStart)) return
-        // Sent now it would count as newer than the save: another device would go on from it unasked.
-        if ((action == StateSync.Action.UPLOAD_NEW || action == StateSync.Action.UPLOAD_REPLACE) && isFromBefore(romId, platformSlug)) {
-            Log.i(TAG, "Rom $romId's resume state is from before its save: it stays here until the game is left with that one")
-            return
-        }
         val part = { name: String -> MultipartBody.Part.createFormData("stateFile", name, local.asRequestBody(OCTET)) }
         // Every call's answer is checked: a failed one fails the sync (tried again later) and
         // leaves the last synced times as they were.
@@ -313,11 +308,22 @@ class SaveSync @Inject constructor(
             Log.i(TAG, "$what: ${response.code()}")
             return body
         }
+        fun stamp() = java.time.LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
         // This device's own beside RomM's, after both were kept: the one it has, or where that's gone or none yet, a new one.
         suspend fun uploadOwn(): Long {
             mark?.own?.takeIf { id -> states.any { it.id == id } }?.let { return checked("This device's own resume state", api.updateState(it, part(RESUME_NAME))).id }
-            val stamp = java.time.LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
-            return checked("Resume state kept beside RomM's", api.uploadState(romId, emulator, part("resume-$stamp.state.gz"))).id
+            return checked("Resume state kept beside RomM's", api.uploadState(romId, emulator, part("resume-${stamp()}.state.gz"))).id
+        }
+        // Sent as the game's it would count as newer than the save: another device would go on from it
+        // unasked. It's kept beside RomM's, in one file until the game is left with its save again.
+        if ((action == StateSync.Action.UPLOAD_NEW || action == StateSync.Action.UPLOAD_REPLACE) && isFromBefore(romId, platformSlug)) {
+            val aside = ledger.stateAside(romId, core.id)?.takeIf { kept -> states.any { it.id == kept.id } }
+            if (aside?.at == localAt) return
+            val what = "Resume state from before the save, kept beside RomM's"
+            val sent = if (aside != null) checked(what, api.updateState(aside.id, part(RESUME_NAME)))
+            else checked(what, api.uploadState(romId, emulator, part("resume-before-save-${stamp()}.state.gz")))
+            ledger.setStateAside(romId, core.id, SyncLedger.Aside(sent.id, localAt!!))
+            return
         }
         var own: Long? = null
         val synced: app.genkan.romm.RomMSaveState? = when (action) {
@@ -343,6 +349,7 @@ class SaveSync @Inject constructor(
                     if (local.isFile) local.copyTo(File(local.path + ".bak"), overwrite = true)
                     check(incoming.renameTo(local)) { "couldn't put the downloaded state in place" }
                     ledger.setStateCame(romId, core.id, at, serverAt, note)
+                    ledger.setStateAside(romId, core.id, null)
                 }
                 return
             }
@@ -361,6 +368,7 @@ class SaveSync @Inject constructor(
         if (action != StateSync.Action.NOTHING || (mark == null && serverAt != null && localAt != null)) {
             val nowServer = synced?.let { StateSync.millis(it.updatedAt) } ?: serverAt ?: 0
             ledger.setStateMark(romId, SyncLedger.StateMark(nowServer, local.takeIf { it.isFile }?.lastModified() ?: 0, own))
+            ledger.setStateAside(romId, core.id, null)
         }
     }
 

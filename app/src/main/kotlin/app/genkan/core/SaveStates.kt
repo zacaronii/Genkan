@@ -224,9 +224,22 @@ class SaveStates(private val dir: File, private val core: String) {
         /** Where a game's states are kept, under [root] (`files/states`). */
         fun dirFor(root: File, core: String, gameKey: String): File = File(root, "$core/$gameKey")
 
-        /** Removes a removed game's states, whichever core wrote them. */
-        fun forget(root: File, gameKey: String) {
-            root.listFiles()?.forEach { File(it, gameKey).deleteRecursively() }
+        /**
+         * Removes a removed game's states, whichever core wrote them; but a resume state that
+         * [comesBack] doesn't know, by its time, stays with its picture: it's nowhere else, and the
+         * game may be downloaded again.
+         */
+        fun forget(root: File, gameKey: String, comesBack: (Long) -> Boolean = { true }) {
+            root.listFiles()?.forEach { core ->
+                val states = SaveStates(File(core, gameKey), core.name)
+                val at = states.savedAt(RESUME)
+                if (at == null || comesBack(at)) {
+                    states.dir.deleteRecursively()
+                } else {
+                    val stays = setOf(states.file(RESUME).name, states.picture(RESUME).name, FROM_START)
+                    states.dir.listFiles()?.forEach { if (it.name !in stays) it.deleteRecursively() }
+                }
+            }
         }
     }
 }
