@@ -74,7 +74,9 @@ class SaveSyncTest {
     private val dropped = MutableSharedFlow<Long>(extraBufferCapacity = 8)
     private var platform = "psp"
     private var builtIn = false
-    private var signedIn = true
+    @Volatile private var signedIn = true
+    /** Syncs that found no network. */
+    private val offline = java.util.concurrent.atomic.AtomicInteger()
     /** The game open in the built-in player, and the one whose play hasn't ended. */
     private val running = MutableStateFlow<CoreGame?>(null)
     private var playing: Long? = null
@@ -256,7 +258,7 @@ class SaveSyncTest {
     private fun sync() = SaveSync(
         context,
         mockk<RomMSession>(relaxed = true) {
-            every { api() } answers { this@SaveSyncTest.api.takeIf { signedIn } }
+            every { api() } answers { if (signedIn) this@SaveSyncTest.api else null.also { offline.incrementAndGet() } }
             coEvery { deviceId() } returns "device"
         },
         mockk<DownloadDao> {
@@ -1961,9 +1963,15 @@ class SaveSyncTest {
         sync.beforeLaunch(7, platform)
         write(save, text)
         write(resumeOf(core), "left with $text")
-        if (ended.subscriptionCount.value == 0) sync.start()
+        // The play's end syncs in the background, and a first start tries what waits: both while it's offline.
+        var syncs = offline.get() + 1
+        if (ended.subscriptionCount.value == 0) {
+            syncs += ledger().pending().size
+            sync.start()
+        }
         withTimeout(5_000) { while (ended.subscriptionCount.value == 0) delay(10) }
         ended.emit(SessionTracker.Ended(7, "app.genkan"))
+        withTimeout(5_000) { while (offline.get() < syncs) delay(10) }
         if (noted) withTimeout(5_000) { while (ledger().resumeNote(7, core)?.stateAt != resumeOf(core).lastModified()) delay(10) }
         signedIn = was
     }
