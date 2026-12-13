@@ -794,7 +794,8 @@ class CoreActivity : ComponentActivity() {
         }
 
         override fun quit() {
-            runOnUiThread { quit() }
+            // The activity's own: this one would call itself.
+            runOnUiThread { this@CoreActivity.quit() }
         }
 
         override fun setLook(name: String) {
