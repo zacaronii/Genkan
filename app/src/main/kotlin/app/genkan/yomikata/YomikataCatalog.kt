@@ -125,9 +125,13 @@ class YomikataCatalog @Inject constructor(
                 Log.w(TAG, "Bad entry $path: $it")
                 return@withLock EntryLookup.Failed("$path doesn't read as an entry: ${it.message}", retry = false)
             }
-        // Tables have no hash of their own: fetched again whenever their entry changed.
+        val hashes = record.optJSONObject("tables")
         entry.tables.forEach { table ->
-            if (!fresh || !File(dir, table).isFile) runCatching { save(table, fetch(table)) }
+            val hash = hashes?.optString(table).orEmpty()
+            runCatching {
+                // Its own hash says when it changed; in an index without one, it's fetched again with its entry.
+                if (hash.isNotEmpty()) file(table, hash) else if (!fresh || !File(dir, table).isFile) save(table, fetch(table))
+            }.onFailure { Log.i(TAG, "The table on the device stays: ${it.message}") }
         }
         EntryLookup.Found(entry)
     }
