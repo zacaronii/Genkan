@@ -1239,7 +1239,47 @@ class SaveSyncTest {
         assertEquals(0, sync.counts.value.waiting)
         val archived = romm.archive().values.map { unzip(it).values.single() }
         assertEquals(setOf("here", "here, played on", "the other's"), archived.toSet())
-        assertTrue("${romm.archive().keys}", romm.archive().keys.count { it.matches(Regex("Game-\\d{8}-\\d{6}-[0-9a-f]{8}\\.zip")) } == 2)
+        for (ending in listOf("", "-latest")) {
+            assertTrue("${romm.archive().keys}", romm.archive().keys.count { it.matches(Regex("Game-\\d{8}-\\d{6}-[0-9a-f]{8}$ending\\.zip")) } == 1)
+        }
+    }
+
+    @Test
+    fun `a conflict left alone for many plays leaves two archives - the save it began with and the latest`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        romm.put(zip(path to "there"))
+        write(save, "here")
+        sync().sync(7, atStart = true)
+        repeat(5) {
+            write(save, "here, play $it")
+            sync().sync(7, atStart = false)
+        }
+        assertEquals(setOf("here", "here, play 4"), romm.archive().values.map { unzip(it).values.single() }.toSet())
+        assertEquals(2, romm.archive().size)
+        // The next conflict has its own.
+        assertEquals(SaveSync.Settled.DONE, sync().resolve(7, keepDevice = true))
+        romm.put(zip(path to "there again"))
+        write(save, "here again")
+        sync().sync(7, atStart = true)
+        assertNotNull(sync().conflictAt(7))
+        assertEquals(setOf("here", "here, play 4", "here again"), romm.archive().values.map { unzip(it).values.single() }.toSet())
+    }
+
+    @Test
+    fun `what fails during a conflict is said beside it, and the choice stays`() = runBlocking {
+        conflictInTheApp()
+        val reached = shizuku
+        shizuku = mockk { coEvery { files() } returns null }
+        val sync = sync()
+        sync.sync(7, atStart = false)
+        fun why() = (sync.status.value[7] as SaveStatus.Conflict).why
+        assertTrue("${sync.status.value[7]}", "Shizuku isn't running" in why().orEmpty())
+        assertEquals(SaveSync.Settled.FAILED, sync.resolve(7, keepDevice = true))
+        assertTrue("${sync.status.value[7]}", "Shizuku isn't running" in why().orEmpty())
+        shizuku = reached
+        val again = sync()
+        again.sync(7, atStart = false)
+        assertNull("${again.status.value[7]}", (again.status.value[7] as SaveStatus.Conflict).why)
     }
 
     @Test

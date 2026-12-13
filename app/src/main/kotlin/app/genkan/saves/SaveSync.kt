@@ -55,8 +55,8 @@ import javax.inject.Singleton
 /** How a game's save stands after its last sync. */
 sealed class SaveStatus {
     data class Synced(val at: Long, val what: String) : SaveStatus()
-    /** Both sides changed. The device's copy was kept and also uploaded as an archive. */
-    data class Conflict(val at: Long) : SaveStatus()
+    /** Both sides changed. The device's copy was kept and also uploaded as an archive. [why]: what failed since, if the last sync did. */
+    data class Conflict(val at: Long, val why: String? = null) : SaveStatus()
     data class Failed(val at: Long, val reason: String) : SaveStatus()
 }
 
@@ -221,11 +221,12 @@ class SaveSync @Inject constructor(
                 Settled.GAME_OPEN
             } catch (e: Taken) {
                 about?.let { ledger.setConflict(scope.ledgerId(romId), it.place, null) }
-                report(romId, SaveStatus.Failed(System.currentTimeMillis(), e.message.orEmpty()))
+                reportFailed(romId, scope, e.message.orEmpty())
                 refreshCounts()
                 Settled.ANOTHER_GAMES
             } catch (e: Exception) {
                 Log.w(TAG, "Settling rom $romId's conflict failed", e)
+                reportFailed(romId, scope, e.message ?: e.javaClass.simpleName)
                 Settled.FAILED
             }
         }
@@ -372,29 +373,23 @@ class SaveSync @Inject constructor(
                 // No conflict to choose in, and trying again won't help: it says whose file it is.
                 about?.let { ledger.setConflict(scope.ledgerId(romId), it.place, null) }
                 ledger.markPending(romId, waiting = false)
-                report(romId, SaveStatus.Failed(System.currentTimeMillis(), e.message.orEmpty()))
+                reportFailed(romId, scope, e.message.orEmpty())
                 refreshCounts()
             } catch (e: StillOpen) {
                 // The next start's own sync brings it down.
                 Log.i(TAG, "Rom $romId is open: RomM's save waits")
                 ledger.markPending(romId, waiting = false)
-                report(romId, SaveStatus.Synced(System.currentTimeMillis(), e.message.orEmpty()))
+                reportSynced(romId, scope, SaveStatus.Synced(System.currentTimeMillis(), e.message.orEmpty()))
                 refreshCounts()
             } catch (e: Unreachable) {
                 if (e is NotSynced) ledger.markPending(romId, waiting = false)
-                report(romId, SaveStatus.Failed(System.currentTimeMillis(), e.message.orEmpty()))
+                reportFailed(romId, scope, e.message.orEmpty())
                 refreshCounts()
             } catch (e: Exception) {
                 Log.w(TAG, "Save sync of rom $romId failed; tried again when the network is back", e)
                 // Tried again later: at the next start, and when the network comes back.
                 ledger.markPending(romId, waiting = true)
-                // A conflict stays one to settle, whatever else failed: only as one can it be chosen in.
-                val conflict = ledger.conflicts()[scope.ledgerId(romId)]
-                report(
-                    romId,
-                    if (conflict != null) SaveStatus.Conflict(conflict)
-                    else SaveStatus.Failed(System.currentTimeMillis(), (e.message ?: e.javaClass.simpleName) + "; will try again"),
-                )
+                reportFailed(romId, scope, (e.message ?: e.javaClass.simpleName) + "; will try again")
                 refreshCounts()
             }
             true
@@ -681,14 +676,16 @@ class SaveSync @Inject constructor(
         if (conflictAt != null) status = SaveStatus.Conflict(conflictAt)
         val unsettled = local != null && conflictAt != null
         // Keep both: RomM keeps its save, the device keeps its own ([mine]), which is also archived
-        // in RomM as a slotless save, the same contents once; the player chooses (resolve).
+        // in RomM as a slotless save: the one the conflict began with, and the latest since, if it
+        // was played on; the player chooses (resolve).
         suspend fun keepBoth(mine: LocalSave?): Boolean {
             status = SaveStatus.Conflict(System.currentTimeMillis())
             if (ledger.conflict(ledgerId, io.place) == null) ledger.setConflict(ledgerId, io.place, System.currentTimeMillis())
-            if (mine == null || ledger.archived(ledgerId, io.place) == mine.hash) return true
-            val name = archiveName(io.name, ledger.conflict(ledgerId, io.place) ?: System.currentTimeMillis(), mine.hash)
-            return (upload(api, deviceId, romId, io, mine, negotiated.sessionId, slot = null, emulator = emulator, name = name) != null)
-                .also { if (it) ledger.setArchived(ledgerId, io.place, mine.hash) }
+            val before = ledger.archived(ledgerId, io.place)
+            if (mine == null || before?.latest == mine.hash) return true
+            val name = archiveName(io.name, ledger.conflict(ledgerId, io.place) ?: System.currentTimeMillis(), before?.first ?: mine.hash, latest = before != null)
+            return (upload(api, deviceId, romId, io, mine, negotiated.sessionId, slot = null, emulator = emulator, overwrite = true.takeIf { before != null }, name = name) != null)
+                .also { if (it) ledger.setArchived(ledgerId, io.place, SyncLedger.Archived(before?.first ?: mine.hash, mine.hash)) }
         }
         // A question only when there's one: RomM's may differ in the emulator's own files alone.
         suspend fun ask(mine: LocalSave, op: RomMSyncOperation, why: String): Boolean {
@@ -773,9 +770,8 @@ class SaveSync @Inject constructor(
         local?.discard()
         api.completeSync(negotiated.sessionId, RomMSyncCompletePayload(done, failed))
         waits?.let { throw it }
-        if (failed > 0 && status !is SaveStatus.Conflict) report(romId, SaveStatus.Failed(System.currentTimeMillis(), "$failed step(s) failed"))
-        else reportSynced(romId, scope, status)
         if (failed > 0) error("$failed step(s) failed")
+        reportSynced(romId, scope, status)
     }
 
     /** The newest save in [slot] for [romId], or null when RomM has none; a failed answer is an error, never "none". */
@@ -842,12 +838,13 @@ class SaveSync @Inject constructor(
 
     /**
      * What a conflict's save is called in RomM's archive. RomM keeps a save outside a slot by its
-     * name alone, so each has its own: when the conflict was found ([at]) and which save it is
-     * ([hash]). Tried again, it's the same name, and no second copy.
+     * name alone, so each has its own: when the conflict was found ([at]) and which save it began
+     * with ([hash]). Tried again, it's the same name, and no second copy. Played on since, the
+     * [latest] goes beside it, over the one before: a conflict leaves two there, however long it waits.
      */
-    private fun archiveName(name: String, at: Long, hash: String): String {
+    private fun archiveName(name: String, at: Long, hash: String, latest: Boolean): String {
         val stamp = LocalDateTime.ofInstant(Instant.ofEpochMilli(at), java.time.ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
-        val ending = "-$stamp-${hash.take(8)}" + name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
+        val ending = "-$stamp-${hash.take(8)}" + (if (latest) "-latest" else "") + name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
         var stem = name.substringBeforeLast('.')
         while ((stem + ending).toByteArray().size > MAX_NAME_BYTES) stem = stem.dropLast(1)
         return stem + ending
@@ -1108,6 +1105,12 @@ class SaveSync @Inject constructor(
     /** Reports [status], or the conflict [romId] has in its other player's folder: that is only settled where it's shown. */
     private fun reportSynced(romId: Long, scope: SyncScope, status: SaveStatus) =
         report(romId, ledger.conflicts()[scope.ledgerId(romId)]?.let { SaveStatus.Conflict(it) } ?: status)
+
+    /** Reports what went wrong ([why]). A conflict stays one to settle, whatever else failed: only as one can it be chosen in. */
+    private fun reportFailed(romId: Long, scope: SyncScope, why: String) = report(
+        romId,
+        ledger.conflicts()[scope.ledgerId(romId)]?.let { SaveStatus.Conflict(it, why) } ?: SaveStatus.Failed(System.currentTimeMillis(), why),
+    )
 
     private fun report(romId: Long, status: SaveStatus) = _status.update { it + (romId to status) }
 

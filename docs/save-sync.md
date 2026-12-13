@@ -55,9 +55,10 @@ A conflict is about one place. The game's other player syncs on, but the status 
 while any of its places has one, and the choice is about the save in that place.
 
 Any other difference. Both saves stay where they are, this device's is also archived in RomM
-(outside the slot, under a name of its own with the time, the same contents once), and nothing goes either way until the player chooses or
-both sides hold the same save. The status stays "Conflict" until then, also when the archiving or
-the rest of a sync failed, so the choice is always there. Two cases are not conflicts:
+(outside the slot, under names of its own with the time: the save the conflict began with, and the
+latest since if it was played on), and nothing goes either way until the player chooses or both
+sides hold the same save. The status stays "Conflict" until then, also when a sync failed, with the
+reason beside it, so the choice is always there. Two cases are not conflicts:
 
 - Neither side changed since they were in step, or they differ only in the emulator's own files.
 - RomM's save would go over another game's file. Nothing is replaced, and the status says whose it is.

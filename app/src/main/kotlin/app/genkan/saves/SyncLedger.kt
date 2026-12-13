@@ -166,11 +166,15 @@ class SyncLedger(private val file: File) {
 
     private fun key(romId: Long, place: String) = "$romId|$place"
 
-    /** The hash of the device's save last archived in RomM for [romId]'s open conflict at [place], or null. */
-    @Synchronized fun archived(romId: Long, place: String): String? = read().optJSONObject(ARCHIVED)?.optString(key(romId, place))?.takeIf { it.isNotEmpty() }
+    /** The device's saves archived in RomM for a conflict: the one it began with and the latest, by their hashes. */
+    data class Archived(val first: String, val latest: String)
 
-    @Synchronized fun setArchived(romId: Long, place: String, hash: String) = edit {
-        it.put(ARCHIVED, (it.optJSONObject(ARCHIVED) ?: JSONObject()).put(key(romId, place), hash))
+    /** What's archived in RomM for [romId]'s open conflict at [place], or null. */
+    @Synchronized fun archived(romId: Long, place: String): Archived? =
+        read().optJSONObject(ARCHIVED)?.optJSONArray(key(romId, place)).strings().takeIf { it.size == 2 }?.let { (first, latest) -> Archived(first, latest) }
+
+    @Synchronized fun setArchived(romId: Long, place: String, now: Archived) = edit {
+        it.put(ARCHIVED, (it.optJSONObject(ARCHIVED) ?: JSONObject()).put(key(romId, place), JSONArray(listOf(now.first, now.latest))))
     }
 
     @Synchronized fun stateMark(romId: Long): StateMark? =

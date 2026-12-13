@@ -172,6 +172,11 @@ class GameDetailsFormatTest {
     fun `save lines`() {
         assertNull(GameDetailsFormat.saveLine(null))
         assertText("Save: in step with RomM (uploaded, 9:00)", GameDetailsFormat.saveLine(SaveStatus.Synced(0, "uploaded")) { "9:00" })
+        assertText("Save: changed here and in RomM. Both are kept; choose which to play on", GameDetailsFormat.saveLine(SaveStatus.Conflict(0)) { "9:00" })
+        assertText(
+            "Save: changed here and in RomM. Both are kept; choose which to play on (last sync failed: couldn't read it)",
+            GameDetailsFormat.saveLine(SaveStatus.Conflict(0, "couldn't read it")) { "9:00" },
+        )
         assertText("Save sync failed: offline", GameDetailsFormat.saveLine(SaveStatus.Failed(0, "offline")))
     }
 

@@ -451,7 +451,8 @@ class GameDetailsViewModel @Inject constructor(
                     SaveSync.Settled.DONE -> if (keepDevice) "This device's save is RomM's newest now" else "RomM's save is in place; this device's was backed up"
                     SaveSync.Settled.GAME_OPEN -> "Close the game first, then choose again"
                     SaveSync.Settled.ANOTHER_GAMES -> "Another game uses the same save file, so it stays as it is"
-                    SaveSync.Settled.FAILED -> "Couldn't settle the save: is RomM reachable?"
+                    SaveSync.Settled.FAILED ->
+                        "Couldn't settle the save: " + ((saveSyncRef.status.value[game.id] as? SaveStatus.Conflict)?.why ?: "is RomM reachable?")
                 },
             )
         }
