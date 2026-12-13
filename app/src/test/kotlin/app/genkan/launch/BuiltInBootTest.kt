@@ -12,8 +12,10 @@ import java.io.File
 class BuiltInBootTest {
     @get:Rule val temp = TemporaryFolder()
 
-    // Dolphin plays a GameCube game's discs but not their playlist; PCSX ReARMed opens playlists.
     private val dolphin = CoreCatalog.forPlatform("ngc", debug = false)!!
+    private val wii = CoreCatalog.forPlatform("wii", debug = false)!!
+    /** A core that plays discs but not their playlist. */
+    private val discsOnly = dolphin.copy(extensions = dolphin.extensions - "m3u")
     private val pcsx = CoreCatalog.forPlatform("psx", debug = false)!!
 
     /** A two-disc game: its discs and the playlist naming them. */
@@ -31,14 +33,21 @@ class BuiltInBootTest {
     }
 
     @Test
+    fun `a GameCube or Wii game on two discs starts from its playlist, so its discs can be changed`() {
+        val playlist = twoDiscs()
+        assertEquals(playlist, BuiltInBoot.fileFor(dolphin, playlist))
+        assertEquals(playlist, BuiltInBoot.fileFor(wii, playlist))
+    }
+
+    @Test
     fun `a core that can't open playlists starts from the first disc listed`() {
         val playlist = twoDiscs()
-        assertEquals(File(playlist.parentFile, "game (Disc 1).rvz"), BuiltInBoot.fileFor(dolphin, playlist))
+        assertEquals(File(playlist.parentFile, "game (Disc 1).rvz"), BuiltInBoot.fileFor(discsOnly, playlist))
     }
 
     @Test
     fun `a playlist of discs the core can't play, or a file it can't, isn't the built-in player's`() {
-        assertNull(BuiltInBoot.fileFor(dolphin, twoDiscs(ext = "nrg")))
+        assertNull(BuiltInBoot.fileFor(discsOnly, twoDiscs(ext = "nrg")))
         assertNull(BuiltInBoot.fileFor(dolphin, File(temp.root, "game.nrg").apply { writeBytes(ByteArray(16)) }))
     }
 

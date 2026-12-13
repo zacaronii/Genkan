@@ -50,7 +50,7 @@ void Environment::deinitialize() {
     hw_context_reset = nullptr;
     hw_context_destroy = nullptr;
 
-    retro_disk_control_callback = nullptr;
+    diskControl.clear();
 
     savesDirectory = std::string();
     systemDirectory = std::string();
@@ -342,11 +342,12 @@ bool Environment::handle_callback_environment(unsigned cmd, void *data) {
             return true;
         }
 
-        case RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE: {
-            LOGD("Called RETRO_ENVIRONMENT_SET_ROTATION");
-            retro_disk_control_callback = static_cast<struct retro_disk_control_callback*>(data);
-            return true;
-        }
+        // Genkan: the older call and the newer one, which is all LRPS2 and Dolphin make (diskcontrol.h).
+        case RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE:
+        case RETRO_ENVIRONMENT_GET_DISK_CONTROL_INTERFACE_VERSION:
+        case RETRO_ENVIRONMENT_SET_DISK_CONTROL_EXT_INTERFACE:
+            LOGD("Called a disk control command: %u", cmd);
+            return diskControl.answer(cmd, data);
 
         case RETRO_ENVIRONMENT_GET_PERF_INTERFACE:
             LOGD("Called RETRO_ENVIRONMENT_GET_PERF_INTERFACE");
@@ -428,8 +429,8 @@ retro_hw_context_reset_t Environment::getHwContextDestroy() const {
     return hw_context_destroy;
 }
 
-struct retro_disk_control_callback* Environment::getRetroDiskControlCallback() const {
-    return retro_disk_control_callback;
+const libretrodroid::DiskControl& Environment::getDiskControl() const {
+    return diskControl;
 }
 
 int Environment::getPixelFormat() const {

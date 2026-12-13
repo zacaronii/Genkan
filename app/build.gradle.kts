@@ -792,6 +792,18 @@ val audioPaceTest = tasks.register<NativeHostTest>("audioPaceTest") {
     dependsOn("configureCMakeDebug[arm64-v8a]")
 }
 
+/** A game's disks, through libretro's older and newer call for them. */
+val diskControlTest = tasks.register<NativeHostTest>("diskControlTest") {
+    testSources.set(rootProject.layout.projectDirectory.dir("libretrodroid/src/test/cpp"))
+    sources.from(rootProject.files("libretrodroid/src/main/cpp/diskcontrol.h"))
+    commits.add(submoduleCommit("third_party/yomikata"))
+    target.set("disk_control_test")
+    cmakeDir.set(androidComponents.sdkComponents.sdkDirectory.map { it.dir("cmake/3.31.6/bin") })
+    buildDir.set(layout.buildDirectory.dir("disk-control-test"))
+    passed.set(layout.buildDirectory.file("disk-control-test/passed"))
+    dependsOn("configureCMakeDebug[arm64-v8a]")
+}
+
 /** A core's save state: nothing left in memory after it, and none when the core refuses. */
 val coreStateTest = tasks.register<NativeHostTest>("coreStateTest") {
     testSources.set(rootProject.layout.projectDirectory.dir("libretrodroid/src/test/cpp"))
@@ -905,7 +917,7 @@ val jsPopupTest = tasks.register<JsPopupTest>("jsPopupTest") {
     passed.set(layout.buildDirectory.file("js-tests/passed"))
 }
 
-tasks.matching { it.name == "testDebugUnitTest" }.configureEach { dependsOn(nativeLookupTest, scriptHostTest, frameFillTest, memoryMapTest, pointerTest, gameIdTest, audioPaceTest, coreStateTest, framesOriginTest, vulkanHandoverTest, discSectorTest, chdHashTest, jsPopupTest) }
+tasks.matching { it.name == "testDebugUnitTest" }.configureEach { dependsOn(nativeLookupTest, scriptHostTest, frameFillTest, memoryMapTest, pointerTest, gameIdTest, audioPaceTest, diskControlTest, coreStateTest, framesOriginTest, vulkanHandoverTest, discSectorTest, chdHashTest, jsPopupTest) }
 
 androidComponents {
     onVariants { variant ->

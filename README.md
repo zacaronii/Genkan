@@ -126,7 +126,8 @@ a Yomitan dictionary popup. See
   either stick swaps the touch screen and the reader. PS1 games boot with the Japanese BIOS
   (`ps-30j.bin`, SCPH-5500) from the platform's firmware in RomM, fetched on first launch;
   without it the core's stand-in BIOS hangs some games. A multi-disc game without an `.m3u`
-  gets one, disc 1 first, so discs can be changed.
+  gets one, disc 1 first, so discs can be changed: *Disk* on the reader's bar puts the next one in.
+  A state doesn't keep which disc was in: after continuing from a later disc, change to it again.
 - **Yomikata catalog:** a catalog of per-release reading rules (encodings, character tables,
   PSP hooks) kept in a GitHub repository. Set its *owner/name* and, while it's private, a
   fine-grained read-only token under *Yomikata* in settings. Genkan fetches the index, then each

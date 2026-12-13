@@ -105,47 +105,29 @@ void LibretroDroid::resetGlobalVariables() {
 }
 
 int LibretroDroid::availableDisks() {
-    return Environment::getInstance().getRetroDiskControlCallback() != nullptr
-           ? Environment::getInstance().getRetroDiskControlCallback()->get_num_images()
-           : 0;
+    return (int) Environment::getInstance().getDiskControl().count();
 }
 
 int LibretroDroid::currentDisk() {
-    return Environment::getInstance().getRetroDiskControlCallback() != nullptr
-           ? Environment::getInstance().getRetroDiskControlCallback()->get_image_index()
-           : 0;
+    return (int) Environment::getInstance().getDiskControl().current();
 }
 
 bool LibretroDroid::ejectDisk() {
-    auto control = Environment::getInstance().getRetroDiskControlCallback();
-    return control != nullptr && control->set_eject_state(true);
+    return Environment::getInstance().getDiskControl().eject();
 }
 
 bool LibretroDroid::insertDisk(unsigned int index) {
-    auto control = Environment::getInstance().getRetroDiskControlCallback();
-    if (control == nullptr || index >= control->get_num_images()) return false;
-    // The tray must be open to change what's in it; a core may close it itself.
-    control->set_eject_state(true);
-    if (!control->set_image_index(index)) return false;
-    return control->set_eject_state(false);
+    return Environment::getInstance().getDiskControl().insert(index);
 }
 
 void LibretroDroid::changeDisk(unsigned int index) {
-    if (Environment::getInstance().getRetroDiskControlCallback() == nullptr) {
-        LOGE("Cannot swap disk. This platform does not support it.");
+    auto &disks = Environment::getInstance().getDiskControl();
+    if (index >= disks.count()) {
+        LOGE("Cannot swap disk: there is no disk %u to change to.", index);
         return;
     }
 
-    if (index < 0 || index >= Environment::getInstance().getRetroDiskControlCallback()->get_num_images()) {
-        LOGE("Requested image index is not valid.");
-        return;
-    }
-
-    if (Environment::getInstance().getRetroDiskControlCallback()->get_image_index() != index) {
-        Environment::getInstance().getRetroDiskControlCallback()->set_eject_state(true);
-        Environment::getInstance().getRetroDiskControlCallback()->set_image_index((unsigned) index);
-        Environment::getInstance().getRetroDiskControlCallback()->set_eject_state(false);
-    }
+    if (disks.current() != index) disks.insert(index);
 }
 
 void LibretroDroid::updateVariable(const Variable& variable) {
