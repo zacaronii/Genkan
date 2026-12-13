@@ -36,6 +36,19 @@ class CoreSavesTest {
     }
 
     @Test
+    fun `an empty save, or an empty clock, is none`() {
+        val save = File.createTempFile("game", ".srm")
+        try {
+            assertNull(CoreSaves.contentOf(save))
+            save.writeBytes(byteArrayOf(1))
+            assertEquals(listOf<Byte>(1), CoreSaves.contentOf(save)!!.toList())
+        } finally {
+            save.delete()
+        }
+        assertNull("gone", CoreSaves.contentOf(save))
+    }
+
+    @Test
     fun `the save a play started with is kept apart from the emulators' folders`() {
         val core = CoreCatalog.forPlatform("gba")!!
         assertEquals(

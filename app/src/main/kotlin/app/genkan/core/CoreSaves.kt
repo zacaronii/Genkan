@@ -37,6 +37,9 @@ object CoreSaves {
      */
     fun clockFor(save: File): File = File(save.parentFile, save.nameWithoutExtension + ".rtc")
 
+    /** What [file], a save or its clock, holds; null when there's none. An empty one is what a battery gone flat can leave: none either. */
+    fun contentOf(file: File): ByteArray? = file.takeIf { it.isFile && it.length() > 0 }?.readBytes()
+
     /** Where the save a play started with is kept, until the next play's: apart from the emulators' folders. */
     fun previousFor(core: CoreDef, save: File, storage: File = Environment.getExternalStorageDirectory()): File =
         File(storage, "Genkan/save-backups/${core.ownSaves}/${save.nameWithoutExtension}/last-play.${save.extension}")

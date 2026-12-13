@@ -2992,11 +2992,16 @@ class SaveSyncTest {
         val sync = sync()
         sync.sync(7, atStart = true)
         assertEquals("left here", here.text(SaveStates.RESUME))
+        here.picture(SaveStates.RESUME).writeText("its picture")
         // After this device took the one before.
         answerState(stateOf("played on elsewhere"), Instant.now().plusSeconds(60))
         sync.sync(7, atStart = true)
         assertEquals("played on elsewhere", here.text(SaveStates.RESUME))
         assertEquals("left here", here.text(SaveStates.RESUME_BEFORE))
+        assertEquals("its picture", here.picture(SaveStates.RESUME_BEFORE).readText())
+        assertFalse("the one before's isn't the new one's", here.picture(SaveStates.RESUME).exists())
+        assertFalse("nowhere a menu doesn't show", File(here.file(SaveStates.RESUME).path + ".bak").exists())
+        assertFalse(here.file(SaveStates.RESUME).parentFile!!.list()!!.any { "incoming" in it })
     }
 
     @Test

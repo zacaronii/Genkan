@@ -76,13 +76,15 @@ class SaveStates(private val dir: File, private val core: String) {
         val part = File(dir, target.name + ".part")
         try {
             java.io.FileOutputStream(part).use { out ->
-                val zipped = GZIPOutputStream(out)
-                zipped.write(header(core))
-                zipped.write(state)
-                zipped.finish()
-                // On storage before it takes the other's place: a battery gone flat can keep the
-                // rename and lose the contents.
-                if (slot != BEFORE_LOAD) out.fd.sync()
+                // Closed, not only finished: the zip's native memory goes with it, not some time later.
+                GZIPOutputStream(out).use { zipped ->
+                    zipped.write(header(core))
+                    zipped.write(state)
+                    zipped.finish()
+                    // On storage before it takes the other's place: a battery gone flat can keep the
+                    // rename and lose the contents.
+                    if (slot != BEFORE_LOAD) out.fd.sync()
+                }
             }
         } catch (e: IOException) {
             part.delete()

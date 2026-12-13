@@ -384,9 +384,8 @@ class CoreActivity : ComponentActivity() {
             portDevices = def.portDevices.toIntArray()
             sticksOnly = def.sticksOnly
             stickAsDpad = intent.getBooleanExtra(EXTRA_STICK_DPAD, def.dpadOnly)
-            // An empty file is what a battery gone flat can leave: no save.
-            saveRAMState = saveFile.takeIf { it.isFile && it.length() > 0 }?.readBytes()
-            rtcState = CoreSaves.clockFor(saveFile).takeIf { it.isFile }?.readBytes()
+            saveRAMState = CoreSaves.contentOf(saveFile)
+            rtcState = CoreSaves.contentOf(CoreSaves.clockFor(saveFile))
             shader = look.shader(::readAsset)
             // Per console (Settings > Playing): low latency unless it was switched off there, or the
             // core's sound comes in lumps too big for it (CoreDef.lowLatencySound).
