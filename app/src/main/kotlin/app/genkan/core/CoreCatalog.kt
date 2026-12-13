@@ -108,6 +108,11 @@ data class CoreDef(
      */
     val batterySave: Boolean = true,
     /**
+     * Options a test play (TestMode) sets over every other: for a core that by default writes saves
+     * outside the saves folder it's given, what keeps them in it, which is scratch then (TestSaves).
+     */
+    val testVariables: Map<String, String> = emptyMap(),
+    /**
      * Its ladder (TuningLadders) and the catalog's key for its tuning: a console played by another's
      * core (a Wii by the GameCube's Dolphin) shares that core's.
      */
@@ -132,6 +137,19 @@ data class CoreDef(
 ) {
     /** The core can draw with Vulkan (libretrodroid's vulkanbridge.h): one of its renderers asks for it. */
     val vulkan: Boolean get() = renderers?.renderers?.any { it.vulkan } == true
+
+    /**
+     * The core's options for a play, the later over the earlier: its own ([variables]), the game's
+     * [controller], the [tuning] step's, the renderer's ([drawsWith]), the owner's [pins],
+     * and for a [test] play [testVariables].
+     */
+    fun optionsFor(
+        controller: Map<String, String>,
+        tuning: Map<String, String>,
+        drawsWith: Map<String, String>,
+        pins: Map<String, String>,
+        test: Boolean,
+    ): Map<String, String> = variables + controller + tuning + drawsWith + pins + (if (test) testVariables else emptyMap())
 
     /** Whether a file named [name] is one the core plays. */
     fun takes(name: String): Boolean = name.substringAfterLast('.', "").lowercase() in extensions
@@ -346,6 +364,9 @@ object CoreCatalog {
             platforms = setOf("ps2"),
             batterySave = false,
             variables = mapOf("pcsx2_bios" to "ps2-0230a-20080220.bin"),
+            // Its memory cards are in its system folder, shared by every game, unless this is off: then
+            // one card, named after the game's file, in the saves folder it's given.
+            testVariables = mapOf("pcsx2_shared_memory_cards" to "disabled"),
             // A DualShock's sticks: a game in analog mode that also got the D-pad Android makes of the
             // left stick would read both, and one that walks on the stick and turns on the D-pad
             // only turned.

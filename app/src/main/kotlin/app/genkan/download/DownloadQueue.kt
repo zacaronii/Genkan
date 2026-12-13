@@ -80,18 +80,16 @@ class DownloadQueue @Inject constructor(
             return@launch
         }
         val fsName = game.fsName ?: game.name
-        dao.upsert(
-            DownloadEntity(
-                romId = game.id,
-                name = game.name,
-                platformSlug = game.platformSlug,
-                state = DownloadState.QUEUED,
-                bytesTotal = game.fsSizeBytes,
-                path = DownloadPaths.gamePath(root, game.platformSlug, fsName).absolutePath,
-                queuedAt = System.currentTimeMillis(),
-            )
+        val row = DownloadEntity(
+            romId = game.id,
+            name = game.name,
+            platformSlug = game.platformSlug,
+            state = DownloadState.QUEUED,
+            bytesTotal = game.fsSizeBytes,
+            path = DownloadPaths.gamePath(root, game.platformSlug, fsName).absolutePath,
+            queuedAt = System.currentTimeMillis(),
         )
-        startService()
+        if (noted { dao.upsert(row) }) startService()
     }
 
     /**
@@ -117,14 +115,19 @@ class DownloadQueue @Inject constructor(
         }
     }
 
-    /** Stops a queued or running download and throws away what it had written. */
+    /**
+     * Stops a queued or running download and throws away what it had written: the files first, as on
+     * a full storage the database can't be written to until they're gone.
+     */
     fun cancel(romId: Long) = scope.launch {
         current?.takeIf { it.first == romId }?.second?.cancel()
-        val row = dao.get(romId) ?: return@launch
-        if (row.state != DownloadState.INSTALLED) {
-            dao.delete(romId)
-            removeFiles(File(row.path), partsOnly = false)
-            unpacked.forget(romId)
+        noted {
+            val row = dao.get(romId)
+            if (row != null && row.state != DownloadState.INSTALLED) {
+                removeFiles(File(row.path), partsOnly = false)
+                unpacked.forget(romId)
+                dao.delete(romId)
+            }
         }
     }
 
@@ -134,7 +137,7 @@ class DownloadQueue @Inject constructor(
         removeFiles(File(row.path), partsOnly = false)
         // The built-in player's unpacked copy of it, if it made one.
         unpacked.forget(romId)
-        dao.delete(romId)
+        noted { dao.delete(romId) }
     }
 
     /** Whether anything is queued or running that can be taken up. */
@@ -189,7 +192,7 @@ class DownloadQueue @Inject constructor(
                 listOf(Wanted(account.baseUrl + "api/roms/${rom.id}/content/" + encode(rom.fileName ?: target.name), target, rom.fileSize, md5))
             }
             val total = files.sumOf { it.bytes }
-            val needed = files.sumOf { (it.bytes - Downloader.bytesHere(it.file)).coerceAtLeast(0) }
+            val needed = files.sumOf { (it.bytes - Downloader.bytesHere(it.file, it.bytes)).coerceAtLeast(0) }
             val free = freeSpace(root.apply { mkdirs() })
             if (needed > 0 && free < needed + SPACE_MARGIN_BYTES) {
                 throw IOException("Not enough free space: needs ${size(needed + SPACE_MARGIN_BYTES)}, ${size(free)} free")

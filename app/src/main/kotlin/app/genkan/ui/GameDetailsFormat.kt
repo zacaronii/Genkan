@@ -163,10 +163,23 @@ object GameDetailsFormat {
     /** Where the save stands with RomM; [time] formats the moment it was last in step. */
     fun saveLine(save: SaveStatus?, time: (Long) -> String = ::shortTime): String? = when (save) {
         is SaveStatus.Synced -> "Save: in step with RomM (${save.what}, ${time(save.at)})"
-        is SaveStatus.Conflict -> "Save: changed here and in RomM. Both are kept; choose which to play on" + save.why?.let { " (last sync failed: $it)" }.orEmpty()
+        is SaveStatus.Conflict -> "Save${save.player?.let { " in ${it.name}" }.orEmpty()}: changed here and in RomM. Both are kept; choose which to play on" +
+            listOfNotNull(save.newer, save.why?.let { "last sync failed: $it" }).joinToString("") { " ($it)" }
+        is SaveStatus.NotSynced -> "Save: not synced (${save.reason})"
         is SaveStatus.Failed -> "Save sync failed: ${save.reason}"
         null -> null
     }
+
+    /** The button that keeps the device's side of a conflict: whose save that is, and that it was asked once already. */
+    fun keepLabel(conflict: SaveStatus.Conflict): String = when (conflict.player?.builtIn) {
+        null -> "Keep this device's "
+        true -> "Keep the built-in "
+        false -> "Keep the app's "
+    } + if (conflict.newer != null) "anyway" else "save"
+
+    /** What the notice says when the other player's save is the newer one ([SaveStatus.Conflict.newer]); nothing was sent. */
+    fun newerLine(conflict: SaveStatus.Conflict): String =
+        "${conflict.newer.orEmpty().replaceFirstChar(Char::uppercase)}. It would be replaced at its next start. Nothing was sent; press again to keep ${conflict.player?.name ?: "this device"}'s anyway"
 
     /** The main button's words: what tapping it would do now. */
     fun primaryLabel(game: GameEntity, download: DownloadEntity?): String = when {

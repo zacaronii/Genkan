@@ -442,13 +442,18 @@ class GameDetailsViewModel @Inject constructor(
     /**
      * Settles the focused game's save conflict: [keepDevice] makes this device's save RomM's newest;
      * otherwise RomM's replaces it here (this device's is backed up first). Neither copy is lost.
+     * It's the save the details name, and one asked about already is sent on the second press.
      */
     fun resolveSave(keepDevice: Boolean) {
         val game = details.value?.focus?.game ?: return
+        val shown = details.value?.save as? SaveStatus.Conflict
+        val whose = shown?.player?.name ?: "this device"
         viewModelScope.launch {
             show(
-                when (saveSyncRef.resolve(game.id, keepDevice)) {
-                    SaveSync.Settled.DONE -> if (keepDevice) "This device's save is RomM's newest now" else "RomM's save is in place; this device's was backed up"
+                when (saveSyncRef.resolve(game.id, keepDevice, shown?.place, sure = shown?.newer != null)) {
+                    SaveSync.Settled.DONE -> if (keepDevice) "${whose.replaceFirstChar(Char::uppercase)}'s save is RomM's newest now" else "RomM's save is in place; $whose's was backed up"
+                    SaveSync.Settled.NEWER_ELSEWHERE ->
+                        (saveSyncRef.status.value[game.id] as? SaveStatus.Conflict)?.let(GameDetailsFormat::newerLine) ?: "Another player's save here is newer; press again"
                     SaveSync.Settled.GAME_OPEN -> "Close the game first, then choose again"
                     SaveSync.Settled.ANOTHER_GAMES -> "Another game uses the same save file, so it stays as it is"
                     SaveSync.Settled.FAILED ->

@@ -70,7 +70,32 @@ interface WordStatusDao {
         deleteSettled()
         upsert(rows)
     }
+
+    @Query("DELETE FROM word_status WHERE status IS NULL")
+    suspend fun dropEveryCleared()
+
+    /**
+     * Takes the host's marks ([host]) in beside the ones here, all in one step. Every mark of either
+     * side stays; a word marked differently keeps the mark it has here. What the host lacks or has
+     * otherwise waits to go up. A mark cleared here and not yet sent is no mark: the host's stays.
+     */
+    @Transaction
+    suspend fun merge(host: Map<String, WordStatus>, now: Long): HostMerge {
+        dropEveryCleared()
+        val mine = allMarked().associateBy { it.headword }
+        val theirs = host.filterKeys { it !in mine }
+        upsert(theirs.map { (word, status) -> WordStatusEntity(word, status, now) })
+        upsert(mine.values.map { it.copy(pendingHost = host[it.headword] != it.status) })
+        return HostMerge(
+            came = theirs.size,
+            went = mine.keys.count { it !in host },
+            differed = mine.values.count { it.headword in host && host[it.headword] != it.status },
+        )
+    }
 }
+
+/** What a merge with a host's marks did: marks that came from it, that it lacked, and words marked differently (this device's kept). */
+data class HostMerge(val came: Int, val went: Int, val differed: Int)
 
 /**
  * Words marked known or ignored by hand, keyed like Hachidori's `wordStatusOverrides`: the
@@ -150,6 +175,12 @@ class WordStatuses @Inject constructor(private val dao: WordStatusDao) {
         val rows = known.map { WordStatusEntity(key(it), WordStatus.KNOWN, now) } +
             ignored.map { WordStatusEntity(key(it), WordStatus.IGNORED, now) }
         dao.replaceSettled(rows.filter { it.headword.isNotEmpty() && it.headword !in waiting })
+    }
+
+    /** Takes the marks of a host not known to be the one last linked in beside ours: nothing is lost on either side. */
+    suspend fun mergeHost(known: List<String>, ignored: List<String>): HostMerge {
+        val host = known.associate { key(it) to WordStatus.KNOWN } + ignored.associate { key(it) to WordStatus.IGNORED }
+        return dao.merge(host.filterKeys { it.isNotEmpty() }, System.currentTimeMillis())
     }
 
     /** Linking a host for the first time: every local mark goes to it. */
