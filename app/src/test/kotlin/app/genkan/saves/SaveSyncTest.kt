@@ -8,9 +8,11 @@ import app.genkan.core.BuiltInPlayer
 import app.genkan.core.CoreCatalog
 import app.genkan.core.CoreSaves
 import app.genkan.core.CoreGame
+import app.genkan.core.GameFile
 import app.genkan.core.GamePlayers
 import app.genkan.core.NewerSave
 import app.genkan.core.PlayerSettings
+import app.genkan.core.SaveStates
 import app.genkan.download.DownloadDao
 import app.genkan.download.DownloadEntity
 import app.genkan.download.DownloadState
@@ -118,6 +120,8 @@ class SaveSyncTest {
         var during: (() -> Unit)? = null
         /** Runs while the next download is on its way. */
         var duringDownload: (() -> Unit)? = null
+        /** What a download gives, when it isn't the save RomM has. */
+        var sent: ByteArray? = null
 
         /** A save that came from another device, or with [synced] one this device had. */
         fun put(bytes: ByteArray, name: String = "Game.zip", synced: Boolean = false) = add(SaveSync.SLOT, name, bytes).also {
@@ -173,7 +177,7 @@ class SaveSyncTest {
                 cutDownload = false
                 throw IOException("connection lost")
             }
-            return Response.success(save.bytes.toResponseBody())
+            return Response.success((sent ?: save.bytes).toResponseBody())
         }
 
         fun confirm(id: Long, hash: String?): Response<ResponseBody> {
@@ -728,7 +732,7 @@ class SaveSyncTest {
     private val secondPath = "PSP/SAVEDATA/ABCD00002/DATA.BIN"
 
     @Test
-    fun `a restore that failed halfway never becomes RomM's newest`() = runBlocking {
+    fun `a restore that failed halfway is put back, and RomM's comes down the next time`() = runBlocking {
         rows.claim(listOf(SaveFileEntity("ppsspp", path, 7), SaveFileEntity("ppsspp", secondPath, 7)))
         write(save, "old")
         write(second, "old")
@@ -738,13 +742,13 @@ class SaveSyncTest {
         second.parentFile!!.setWritable(false)
         val sync = sync()
         sync.sync(7, atStart = true)
-        assertEquals("the case: one file new, one old", listOf("new", "old"), listOf(save, second).map { it.readText() })
+        assertEquals(listOf("old", "old"), listOf(save, second).map { it.readText() })
+        assertTrue(sync.status.value[7] is SaveStatus.Failed)
         second.parentFile!!.setWritable(true)
         sync.sync(7, atStart = true)
         assertEquals(new, newest())
-        assertNotNull(sync.conflictAt(7))
-        assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = false))
         assertEquals(listOf("new", "new"), listOf(save, second).map { it.readText() })
+        assertNull(sync.conflictAt(7))
     }
 
     @Test
@@ -829,12 +833,15 @@ class SaveSyncTest {
     }
 
     @Test
-    fun `a restore cut short has its files known for the game's already`() = runBlocking {
+    fun `a first restore that failed leaves none of it behind`() = runBlocking {
         second.parentFile!!.mkdirs()
         second.parentFile!!.setWritable(false)
         romm.put(zip(path to "new", secondPath to "new"))
         sync().sync(7, atStart = true)
-        assertEquals("the case: only the first came", listOf(true, false), listOf(save, second).map { it.isFile })
+        assertEquals(listOf(false, false), listOf(save, second).map { it.isFile })
+        second.parentFile!!.setWritable(true)
+        sync().sync(7, atStart = true)
+        assertEquals(listOf("new", "new"), listOf(save, second).map { it.readText() })
         assertEquals(listOf(path, secondPath), rows.paths(7, "ppsspp"))
     }
 
@@ -1924,6 +1931,29 @@ class SaveSyncTest {
         assertEquals("v3", romm.newest()!!.bytes.decodeToString())
     }
 
+    /** A resume state file of [core]'s that holds [text], as another device sends it. */
+    private fun stateOf(text: String, core: String = "pcsx_rearmed"): ByteArray {
+        val dir = File(context.cacheDir, "state-of-another-device")
+        val states = SaveStates(dir, core).apply { write(SaveStates.RESUME, text.toByteArray()) }
+        return states.file(SaveStates.RESUME).readBytes().also { dir.deleteRecursively() }
+    }
+
+    /** What a state's file holds: one written as the core's, or plain text a test put in its place. */
+    private fun said(bytes: ByteArray): String {
+        if (bytes.size < 2 || bytes[0] != 0x1f.toByte() || bytes[1] != 0x8b.toByte()) return bytes.decodeToString()
+        val dir = File(context.cacheDir, "state-read")
+        val states = SaveStates(dir, "pcsx_rearmed")
+        states.file(SaveStates.RESUME).apply { parentFile!!.mkdirs() }.writeBytes(bytes)
+        return checkNotNull(states.text(SaveStates.RESUME)).also { dir.deleteRecursively() }
+    }
+
+    private fun said(file: File) = said(file.readBytes())
+
+    private fun SaveStates.text(slot: Int) = (read(slot) as? SaveStates.Read.State)?.bytes?.decodeToString()
+
+    /** [core]'s states of the game here. */
+    private fun statesOf(core: String) = SaveStates(SaveStates.dirFor(File(context.filesDir, SaveStates.FOLDER), core, GameFile.keyFor(7, rom)), core)
+
     /** The game's states in RomM: id, name and contents, with the time each last changed. */
     private class State(val id: Long, val name: String, var text: String, var at: Instant)
 
@@ -1932,7 +1962,7 @@ class SaveSyncTest {
         platform = "psx"
         builtIn = true
         val states = mutableListOf<State>()
-        fun dto(s: State) = app.genkan.romm.RomMSaveState(s.id, 7, s.name, s.text.length.toLong(), s.at.toString(), "genkan-pcsx_rearmed")
+        fun dto(s: State) = app.genkan.romm.RomMSaveState(s.id, 7, s.name, stateOf(s.text).size.toLong(), s.at.toString(), "genkan-pcsx_rearmed")
         // As RomM does: its answers have the time to the millisecond, its list to the second.
         coEvery { api.getStates(any()) } answers { Response.success(states.map { s -> dto(s).copy(updatedAt = s.at.truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString()) }) }
         coEvery { api.uploadState(any(), any(), any()) } answers {
@@ -1941,10 +1971,8 @@ class SaveSyncTest {
         coEvery { api.updateState(any(), any()) } answers {
             Response.success(dto(states.first { it.id == firstArg<Long>() }.also { it.text = bytesOf(secondArg()).decodeToString(); it.at = tick() }))
         }
-        coEvery { api.downloadState(any()) } answers { Response.success(states.first { it.id == firstArg<Long>() }.text.toResponseBody()) }
-        val local = app.genkan.core.SaveStates(
-            app.genkan.core.SaveStates.dirFor(File(context.filesDir, app.genkan.core.SaveStates.FOLDER), "pcsx_rearmed", app.genkan.core.GameFile.keyFor(7, rom)), "pcsx_rearmed",
-        ).file(app.genkan.core.SaveStates.RESUME)
+        coEvery { api.downloadState(any()) } answers { Response.success(stateOf(states.first { it.id == firstArg<Long>() }.text).toResponseBody()) }
+        val local = resumeOf("pcsx_rearmed")
         val sync = sync()
         write(local, "here 1")
         sync.sync(7, atStart = false)
@@ -1972,16 +2000,14 @@ class SaveSyncTest {
         // Only the other: its state comes down, and from there it's one line again.
         states.first().apply { text = "the other's 3"; at = tick() }
         sync.sync(7, atStart = true)
-        assertEquals("the other's 3", local.readText())
+        assertEquals("the other's 3", statesOf("pcsx_rearmed").text(SaveStates.RESUME))
         write(local, "played on from the other's")
         sync.sync(7, atStart = false)
         assertEquals("played on from the other's", states.first().text)
         assertEquals("here, longer 6", states.last().text)
     }
 
-    private fun resumeOf(core: String) = app.genkan.core.SaveStates(
-        app.genkan.core.SaveStates.dirFor(File(context.filesDir, app.genkan.core.SaveStates.FOLDER), core, app.genkan.core.GameFile.keyFor(7, rom)), core,
-    ).file(app.genkan.core.SaveStates.RESUME)
+    private fun resumeOf(core: String) = statesOf(core).file(SaveStates.RESUME)
 
     private fun ledger() = SyncLedger(File(context.filesDir, SyncLedger.FILE))
 
@@ -2128,35 +2154,35 @@ class SaveSyncTest {
         val saved = romm.put("v2".toByteArray(), "Game.srm")
         var at = before
         coEvery { api.getStates(any()) } answers {
-            Response.success(listOf(app.genkan.romm.RomMSaveState(200, 7, SaveSync.RESUME_NAME, 5, at.toString(), "genkan-pcsx_rearmed")))
+            Response.success(listOf(app.genkan.romm.RomMSaveState(200, 7, SaveSync.RESUME_NAME, stateOf("state").size.toLong(), at.toString(), "genkan-pcsx_rearmed")))
         }
-        coEvery { api.downloadState(any()) } answers { Response.success("state".toResponseBody()) }
+        coEvery { api.downloadState(any()) } answers { Response.success(stateOf("state").toResponseBody()) }
         sync().sync(7, atStart = true)
         assertEquals("v2", srm.readText())
-        assertEquals("state", resumeOf("pcsx_rearmed").readText())
+        assertEquals("state", statesOf("pcsx_rearmed").text(SaveStates.RESUME))
         assertEquals(NewerSave.COPIED, sync().newerThanResume(7, platform))
         // Left with that save, as usual: nothing to ask.
         after()
         clean()
         at = saved.at.plusSeconds(2)
         sync().sync(7, atStart = true)
-        assertEquals("state", resumeOf("pcsx_rearmed").readText())
+        assertEquals("state", statesOf("pcsx_rearmed").text(SaveStates.RESUME))
         assertNull(sync().newerThanResume(7, platform))
     }
 
     /** RomM's states of the game from here on, in the order they came. */
     private fun statesInRomM(): MutableList<State> {
         val states = mutableListOf<State>()
-        fun dto(s: State) = app.genkan.romm.RomMSaveState(s.id, 7, s.name, s.text.length.toLong(), s.at.toString(), "genkan-pcsx_rearmed")
+        fun dto(s: State) = app.genkan.romm.RomMSaveState(s.id, 7, s.name, stateOf(s.text).size.toLong(), s.at.toString(), "genkan-pcsx_rearmed")
         // As RomM does: its answers have the time to the millisecond, its list to the second.
         coEvery { api.getStates(any()) } answers { Response.success(states.map { s -> dto(s).copy(updatedAt = s.at.truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString()) }) }
         coEvery { api.uploadState(any(), any(), any()) } answers {
-            Response.success(dto(State(200L + states.size, nameOf(thirdArg()), bytesOf(thirdArg()).decodeToString(), tick()).also { states += it }))
+            Response.success(dto(State(200L + states.size, nameOf(thirdArg()), said(bytesOf(thirdArg())), tick()).also { states += it }))
         }
         coEvery { api.updateState(any(), any()) } answers {
-            Response.success(dto(states.first { it.id == firstArg<Long>() }.also { it.text = bytesOf(secondArg()).decodeToString(); it.at = tick() }))
+            Response.success(dto(states.first { it.id == firstArg<Long>() }.also { it.text = said(bytesOf(secondArg())); it.at = tick() }))
         }
-        coEvery { api.downloadState(any()) } answers { Response.success(states.first { it.id == firstArg<Long>() }.text.toResponseBody()) }
+        coEvery { api.downloadState(any()) } answers { Response.success(stateOf(states.first { it.id == firstArg<Long>() }.text).toResponseBody()) }
         return states
     }
 
@@ -2185,8 +2211,8 @@ class SaveSyncTest {
         // Another device's, within the same second: the size tells.
         states.single().text = "the other's, longer"
         sync().sync(7, atStart = true)
-        assertEquals("the other's, longer", resumeOf("pcsx_rearmed").readText())
-        assertEquals(200L to 19L, ledger().stateMark(7)!!.let { it.id to it.size })
+        assertEquals("the other's, longer", said(resumeOf("pcsx_rearmed")))
+        assertEquals(200L to stateOf("the other's, longer").size.toLong(), ledger().stateMark(7)!!.let { it.id to it.size })
     }
 
     private val cardZip get() = zip("epsxe000.mcr" to "another player's card")
@@ -2270,7 +2296,7 @@ class SaveSyncTest {
         write(srm, "mine")
         sync.sync(7, atStart = true)
         assertTrue(sync.status.value[7] is SaveStatus.Conflict)
-        assertEquals("left with theirs", resumeOf("pcsx_rearmed").readText())
+        assertEquals("left with theirs", said(resumeOf("pcsx_rearmed")))
         assertEquals("the state isn't from the save here", NewerSave.COPIED, sync.newerThanResume(7, platform))
         // RomM's save taken: the state was left with it, however late its file was written.
         assertEquals(SaveSync.Settled.DONE, sync.resolve(7, keepDevice = false))
@@ -2310,12 +2336,12 @@ class SaveSyncTest {
             coEvery { api.getSaves(any(), any()) } coAnswers { cut() }
             withTimeoutOrNull(2_000) { sync().sync(7, atStart = true) }
             assertEquals("v2", srm.readText())
-            assertEquals("left with v1", pcsx.readText())
+            assertEquals("left with v1", said(pcsx))
             assertEquals("its own state is from before that save", NewerSave.COPIED, sync().newerThanResume(7, platform))
         }
         coEvery { api.getSaves(any(), any()) } answers { romm.list() }
         sync().sync(7, atStart = true)
-        assertEquals("the other's", pcsx.readText())
+        assertEquals("the other's", said(pcsx))
         assertEquals(NewerSave.COPIED, sync().newerThanResume(7, platform))
         // One line of states still.
         leave(sync(), srm, "v3")
@@ -2335,10 +2361,10 @@ class SaveSyncTest {
         assertEquals(1, coming())
         // A process ended here finishes the mark from this, at the next start.
         val said = org.json.JSONObject(File(context.filesDir, SyncLedger.FILE).readText()).getJSONObject("statesComing").let { it.getJSONObject(it.keys().next()) }
-        assertEquals(200L to "the other's".length.toLong(), said.getLong("id") to said.getLong("size"))
+        assertEquals(200L to stateOf("the other's").size.toLong(), said.getLong("id") to said.getLong("size"))
         pcsx.deleteRecursively()
         sync().sync(7, atStart = true)
-        assertEquals("the other's", pcsx.readText())
+        assertEquals("the other's", said(pcsx))
         assertEquals(0, coming())
     }
 
@@ -2347,7 +2373,7 @@ class SaveSyncTest {
         val states = stateOlderThanItsSave()
         val pcsx = resumeOf("pcsx_rearmed")
         sync().sync(7, atStart = true)
-        assertEquals("the other's", pcsx.readText())
+        assertEquals("the other's", said(pcsx))
         // As it was on disk between the state's rename and the notes.
         val file = File(context.filesDir, SyncLedger.FILE)
         ledger().setStateMark(7, SyncLedger.StateMark(1, 1))
@@ -2425,7 +2451,7 @@ class SaveSyncTest {
         // The state here gone, RomM's comes down: what's beside it isn't written over by what follows from that one.
         pcsx.delete()
         sync.sync(7, atStart = true)
-        assertEquals("left with v1, saved again", pcsx.readText())
+        assertEquals("left with v1, saved again", said(pcsx))
         assertEquals(NewerSave.COPIED, sync.newerThanResume(7, platform))
         write(pcsx, "gone on from RomM's")
         sync.sync(7, atStart = false)
@@ -2504,7 +2530,7 @@ class SaveSyncTest {
         assertEquals(listOf(pcsx.name), pcsx.parentFile!!.list()!!.toList())
         assertEquals(listOf("left with v1", "60 hours"), states.map { it.text })
         sync().sync(7, atStart = true)
-        assertEquals("60 hours", pcsx.readText())
+        assertEquals("60 hours", said(pcsx))
         assertEquals(NewerSave.COPIED, sync().newerThanResume(7, platform))
         // Offline, or RomM refuses it: the status says so, and it stays here through the same.
         write(pcsx, "70 hours")
@@ -2514,7 +2540,7 @@ class SaveSyncTest {
         assertEquals(setOf(7L), ledger().pending())
         deleteDownload()
         downloadAgain()
-        assertEquals("70 hours", pcsx.readText())
+        assertEquals("70 hours", said(pcsx))
     }
 
     @Test
@@ -2533,7 +2559,7 @@ class SaveSyncTest {
         downloadAgain()
         assertFalse(pcsx.exists())
         sync().sync(7, atStart = true)
-        assertEquals("left with v1", pcsx.readText())
+        assertEquals("left with v1", said(pcsx))
         // Both changed: this device's is beside RomM's.
         states.single().apply { text = "the other's"; at = tick() }
         leave(sync, srm, "v2")
@@ -2541,7 +2567,7 @@ class SaveSyncTest {
         assertEquals(listOf("the other's", "left with v2"), states.map { it.text })
         deleteDownload()
         downloadAgain()
-        assertEquals("left with v2", pcsx.readText())
+        assertEquals("left with v2", said(pcsx))
     }
 
     @Test
@@ -2575,7 +2601,7 @@ class SaveSyncTest {
         assertEquals(NewerSave.COPIED, sync().newerThanResume(7, platform))
         states.single().apply { text = "the other's, of v2"; at = tick() }
         sync().sync(7, atStart = true)
-        assertEquals("the other's, of v2", resumeOf("pcsx_rearmed").readText())
+        assertEquals("the other's, of v2", said(resumeOf("pcsx_rearmed")))
         assertNull(sync().newerThanResume(7, platform))
     }
 
@@ -2853,11 +2879,11 @@ class SaveSyncTest {
         // Nor does a test state that comes down.
         ledger().setResumeNote(7, "pcsx_rearmed", SyncLedger.ResumeNote(1, "real"))
         ledger().setStateAside(7, "pcsx_rearmed", SyncLedger.Aside(1, 1))
-        states[1] = states[1].copy(updatedAt = Instant.now().plusSeconds(60).toString())
-        coEvery { api.downloadState(201) } answers { Response.success("from RomM".toResponseBody()) }
+        states[1] = states[1].copy(updatedAt = Instant.now().plusSeconds(60).toString(), fileSizeBytes = stateOf("from RomM").size.toLong())
+        coEvery { api.downloadState(201) } answers { Response.success(stateOf("from RomM").toResponseBody()) }
         sync.sync(7, atStart = true)
-        assertEquals("from RomM", File(test.statesDirectory, resumeOf("pcsx_rearmed").name).readText())
-        assertEquals("left here", resumeOf("pcsx_rearmed").readText())
+        assertEquals("from RomM", said(File(test.statesDirectory, resumeOf("pcsx_rearmed").name)))
+        assertEquals("left here", said(resumeOf("pcsx_rearmed")))
         assertEquals(mark, ledger().stateMark(7))
         assertEquals(SyncLedger.ResumeNote(1, "real"), ledger().resumeNote(7, "pcsx_rearmed"))
         assertEquals(SyncLedger.Aside(1, 1), ledger().stateAside(7, "pcsx_rearmed"))
@@ -2879,6 +2905,398 @@ class SaveSyncTest {
         assertEquals(mark, ledger().stateMark(7))
         assertEquals(7L to "y", ledger().owner("/real/Game.srm") to ledger().leftByAnother(7, "/real/Game.srm"))
         assertTrue(ledger().playedByAnother(7, "/real/Game.srm"))
+    }
+
+    private val page = "<html>Sign in</html>".toByteArray()
+
+    /** A handheld game's save kept in one file here, an old copy of RomM's next one. */
+    private val card = File(storage, "Genkan/saves/melonds/Game.srm")
+
+    private fun oneOlder() {
+        platform = "nds"
+        romName = "Game.nds"
+        builtIn = true
+        rom.apply { parentFile!!.mkdirs() }.writeText("rom")
+        write(card, "here")
+        romm.put("here".toByteArray(), "Game.srm", synced = true)
+    }
+
+    private fun refused(file: File) = runBlocking {
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertEquals("here", file.readText())
+        assertTrue("${sync.status.value[7]}", sync.status.value[7] is SaveStatus.Failed)
+        assertEquals(1, sync.counts.value.waiting)
+    }
+
+    @Test
+    fun `a page answered instead of the save is never put in place`() {
+        oneOlder()
+        romm.put("there".toByteArray(), "Game.srm")
+        romm.sent = page
+        refused(card)
+        romm.sent = ByteArray(0)
+        refused(card)
+        romm.sent = null
+        runBlocking { sync().sync(7, atStart = true) }
+        assertEquals("there", card.readText())
+        assertEquals(listOf("here"), backups())
+    }
+
+    @Test
+    fun `an empty save file is no save, never a newer one`() = runBlocking {
+        platform = "nds"
+        romName = "Game.nds"
+        builtIn = true
+        rom.apply { parentFile!!.mkdirs() }.writeText("rom")
+        write(card, "")
+        romm.put("there".toByteArray(), "Game.srm")
+        sync().sync(7, atStart = true)
+        assertTrue(asked.single().saves.isEmpty())
+        assertEquals("there", card.readText())
+    }
+
+    @Test
+    fun `a save only partly replaced when Genkan was ended is put back before anything else`() = runBlocking {
+        val added = "PSP/SAVEDATA/ABCD00001/ICON.PNG"
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        // Cut short: the first file is RomM's, the second never came; the one it replaced is in the backup.
+        write(save, "there, half")
+        write(File(storage, "ppsspp/$added"), "there's")
+        val backup = File(storage, "Genkan/save-backups/ppsspp/rom-7/earlier")
+        write(File(backup, path), "here")
+        PlacementLog(File(context.filesDir, PlacementLog.FOLDER))
+            .begin(7, PlacementLog.Placement("ppsspp", File(storage, "ppsspp").path, false, backup.path, listOf(path), listOf(added)))
+        signedIn = false
+        sync().sync(7, atStart = true)
+        assertEquals("here", save.readText())
+        assertFalse(File(storage, "ppsspp/$added").exists())
+        assertTrue(PlacementLog(File(context.filesDir, PlacementLog.FOLDER)).pending().isEmpty())
+        // What was there is kept all the same.
+        assertEquals(setOf("here", "there, half", "there's"), backups().toSet())
+    }
+
+    @Test
+    fun `an empty save is refused also where RomM gives no hash, and what the player chooses is checked too`() = runBlocking {
+        oneOlder()
+        romm.put("there".toByteArray(), "Game.srm")
+        val sync = sync()
+        romm.sent = page
+        assertEquals(SaveSync.Settled.FAILED, sync.resolve(7, keepDevice = false))
+        assertEquals("here", card.readText())
+        var noHash: String? = null
+        coEvery { api.negotiateSync(any()) } answers {
+            Response.success(romm.negotiate(firstArg()).let { n -> n.copy(operations = n.operations.map { it.copy(action = "download", serverContentHash = noHash) }) })
+        }
+        card.delete()
+        romm.sent = ByteArray(0)
+        sync.sync(7, atStart = true)
+        assertFalse(card.exists())
+        romm.sent = null
+        sync.sync(7, atStart = true)
+        assertEquals("the case: it comes down without a hash", "there", card.readText())
+        noHash = ""
+        card.delete()
+        sync.sync(7, atStart = true)
+        assertEquals("an empty one is none", "there", card.readText())
+    }
+
+    @Test
+    fun `a state that isn't one, another core's or a cut one never becomes where the game was left`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val pcsx = resumeOf("pcsx_rearmed")
+        write(pcsx, "left here")
+        val whole = stateOf("the other's")
+        fun inRomM(bytes: ByteArray, size: Int) {
+            coEvery { api.getStates(any()) } answers {
+                Response.success(listOf(app.genkan.romm.RomMSaveState(200, 7, SaveSync.RESUME_NAME, size.toLong(), Instant.now().plusSeconds(60).toString(), "genkan-pcsx_rearmed")))
+            }
+            coEvery { api.downloadState(200) } answers { Response.success(bytes.toResponseBody()) }
+        }
+        val mgba = stateOf("another core's", "mgba")
+        ledger().setStateMark(7, SyncLedger.StateMark(1_000L, pcsx.lastModified(), 200, 1))
+        // A page as long as it should be; another core's; the state with its end missing.
+        for ((bytes, size) in listOf(page to page.size, mgba to mgba.size, whole.copyOf(whole.size - 4) to whole.size)) {
+            inRomM(bytes, size)
+            sync().sync(7, atStart = true)
+            assertEquals("left here", said(pcsx))
+            assertEquals(listOf(pcsx.name), pcsx.parentFile!!.list()!!.toList())
+        }
+        inRomM(whole, whole.size)
+        sync().sync(7, atStart = true)
+        assertEquals("the case", "the other's", said(pcsx))
+    }
+
+    @Test
+    fun `a play begun with an empty save file begins from nothing`() = runBlocking {
+        oneOlder()
+        write(card, "")
+        sync().beforeLaunch(7, platform)
+        assertTrue(ledger().startedWithout(7, card.path))
+    }
+
+    @Test
+    fun `a save of several files is noted before the first goes in, and no more once all have`() = runBlocking {
+        platform = "ngc"
+        builtIn = true
+        ownChoice = CoreCatalog.EXTERNAL
+        val log = PlacementLog(File(context.filesDir, PlacementLog.FOLDER))
+        val base = File(storage, "Android/data/org.dolphinemu.dolphinemu/files")
+        val noted = mutableListOf<List<Long>>()
+        val real = FileService()
+        shizuku = mockk {
+            coEvery { files() } returns mockk<FileService> {
+                every { list(any()) } answers { real.list(firstArg()) }
+                every { deleteRecursively(any()) } answers { real.deleteRecursively(firstArg()) }
+                every { copy(any(), any()) } answers {
+                    if (secondArg<String>().startsWith(base.path)) noted += log.pending()
+                    real.copy(firstArg(), secondArg())
+                }
+            }
+        }
+        base.mkdirs()
+        rows.claim(listOf(SaveFileEntity("dolphin", gci, 7)))
+        romm.put(zip(gci to "there", "GC/JAP/Card A/01-ABCJ-more.gci" to "there too"))
+        sync().sync(7, atStart = true)
+        assertEquals("there", File(base, gci).readText())
+        assertEquals(listOf(listOf(7L), listOf(7L)), noted)
+        assertTrue(log.pending().isEmpty())
+    }
+
+    @Test
+    fun `a save only partly replaced is put back as Genkan starts, with no sync`() = runBlocking {
+        write(save, "there, half")
+        val backup = File(storage, "Genkan/save-backups/ppsspp/rom-7/earlier")
+        write(File(backup, path), "here")
+        val log = PlacementLog(File(context.filesDir, PlacementLog.FOLDER))
+        log.begin(7, PlacementLog.Placement("ppsspp", File(storage, "ppsspp").path, false, backup.path, listOf(path), emptyList()))
+        signedIn = false
+        sync().start()
+        withTimeout(5_000) { while (log.pending().isNotEmpty()) delay(10) }
+        assertEquals("here", save.readText())
+    }
+
+    @Test
+    fun `what was left of a file being written is never learned as a save`() = runBlocking {
+        val sync = sync()
+        play(sync) {
+            write(save, "made by the play")
+            write(File(save.path + WholeFile.PART), "half")
+        }
+        sync.sync(7, atStart = false)
+        assertEquals(listOf(path), rows.paths(7, "ppsspp"))
+    }
+
+    @Test
+    fun `a save two mixed, that can't be put back yet, isn't sent by the player's choice either`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        write(save, "there, half")
+        val log = PlacementLog(File(context.filesDir, PlacementLog.FOLDER))
+        val backup = File(storage, "Genkan/save-backups/ppsspp/rom-7/earlier")
+        write(File(backup, path), "here")
+        // Shizuku's, which doesn't answer.
+        shizuku = mockk { coEvery { files() } returns null }
+        log.begin(7, PlacementLog.Placement("ppsspp", File(storage, "ppsspp").path, true, backup.path, listOf(path), emptyList()))
+        romm.put(zip(path to "there"))
+        ledger().setConflict(7, File(storage, "ppsspp").path, 5_000L)
+        val sync = sync()
+        assertEquals(SaveSync.Settled.FAILED, sync.resolve(7, keepDevice = true))
+        sync.sync(7, atStart = true)
+        assertTrue(uploads.isEmpty())
+        assertEquals("there, half", save.readText())
+        assertEquals(setOf(7L), ledger().pending())
+        assertEquals(listOf(7L), log.pending())
+    }
+
+    @Test
+    fun `a save folder whose swap was cut short is there again at a start without RomM`() = runBlocking {
+        platform = "3ds"
+        romName = "Game.cci"
+        rom.apply { parentFile!!.mkdirs() }.writeBytes(ByteArray(0x110).also { "NCSD".toByteArray().copyInto(it, 0x100); it[0x108] = 1 })
+        File(storage, "Azahar/sdmc").mkdirs()
+        val folder = SaveLocator(storage).locate(platform, rom)!!.path
+        write(File(folder.path + ".genkan-old/main"), "here")
+        write(File(folder.path + ".genkan-new/main"), "there, half")
+        signedIn = false
+        sync().beforeLaunch(7, platform)
+        assertEquals("here", File(folder, "main").readText())
+        assertFalse(ledger().startedWithout(7, folder.path))
+        assertEquals(listOf(folder.name), folder.parentFile!!.list()!!.toList())
+    }
+
+    private val placings get() = PlacementLog(File(context.filesDir, PlacementLog.FOLDER))
+    private val dolphinApp = File(storage, "Android/data/org.dolphinemu.dolphinemu/files")
+    private val moreGci = "GC/JAP/Card A/01-ABCJ-more.gci"
+
+    /** The app's save folder, reached by a helper whose copies and deletions [mayCopy] and [mayDelete] may refuse (false) or watch. */
+    private fun inTheApp(mayCopy: (String, String) -> Boolean = { _, _ -> true }, mayDelete: (String) -> Boolean = { true }) {
+        platform = "ngc"
+        builtIn = true
+        ownChoice = CoreCatalog.EXTERNAL
+        dolphinApp.mkdirs()
+        val real = FileService()
+        shizuku = mockk {
+            coEvery { files() } returns mockk<FileService> {
+                every { list(any()) } answers { real.list(firstArg()) }
+                every { deleteRecursively(any()) } answers { mayDelete(firstArg()) && real.deleteRecursively(firstArg()) }
+                every { copy(any(), any()) } answers { mayCopy(firstArg(), secondArg()) && real.copy(firstArg(), secondArg()) }
+            }
+        }
+    }
+
+    /** A placement cut short: [gci] is half RomM's and was "here", [moreGci] is RomM's and wasn't there. */
+    private fun cutShort(): File {
+        write(File(dolphinApp, gci), "there, half")
+        write(File(dolphinApp, moreGci), "there's")
+        val backup = File(storage, "Genkan/save-backups/dolphin/rom-7/earlier")
+        write(File(backup, gci), "here")
+        rows.claim(gci, moreGci)
+        placings.begin(7, PlacementLog.Placement("dolphin", dolphinApp.path, true, backup.path, listOf(gci), listOf(moreGci)))
+        return backup
+    }
+
+    private fun FakeSaveFileDao.claim(vararg paths: String) = runBlocking { claim(paths.map { SaveFileEntity("dolphin", it, 7) }) }
+
+    @Test
+    fun `a mix that can't be copied aside stays as it is, noted, until it can`() = runBlocking {
+        for (refused in listOf(gci, moreGci)) {
+            var full = true
+            inTheApp(mayCopy = { from, _ -> !(full && from == File(dolphinApp, refused).path) })
+            cutShort()
+            signedIn = false
+            val sync = sync()
+            sync.sync(7, atStart = true)
+            assertEquals("there, half", File(dolphinApp, gci).readText())
+            assertEquals("there's", File(dolphinApp, moreGci).readText())
+            assertEquals(listOf(7L), placings.pending())
+            assertEquals("part of a copy is no copy", listOf("here"), backups())
+            full = false
+            sync.sync(7, atStart = true)
+            assertEquals("here", File(dolphinApp, gci).readText())
+            assertFalse(File(dolphinApp, moreGci).exists())
+            assertTrue(placings.pending().isEmpty())
+            assertEquals(setOf("here", "there, half", "there's"), backups().toSet())
+            File(storage, "Genkan/save-backups").deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a mix whose new file can't be taken away stays noted`() = runBlocking {
+        var stuck = true
+        inTheApp(mayDelete = { !stuck })
+        cutShort()
+        signedIn = false
+        val sync = sync()
+        sync.sync(7, atStart = true)
+        assertEquals(listOf(7L), placings.pending())
+        stuck = false
+        sync.sync(7, atStart = true)
+        assertFalse(File(dolphinApp, moreGci).exists())
+        assertTrue(placings.pending().isEmpty())
+    }
+
+    @Test
+    fun `a failed replacement whose new file can't be taken away stays noted`() = runBlocking {
+        // The second file in the app's folder fails, and the first, which wasn't there before, stays.
+        var written = 0
+        inTheApp(mayCopy = { _, to -> !(to.startsWith(dolphinApp.path) && ++written > 1) }, mayDelete = { false })
+        romm.put(zip(gci to "there", moreGci to "there too"))
+        sync().sync(7, atStart = true)
+        assertEquals(2, written)
+        assertEquals(listOf(7L), placings.pending())
+    }
+
+    @Test
+    fun `a game that starts waits for its save to be put back`() = runBlocking {
+        lateinit var sync: SaveSync
+        var started: kotlinx.coroutines.Job? = null
+        var early = false
+        inTheApp(mayCopy = { _, to ->
+            if (to == File(dolphinApp, gci).path) {
+                started = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { sync.gameStarting(7) }
+                Thread.sleep(200)
+                early = started.isCompleted
+            }
+            true
+        })
+        cutShort()
+        signedIn = false
+        sync = sync()
+        sync.sync(7, atStart = true)
+        assertFalse("started in the middle of it", early)
+        withTimeout(5_000) { started!!.join() }
+        assertEquals("here", File(dolphinApp, gci).readText())
+    }
+
+    @Test
+    fun `what a game starts from is the save put back, not the mix`() = runBlocking {
+        inTheApp()
+        val backup = cutShort()
+        sync().beforeLaunch(7, platform)
+        assertEquals("here", File(dolphinApp, gci).readText())
+        assertTrue(placings.pending().isEmpty())
+        assertEquals(SaveHash.ofFolder(backup), ledger().playedFrom(7, dolphinApp.path))
+    }
+
+    @Test
+    fun `a start in the middle of RomM's save going in reads it once it's all there`() = runBlocking {
+        lateinit var sync: SaveSync
+        var note: kotlinx.coroutines.Job? = null
+        val readWhilePlacing = mutableListOf<String>()
+        var placing = false
+        inTheApp(mayCopy = { from, to ->
+            if (placing && from.startsWith(dolphinApp.path)) readWhilePlacing += from
+            if (to == File(dolphinApp, moreGci).path) {
+                placing = true
+                note = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { sync.beforeLaunch(7, platform) }
+                Thread.sleep(300)
+                placing = false
+            }
+            true
+        })
+        rows.claim(gci)
+        // In step with RomM's, until another device sends a newer one.
+        write(File(dolphinApp, gci), "here")
+        sync = sync()
+        sync.sync(7, atStart = false)
+        romm.put(zip(gci to "there", moreGci to "there too"))
+        sync.sync(7, atStart = true)
+        withTimeout(5_000) { note!!.join() }
+        assertTrue("read while it went in: $readWhilePlacing", readWhilePlacing.isEmpty())
+        assertEquals(mapOf(gci to "there", moreGci to "there too"), listOf(gci, moreGci).associateWith { File(dolphinApp, it).readText() })
+    }
+
+    @Test
+    fun `a start that reads the save while a sync does takes nothing from what is sent`() = runBlocking {
+        lateinit var sync: SaveSync
+        var once = false
+        inTheApp(mayCopy = { from, to ->
+            // The sync has the first file out; the start reads both, and is done, before the second.
+            if (!once && "/.staging/" in to && File(to).parentFile!!.walkTopDown().any { it.isFile }) {
+                once = true
+                runBlocking { sync.beforeLaunch(7, platform) }
+            }
+            from.isNotEmpty()
+        })
+        write(File(dolphinApp, gci), "one")
+        write(File(dolphinApp, moreGci), "two")
+        rows.claim(gci, moreGci)
+        sync = sync()
+        sync.sync(7, atStart = false)
+        assertTrue("the case", once)
+        assertEquals(mapOf(gci to "one", moreGci to "two"), newest())
+        assertEquals("nothing left behind", emptyList<String>(), File(storage, "Genkan/.staging").list()!!.toList())
+    }
+
+    @Test
+    fun `copies a Genkan that was ended left staged are gone at its next start, and nothing else there`() = runBlocking {
+        val staging = File(storage, "Genkan/.staging")
+        for (name in listOf("7-out", "7-in-3", "12-compare-1")) write(File(staging, "$name/a"), "left")
+        write(File(staging, "bios/a"), "another's")
+        sync().start()
+        withTimeout(5_000) { while (staging.list()!!.size > 1) delay(10) }
+        assertEquals(listOf("bios"), staging.list()!!.toList())
     }
 
     private class FakeSaveFileDao : SaveFileDao {

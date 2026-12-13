@@ -5,6 +5,8 @@ import androidx.room.Entity
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 
 /**
@@ -164,5 +166,46 @@ class SnapshotStore(private val dir: File) {
 
     companion object {
         const val FOLDER = "save-snapshots"
+    }
+}
+
+/**
+ * The watched saves being put in place, one small file a game under [dir] while it lasts: such a
+ * save is several files, and Genkan ended between two of them would leave a mix of two saves.
+ */
+class PlacementLog(private val dir: File) {
+    /**
+     * Files going under [base]: the ones [kept] are copied in [backup] and go back from there, the
+     * ones [added] weren't there before.
+     */
+    data class Placement(
+        val emulator: String, val base: String, val privileged: Boolean, val backup: String,
+        val kept: List<String>, val added: List<String>,
+    )
+
+    fun begin(romId: Long, placement: Placement) = WholeFile.write(file(romId)) { out ->
+        out.write(
+            JSONObject().put("emulator", placement.emulator).put("base", placement.base).put("privileged", placement.privileged)
+                .put("backup", placement.backup).put("kept", JSONArray(placement.kept)).put("added", JSONArray(placement.added))
+                .toString().toByteArray(),
+        )
+    }
+
+    fun get(romId: Long): Placement? = runCatching {
+        val o = JSONObject(file(romId).readText())
+        fun paths(key: String) = o.getJSONArray(key).let { a -> (0 until a.length()).map(a::getString) }
+        Placement(o.getString("emulator"), o.getString("base"), o.getBoolean("privileged"), o.getString("backup"), paths("kept"), paths("added"))
+    }.getOrNull()
+
+    fun pending(): List<Long> = dir.listFiles().orEmpty().mapNotNull { it.name.removeSuffix(".json").toLongOrNull() }
+
+    fun done(romId: Long) {
+        file(romId).delete()
+    }
+
+    private fun file(romId: Long) = File(dir, "$romId.json")
+
+    companion object {
+        const val FOLDER = "save-placing"
     }
 }
