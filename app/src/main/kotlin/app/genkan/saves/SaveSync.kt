@@ -289,11 +289,17 @@ class SaveSync @Inject constructor(
         val server = states.filter { it.emulator == emulator && it.fileName == RESUME_NAME }.maxByOrNull { StateSync.millis(it.updatedAt) ?: 0 }
         val serverAt = server?.let { StateSync.millis(it.updatedAt) ?: error("RomM's state ${it.id} has a time that doesn't read: ${it.updatedAt}") }
         val localAt = local.takeIf { it.isFile }?.lastModified()
+        ledger.settleState(scope.ledgerId(romId), core.id, localAt)
         val mark = ledger.stateMark(scope.ledgerId(romId))
         val action = StateSync.decide(localAt, serverAt, mark, sameSize = server != null && local.isFile && server.fileSizeBytes == local.length())
         Log.i(TAG, "Rom $romId's resume state (local ${localAt ?: "none"}, RomM ${serverAt ?: "none"}): $action")
         // A dry run says what it would do, and does nothing. RomM's comes down only before a start.
         if (dryRun || (action == StateSync.Action.DOWNLOAD && !atStart)) return
+        // Sent now it would count as newer than the save: another device would go on from it unasked.
+        if ((action == StateSync.Action.UPLOAD_NEW || action == StateSync.Action.UPLOAD_REPLACE) && isFromBefore(romId, platformSlug)) {
+            Log.i(TAG, "Rom $romId's resume state is from before its save: it stays here until the game is left with that one")
+            return
+        }
         val part = { name: String -> MultipartBody.Part.createFormData("stateFile", name, local.asRequestBody(OCTET)) }
         // Every call's answer is checked: a failed one fails the sync (tried again later) and
         // leaves the last synced times as they were.
@@ -319,20 +325,22 @@ class SaveSync @Inject constructor(
             StateSync.Action.UPLOAD_NEW -> checked("Resume state upload", api.uploadState(romId, emulator, part(RESUME_NAME)))
             StateSync.Action.UPLOAD_REPLACE -> checked("Resume state replace", api.updateState(server!!.id, part(RESUME_NAME)))
             StateSync.Action.DOWNLOAD -> {
+                // Both sides send the save first, then the state: one older than RomM's save is from
+                // before it. Asked first: a state that can't be told stays in RomM until the next start.
+                val saveAt = if (scope.test) null else newestIn(api, romId, scope.slot)?.let { StateSync.millis(it.updatedAt) }
                 val body = api.downloadState(server!!.id).body() ?: error("state ${server.id} answered no content")
                 val incoming = File(dir.apply { mkdirs() }, "resume.state.gz.part")
                 body.byteStream().use { input -> incoming.outputStream().use { input.copyTo(it) } }
+                val at = incoming.lastModified()
+                val note = if (saveAt != null && saveAt > serverAt!!) SyncLedger.ResumeNote(at, SyncLedger.OTHER_SAVE) else null
                 place(romId) {
+                    ledger.setStateComing(scope.ledgerId(romId), core.id, at, serverAt!!, note)
                     // The device's kept once, as SaveStates keeps a slot's: resume.state.gz.bak.
                     if (local.isFile) local.copyTo(File(local.path + ".bak"), overwrite = true)
                     check(incoming.renameTo(local)) { "couldn't put the downloaded state in place" }
+                    ledger.setStateCame(scope.ledgerId(romId), core.id, at, serverAt, note)
                 }
-                // Both sides send the save first, then the state: one older than RomM's save is from before it.
-                val saveAt = newestIn(api, romId, scope.slot)?.let { StateSync.millis(it.updatedAt) }
-                if (!scope.test && saveAt != null && saveAt > (serverAt ?: 0)) {
-                    ledger.setResumeNote(romId, core.id, SyncLedger.ResumeNote(local.lastModified(), SyncLedger.OTHER_SAVE))
-                }
-                server
+                return
             }
             StateSync.Action.KEEP_BOTH -> {
                 // Both changed: RomM's stays as it is, the device's keeps its place here and is
@@ -353,20 +361,32 @@ class SaveSync @Inject constructor(
     }
 
     /** [core]'s resume state of [romId]: where the player left it. */
-    private fun resumeFile(core: CoreDef, romId: Long, rom: File): File = app.genkan.core.SaveStates(
-        app.genkan.core.SaveStates.dirFor(File(context.filesDir, app.genkan.core.SaveStates.FOLDER), core.id, app.genkan.core.GameFile.keyFor(romId, rom)), core.id,
-    ).file(app.genkan.core.SaveStates.RESUME)
+    private fun resumeOf(core: CoreDef, romId: Long, rom: File): Left? {
+        val states = app.genkan.core.SaveStates(
+            app.genkan.core.SaveStates.dirFor(File(context.filesDir, app.genkan.core.SaveStates.FOLDER), core.id, app.genkan.core.GameFile.keyFor(romId, rom)), core.id,
+        )
+        val at = states.savedAt(app.genkan.core.SaveStates.RESUME)
+        ledger.settleState(romId, core.id, at)
+        return at?.let { Left(it, states.resumeFromStart()) }
+    }
+
+    /** A resume state's time, and whether its play loaded no state before it. */
+    private class Left(val at: Long, val fromStart: Boolean)
 
     /** Notes the save [romId]'s play left beside its resume state, so the next start can tell whether it's still that one. */
     private suspend fun noteResume(romId: Long, platformSlug: String) {
         if (testMode.active()) return
         val rom = romOf(romId) ?: return
         val core = builtInFor(romId, platformSlug, rom) ?: return
-        val stateAt = resumeFile(core, romId, rom).takeIf { it.isFile }?.lastModified() ?: return
-        if (ledger.resumeNote(romId, core.id)?.stateAt == stateAt) return
+        val state = resumeOf(core, romId, rom) ?: return
+        val stateAt = state.at
+        val before = ledger.resumeNote(romId, core.id)
+        if (before?.stateAt == stateAt) return
         val save = ioOf(romId, platformSlug, rom, SyncScope(test = false), core)?.read() ?: return
+        // Gone on from over the question, and the game didn't save: still from before that save.
+        if (before?.over == save.hash && !state.fromStart) ledger.setResumeNote(romId, core.id, before.copy(stateAt = stateAt))
         // Saved again after the state was kept (the play then ended in a crash): not left together.
-        if (save.updatedAt <= stateAt + StateSync.LEAVING_MS) ledger.setResumeNote(romId, core.id, SyncLedger.ResumeNote(stateAt, save.hash))
+        else if (save.updatedAt <= stateAt + StateSync.LEAVING_MS) ledger.setResumeNote(romId, core.id, SyncLedger.ResumeNote(stateAt, save.hash))
         save.discard()
     }
 
@@ -389,6 +409,10 @@ class SaveSync @Inject constructor(
         } ?: return@withContext null
         Log.i(TAG, "Rom $romId's save is newer than where it was left")
         try {
+            // Whatever state this play leaves by going on from that one is from before this save too, until the game saves.
+            val note = ledger.resumeNote(romId, another.core)
+            val save = note?.save?.takeIf { note.stateAt == another.stateAt || note.over == another.hash }
+            ledger.setResumeNote(romId, another.core, SyncLedger.ResumeNote(another.stateAt, save ?: SyncLedger.OTHER_SAVE, over = another.hash))
             if (ledger.copiedAside(romId, another.io.place, another.hash)?.let { File(it).isDirectory } == true) return@withContext NewerSave.COPIED
             val copy = copyAside(another.io, limitMs)
             if (copy == null) {
@@ -405,18 +429,31 @@ class SaveSync @Inject constructor(
         }
     }
 
-    private class AnotherSave(val io: SaveIo, val hash: String)
+    /** The save at [io], another than the one the resume state of [core] from [stateAt] was left with. */
+    private class AnotherSave(val io: SaveIo, val hash: String, val core: String, val stateAt: Long)
 
     /** [romId]'s save when it's another than the one its resume state was left with, else null. */
     private suspend fun anotherThanResume(romId: Long, platformSlug: String): AnotherSave? {
         if (testMode.active()) return null
         val rom = romOf(romId) ?: return null
         val core = builtInFor(romId, platformSlug, rom) ?: return null
-        val stateAt = resumeFile(core, romId, rom).takeIf { it.isFile }?.lastModified() ?: return null
+        val state = resumeOf(core, romId, rom) ?: return null
         val io = ioOf(romId, platformSlug, rom, SyncScope(test = false), core) ?: return null
         val save = io.read() ?: return null
         save.discard()
-        return AnotherSave(io, save.hash).takeIf { StateSync.anotherSave(ledger.resumeNote(romId, core.id), stateAt, save.hash, save.updatedAt) }
+        val note = ledger.resumeNote(romId, core.id)
+        return AnotherSave(io, save.hash, core.id, state.at).takeIf { StateSync.anotherSave(note, state.at, save.hash, save.updatedAt, state.fromStart) }
+    }
+
+    /** Whether [romId]'s resume state is known to be from before the save here. */
+    private suspend fun isFromBefore(romId: Long, platformSlug: String): Boolean = try {
+        anotherThanResume(romId, platformSlug) != null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        // A save that can't be reached or synced doesn't keep the state from it.
+        Log.i(TAG, "Rom $romId's save can't be compared with its resume state: ${e.message}")
+        false
     }
 
     /**

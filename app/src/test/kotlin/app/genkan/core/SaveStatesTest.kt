@@ -42,6 +42,22 @@ class SaveStatesTest {
     }
 
     @Test
+    fun `only the resume state said to be from a play that loaded none is known as one`() {
+        val states = states()
+        assertFalse(states.resumeFromStart())
+        states.write(SaveStates.RESUME, byteArrayOf(1))
+        assertFalse(states.resumeFromStart())
+        states.markResume(fromStart = true)
+        assertTrue(states.resumeFromStart())
+        // Another one in its place, by a play that said nothing of it.
+        states.file(SaveStates.RESUME).setLastModified(1_000)
+        assertFalse(states.resumeFromStart())
+        states.markResume(fromStart = true)
+        states.markResume(fromStart = false)
+        assertFalse(states.resumeFromStart())
+    }
+
+    @Test
     fun `the state before a load is one file, not kept twice`() {
         val states = states()
         states.write(SaveStates.BEFORE_LOAD, byteArrayOf(1))
