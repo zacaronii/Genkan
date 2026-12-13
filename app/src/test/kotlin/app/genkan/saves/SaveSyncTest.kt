@@ -41,6 +41,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -258,6 +260,13 @@ class SaveSyncTest {
 
     /** Games whose download was deleted, and those with a file of their own. */
     private val notDownloaded = mutableSetOf<Long>()
+    /** What Settings' count of the games that can't be synced goes by. */
+    private val downloaded = MutableStateFlow(listOf(7L))
+    private val switched = MutableStateFlow(false)
+    private val chosen = MutableStateFlow(emptyMap<String, String>())
+    private lateinit var players: GamePlayers
+    /** How often all downloads were asked for. */
+    private var listed = 0
     private val roms = mutableMapOf<Long, File>()
 
     /** A fresh launcher process: nothing carried over but what's on disk and in the table. */
@@ -268,6 +277,10 @@ class SaveSyncTest {
             coEvery { deviceId() } returns "device"
         },
         mockk<DownloadDao> {
+            every { all() } answers {
+                listed++
+                downloaded.map { ids -> ids.map { DownloadEntity(it, "Game", platform, DownloadState.INSTALLED, path = (roms[it] ?: rom).path, queuedAt = 0) } }
+            }
             coEvery { this@mockk.get(any<Long>()) } answers {
                 firstArg<Long>().takeIf { it !in notDownloaded }?.let { DownloadEntity(it, "Game", platform, DownloadState.INSTALLED, path = (roms[it] ?: rom).path, queuedAt = 0) }
             }
@@ -283,11 +296,11 @@ class SaveSyncTest {
         mockk<SessionTracker> { every { ended } returns this@SaveSyncTest.ended; every { dropped } returns this@SaveSyncTest.dropped },
         shizuku,
         rows,
-        mockk<PlayerSettings> { coEvery { isEnabled() } answers { builtIn } },
+        mockk<PlayerSettings> { coEvery { isEnabled() } answers { builtIn }; every { enabled } answers { switched }; every { coreChoice } answers { chosen } },
         TestMode(context),
         mockk<BuiltInPlayer> { every { game } returns running },
         mockk<PlaySessionDao> { coEvery { open() } answers { playing?.let { PlaySessionEntity(romId = it, emulatorPackage = "player", startedAt = 0) } } },
-        GamePlayers(File(context.filesDir, "tuning")).also { it.set(7, ownChoice) },
+        GamePlayers(File(context.filesDir, "tuning")).also { it.set(7, ownChoice); players = it },
     )
 
     @Before
@@ -2974,6 +2987,60 @@ class SaveSyncTest {
         assertTrue(PlacementLog(File(context.filesDir, PlacementLog.FOLDER)).pending().isEmpty())
         // What was there is kept all the same.
         assertEquals(setOf("here", "there, half", "there's"), backups().toSet())
+    }
+
+    @Test
+    fun `games whose saves can't be synced are counted, by the player that runs them`() = runBlocking {
+        for ((console, own, app) in listOf(Triple("ps2", 1, 0), Triple("3ds", 1, 0), Triple("psx", 0, 1), Triple("psp", 0, 0))) {
+            platform = console
+            romName = mapOf("ps2" to "Game.iso", "3ds" to "Game.cci")[console]
+            rom.apply { parentFile!!.mkdirs() }.writeText("rom")
+            builtIn = true
+            assertEquals("$console, built in", own, sync().unsynced.first())
+            builtIn = false
+            assertEquals("$console, its app", app, sync().unsynced.first())
+        }
+        // The console's core doesn't take this file, so the app plays it, whose save is private.
+        platform = "psx"
+        romName = "Game.txt"
+        rom.writeText("rom")
+        builtIn = true
+        assertEquals(1, sync().unsynced.first())
+    }
+
+    @Test
+    fun `the count of games that can't be synced follows what's downloaded and what plays it`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        rom.apply { parentFile!!.mkdirs() }.writeText("rom")
+        val seen = MutableStateFlow(-1)
+        val job = sync().let { sync -> launch(kotlinx.coroutines.Dispatchers.IO) { sync.unsynced.collect { seen.value = it } } }
+        suspend fun becomes(count: Int) = withTimeout(5_000) { seen.first { it == count } }
+        becomes(0)
+        players.set(7, CoreCatalog.EXTERNAL)
+        becomes(1)
+        downloaded.value = emptyList()
+        becomes(0)
+        downloaded.value = listOf(7L, 8L)
+        becomes(1)
+        // The setting first, its mirror a moment later.
+        chosen.value = mapOf("psx" to CoreCatalog.EXTERNAL)
+        delay(100)
+        CoreCatalog.choice = chosen.value
+        becomes(2)
+        job.cancel()
+    }
+
+    @Test
+    fun `a sync doesn't go through the downloaded games`() = runBlocking {
+        oneOlder()
+        val sync = sync()
+        sync.retryPending()
+        sync.sync(7, atStart = true)
+        assertTrue("the case", sync.status.value[7] is SaveStatus.Synced)
+        assertEquals(0, listed)
+        sync.unsynced.first()
+        assertEquals(1, listed)
     }
 
     /** RomM's resume state of the game: what's answered for it, and when it came. */

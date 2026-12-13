@@ -38,6 +38,7 @@ import app.genkan.dictionary.DictionaryEntity
 import app.genkan.home.DualScreenStatus
 import app.genkan.library.SyncStatus
 import app.genkan.romm.RomMState
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -174,6 +175,9 @@ class SetupViewModel @Inject constructor(
     private val tuningCount = tuningStore.changes.map { tuningStore.all().size }
     /** What the last Save a log did. */
     private val logSaved = MutableStateFlow<String?>(null)
+
+    /** How many games can't be synced: for the page to collect while it's shown, as [state] is kept up all the time. */
+    val unsynced: Flow<Int> get() = saveSync.unsynced
 
     /** Everything the page shows; a press by pad or by touch reads the switches from here alike. */
     @Suppress("UNCHECKED_CAST")
