@@ -19,9 +19,9 @@ Once the first game is deleted, renamed or played elsewhere, the file is the oth
 holds then is still the first one's save, so it never goes up as the other's unasked: it's a question
 if RomM has a save of that game, and otherwise nothing goes up until that game has saved itself.
 
-The built-in player keeps 3DS saves as folders in Azahar's own data, and all PS2 saves on one memory
-card, which Genkan can't sync yet: nothing goes either way, and the status says so, as a plain fact
-and not as a failure. The resume state still syncs.
+The built-in player keeps 3DS saves as folders in Azahar's own data, and PS2 saves on a memory card
+per game (below), which Genkan can't sync yet: nothing goes either way, and the status says so, as a
+plain fact and not as a failure. The resume state still syncs.
 
 DuckStation writes its memory cards so that only it can read them, also where Shizuku helps. A save
 put there would never come back out, so PlayStation games played in DuckStation aren't synced either,
@@ -168,10 +168,37 @@ same time; a state replaced within that second shows by its id or its size.
 The cores that write their saves themselves (PSP, PlayStation 2, GameCube, Wii, Dreamcast, 3DS) don't
 go through this.
 
+## PS2 memory cards
+
+In the built-in player each PS2 game has a memory card of its own, `Genkan/saves/lrps2/<file name>.ps2`.
+Before, all of them wrote to one shared card in Genkan's own files.
+
+1. A game's first start makes its card. Where the shared card holds saves the game gets a full copy of
+   it, and the player is told; else an empty, formatted card. The shared card in slot 2 is treated the
+   same, as `<file name> (card 2).ps2`.
+2. The shared cards are never written again, and a copy of each is kept in `save-backups/lrps2/shared`.
+3. A card is the game's once it's in place whole and listed in `cards.json` beside the cards. If the
+   shared card can't be read, or the new one can't be written, the game doesn't start and says why.
+4. A game renamed in RomM, or given another id there, keeps its card. Two games with one file name have
+   a card each: the second one's name has its RomM id in it. If `cards.json` is lost, the cards are
+   found by their names. Where two games have the name and it isn't clear whose `<file name>.ps2` is,
+   it isn't used, and the player is told. Renamed to `<file name> (<RomM id>).ps2`, in place of the new
+   one, it's that game's.
+5. Before each play the card is copied to `save-backups/lrps2/<card>/last-play.ps2`, over the copy of
+   the play before. If that fails the game starts, and says so. A damaged card (another size, not
+   formatted, its root folder can't be followed) never goes over that copy: the game doesn't start, and
+   says where the copy is. Only a blank card nothing was kept of is left to the game to format.
+6. A card that has gone is replaced by a new one as in 1, which the player is told. Its last copy stays
+   in `save-backups`, and later copies don't go over it. A second card that has gone is told too; it's
+   made again only together with the first.
+7. A damaged shared card isn't given to a game, which then starts with an empty one and is told. Its
+   copy is in `save-backups/lrps2/shared`.
+
 ## Test plays
 
 A test play writes none of the real files: its saves folder, its save states and its copy of the
 consoles' system files (where the Dreamcast and the PS2 keep their clock and settings) are scratch.
+A PS2 game gets an empty, formatted memory card there, not a copy of its own.
 
 What's noted of test plays is kept apart from the real games, and dropped with their scratch saves
 once test mode is switched off.

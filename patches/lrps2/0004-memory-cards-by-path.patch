@@ -1,0 +1,49 @@
+diff --git a/libretro/main.c b/libretro/main.c
+index b265f1b..9b23e50 100644
+--- a/libretro/main.c
++++ b/libretro/main.c
+@@ -2632,6 +2632,35 @@ done:
+ 	return ok;
+ }
+ 
++/* Genkan: the memory cards by their files' whole paths, one option a slot,
++ * when slot 1's is given: those cards and no others. A slot without one is
++ * empty. False when there is none, or one is too long to open. */
++static bool genkan_memory_cards(void)
++{
++	static const char* const keys[2] = { "genkan_memory_card_1", "genkan_memory_card_2" };
++	const char* paths[2];
++	uint slot;
++
++	for (slot = 0; slot < 2; slot++)
++	{
++		struct retro_variable var;
++		var.key = keys[slot];
++		var.value = NULL;
++		paths[slot] = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value && var.value[0] ? var.value : NULL;
++		if (paths[slot] && strlen(paths[slot]) >= sizeof(s_option_config.Mcd[slot].Filename))
++			return false;
++	}
++	if (!paths[0])
++		return false;
++	for (slot = 0; slot < 2; slot++)
++	{
++		s_option_config.Mcd[slot].Enabled = paths[slot] != NULL;
++		if (paths[slot])
++			strlcpy(s_option_config.Mcd[slot].Filename, paths[slot], sizeof(s_option_config.Mcd[slot].Filename));
++	}
++	return true;
++}
++
+ bool retro_load_game(const struct retro_game_info* game)
+ {
+ 	VMBootParameters boot_params;
+@@ -2816,7 +2845,7 @@ bool retro_load_game(const struct retro_game_info* game)
+ 	 * cards are used. */
+ 	s_content_name[0] = '\0';
+ 
+-	if (!setting_shared_memory_cards && game && game->path)
++	if (!genkan_memory_cards() && !setting_shared_memory_cards && game && game->path)
+ 	{
+ 		const char* save_base = NULL;
+ 		const char* name;
