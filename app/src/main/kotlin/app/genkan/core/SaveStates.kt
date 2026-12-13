@@ -75,9 +75,16 @@ class SaveStates(private val dir: File, private val core: String) {
         val target = file(slot)
         val part = File(dir, target.name + ".part")
         try {
-            GZIPOutputStream(part.outputStream()).use {
-                it.write(header(core))
-                it.write(state)
+            java.io.FileOutputStream(part).use { out ->
+                // Closed, not only finished: the zip's native memory goes with it, not some time later.
+                GZIPOutputStream(out).use { zipped ->
+                    zipped.write(header(core))
+                    zipped.write(state)
+                    zipped.finish()
+                    // On storage before it takes the other's place: a battery gone flat can keep the
+                    // rename and lose the contents.
+                    if (slot != BEFORE_LOAD) out.fd.sync()
+                }
             }
         } catch (e: IOException) {
             part.delete()
@@ -143,6 +150,12 @@ class SaveStates(private val dir: File, private val core: String) {
     }
 
     /**
+     * Takes [incoming], another device's resume state written whole in [dir], as where the game was
+     * left. The one here moves along the kept ones as for a play's, where the Load page shows it.
+     */
+    fun takeResume(incoming: File) = keepResume(incoming)
+
+    /**
      * [slot]'s state, read straight into one array of its own size (the gzip trailer gives it), so a
      * big state (a Wii's, at 2x) needs no more memory than itself: no growing buffer, no copy.
      */
@@ -164,12 +177,21 @@ class SaveStates(private val dir: File, private val core: String) {
      */
     fun peek(slot: Int): Read = open(slot) { _, _, _ -> Read.Present(file(slot).lastModified()) }
 
+    /** Why [file] (one just downloaded) can't be one of this core's states, from its header; null when it can. */
+    fun problemWith(file: File): String? = when (val read = openFile(file) { _, _, _ -> Read.Present(file.lastModified()) }) {
+        is Read.Unreadable -> read.reason
+        is Read.OtherCore -> "it's another core's (${read.core})"
+        Read.Empty -> "it's empty"
+        else -> null
+    }
+
     /**
      * Opens [slot]'s file, reads and checks its header line, and hands [body] the stream just after
      * it, the uncompressed size (-1 when unknown) and the header's length with its newline.
      */
-    private inline fun open(slot: Int, body: (java.io.InputStream, Long, Int) -> Read): Read {
-        val file = file(slot)
+    private inline fun open(slot: Int, body: (java.io.InputStream, Long, Int) -> Read): Read = openFile(file(slot), body)
+
+    private inline fun openFile(file: File, body: (java.io.InputStream, Long, Int) -> Read): Read {
         if (!file.isFile) return Read.Empty
         return try {
             GZIPInputStream(file.inputStream().buffered(BUFFER), BUFFER).use { input ->

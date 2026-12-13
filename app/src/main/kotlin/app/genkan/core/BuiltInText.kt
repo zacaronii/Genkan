@@ -393,8 +393,7 @@ class BuiltInText @Inject constructor(
                 if (hits.isEmpty() || hits.size > MAX_PLACES) continue
                 val hit = hits.first()
                 // As far back as the line could start, keeping the codes' alignment.
-                val from = hit - minOf(hit / 2, reach) * 2
-                val tokens = reader.tokens(ram, maxOf(0, from), minOf(ram.size, hit + reach * 2))
+                val tokens = reader.tokensAround(ram, hit, before = reach * 2, until = minOf(ram.size, hit + reach * 2))
                 reader.correct(tokens, line)?.let { exact ->
                     Log.i(TAG, "Table line at 0x%08x: %s".format(ramAt.baseAddress + hit, exact))
                     return@use exact

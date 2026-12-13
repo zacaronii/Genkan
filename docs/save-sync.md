@@ -30,7 +30,8 @@ and the status says so. RomM has the built-in player's.
 A player that keeps a game's save in one file is never given a zip, whatever RomM has. The save here
 stays, and the status says it's another player's, at a play's end as well: it never comes down by
 itself. A zip already in that file's place, put there by an earlier version, counts as no save here.
-In a conflict with no save here that this player can read, only RomM's can be kept.
+In a conflict with no save here that this player can read, only RomM's can be kept. An empty file
+counts as no save either.
 
 The status is about the save of what plays the game. Once something else is chosen to play it there
 is none until the next sync, but for a conflict, which stays.
@@ -60,7 +61,14 @@ come from its start, and are fixed there.
    older than the one here. It's looked at again just before it's replaced: changed meanwhile, it stays.
 4. Everything it replaces is copied to `Genkan/save-backups` first. No backup, no restore.
 5. Never over a file here that belongs to another game, nor into that game's save folder.
-6. RomM is told only once the save is in place. If that fails, the sync failed, and is tried again.
+6. It is what RomM says it is: its hash is the one RomM has for it. An empty file, or a zip where one
+   file goes (or the reverse), never is. A resume state has to be whole and the core's own.
+7. It goes in whole or not at all. Each file is written beside its place, flushed to storage and then
+   renamed over it; a folder is filled beside and swapped. A save of several files is noted while it
+   goes in. Cut short, it goes back to what it was when Genkan starts again, at the game's next start
+   or at the next sync; what is there by then is copied aside first, and if it can't be, it stays.
+   Until it could be put back nothing is sent, also not by a choice in a conflict, and the status says so.
+8. RomM is told only once the save is in place. If that fails, the sync failed, and is tried again.
 
 ## When this device's save may go up as the newest, unasked
 
@@ -108,6 +116,9 @@ step goes to the other. When both changed, both are kept: this device's goes up 
 a name of its own, and from then on only that one is replaced, never another device's. Once this
 device takes RomM's, there is one line again.
 
+RomM's comes down whole or not at all, and the device's own isn't lost: it moves along the last three,
+as after a play, and the Load page shows it ("Where you left off before").
+
 A resume state holds the save as it was then, so going on from an old one and saving in the game
 replaces a newer save. As a play ends, Genkan notes which save its resume state was left with. If
 the save is another one at the next start:
@@ -141,6 +152,21 @@ Whether RomM's state changed since the last sync goes by its time, id and size. 
 upload has the time to the millisecond and its list to the second, so less than a second apart is the
 same time; a state replaced within that second shows by its id or its size.
 
+## How the built-in player writes a save
+
+1. The battery save is written beside its place, flushed to storage and then renamed over the one
+   before. Save states, but for the one that undoes a load, and the sync's notes are flushed too.
+2. Before a play's first write, the save it started with is copied to
+   `Genkan/save-backups/<player>/<game>/last-play.srm` (or the save's own ending), over the one of
+   the play before. No copy, no write.
+3. A save that can't be written (the storage full, the access withdrawn) leaves the old one as it was
+   and the game running. The player is told why, and it is tried again every 30 seconds, at Home and
+   at the end; one that fails at the end is said not to be saved.
+4. An empty save file, or an empty file of its clock, starts the game as having none.
+
+The cores that write their saves themselves (PSP, PlayStation 2, GameCube, Wii, Dreamcast, 3DS) don't
+go through this.
+
 ## Test plays
 
 What's noted of test plays is kept apart from the real games, and dropped with their scratch saves
@@ -156,6 +182,11 @@ slow to answer, Genkan can't see an app's save folder as the game starts. If the
 the new one the play begins from nothing goes up once Shizuku runs again, as rule 4 can't be checked.
 Asking would mean a question after every play without Shizuku, so Genkan doesn't. To be safe, start
 Shizuku before playing in an app.
+
+**Played on while a save was half replaced.** Genkan was ended while RomM's save of several files went
+into an app's folder, and Shizuku is off from then on, so it can't be put back. A play of that game
+starts from the mix. Once Shizuku runs again the save from before the mix goes back, and what the play
+saved is only in `Genkan/save-backups`.
 
 **An old copy put back by hand.** Dated today and no longer kept by RomM, in a folder that was never
 in step, it looks like a save just made, and goes up.

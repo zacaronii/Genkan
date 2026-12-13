@@ -23,6 +23,9 @@ object PlayerMessages {
     /** Shown when another game is started over this one and can't be yet. */
     const val CLOSE_FIRST = "Close this game first, then start the other"
 
+    /** Shown when the game's save couldn't be written ([why]): [leaving] the game, nothing tries again after. */
+    fun notSaved(why: String, leaving: Boolean): String = if (leaving) "The game couldn't be saved: $why" else "Couldn't save: $why. Genkan keeps trying"
+
     /** Shown when the game can't be heard: its sound stream wouldn't open, or stopped. */
     fun noSound(problem: String): String = "No sound: $problem"
 

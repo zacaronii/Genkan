@@ -55,8 +55,9 @@ import app.genkan.yomikata.CatalogStatus
 fun SetupScreen(viewModel: SetupViewModel, onAction: (SetupAction) -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val focus by viewModel.focus.collectAsStateWithLifecycle()
+    val unsynced by remember(viewModel) { viewModel.unsynced }.collectAsStateWithLifecycle(0)
     SetupContent(
-        state = state,
+        state = state.copy(saveSync = state.saveSync.copy(unsynced = unsynced)),
         groups = viewModel.groups,
         focus = focus,
         onSelectGroup = viewModel::selectGroup,
@@ -656,5 +657,9 @@ fun saveSyncLine(counts: app.genkan.saves.SyncCounts): StatusLine = when {
         attention = true,
     )
     counts.waiting > 0 -> StatusLine("Saves", "${counts.waiting} game${if (counts.waiting == 1) "" else "s"} waiting to sync with RomM (tried again when online)", attention = true)
+    counts.unsynced > 0 -> StatusLine(
+        "Saves",
+        "In step with RomM, but for ${counts.unsynced} game${if (counts.unsynced == 1) "" else "s"} that can't be synced yet (the game's details say why)",
+    )
     else -> StatusLine("Saves", "In step with RomM")
 }

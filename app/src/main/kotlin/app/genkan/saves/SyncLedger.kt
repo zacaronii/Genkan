@@ -329,10 +329,9 @@ class SyncLedger(private val file: File) {
         val all = read()
         change(all)
         all.put(VERSION, 2)
-        file.parentFile?.mkdirs()
-        val part = File(file.path + ".part")
-        part.writeText(all.toString())
-        if (!part.renameTo(file)) part.delete()
+        // A full storage loses the note, never the sync that makes it.
+        runCatching { WholeFile.write(file) { it.write(all.toString().toByteArray()) } }
+            .onFailure { android.util.Log.w("SyncLedger", "A note of the sync couldn't be written", it) }
         Unit
     }
 

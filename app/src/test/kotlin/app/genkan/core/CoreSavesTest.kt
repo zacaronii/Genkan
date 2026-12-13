@@ -36,6 +36,28 @@ class CoreSavesTest {
     }
 
     @Test
+    fun `an empty save, or an empty clock, is none`() {
+        val save = File.createTempFile("game", ".srm")
+        try {
+            assertNull(CoreSaves.contentOf(save))
+            save.writeBytes(byteArrayOf(1))
+            assertEquals(listOf<Byte>(1), CoreSaves.contentOf(save)!!.toList())
+        } finally {
+            save.delete()
+        }
+        assertNull("gone", CoreSaves.contentOf(save))
+    }
+
+    @Test
+    fun `the save a play started with is kept apart from the emulators' folders`() {
+        val core = CoreCatalog.forPlatform("gba")!!
+        assertEquals(
+            File("/storage/Genkan/save-backups/${core.ownSaves}/Game (Japan)/last-play.srm"),
+            CoreSaves.previousFor(core, File("/storage/RetroArch/saves/mGBA/Game (Japan).srm"), storage),
+        )
+    }
+
+    @Test
     fun `a PS1 game saves in Genkan's own folder`() {
         val core = CoreCatalog.forPlatform("psx")!!
         assertEquals(
