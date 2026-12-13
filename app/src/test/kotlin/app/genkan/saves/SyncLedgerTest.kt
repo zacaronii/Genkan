@@ -68,22 +68,43 @@ class SyncLedgerTest {
 
     @Test
     fun `the resume state goes where it changed, never older over newer, and both changed keeps both`() {
-        val mark = SyncLedger.StateMark(serverUpdatedAt = 1_000, localModified = 2_000)
+        val mark = SyncLedger.StateMark(serverUpdatedAt = 10_000, localModified = 20_000)
         assertEquals(Action.NOTHING, StateSync.decide(null, null, null))
         assertEquals(Action.UPLOAD_NEW, StateSync.decide(local = 5, server = null, mark = null))
         assertEquals(Action.DOWNLOAD, StateSync.decide(local = null, server = 5, mark = null))
-        assertEquals(Action.NOTHING, StateSync.decide(local = 2_000, server = 1_000, mark = mark))
+        assertEquals(Action.NOTHING, StateSync.decide(local = 20_000, server = 10_000, mark = mark))
         // Played here since: up it goes.
-        assertEquals(Action.UPLOAD_REPLACE, StateSync.decide(local = 3_000, server = 1_000, mark = mark))
+        assertEquals(Action.UPLOAD_REPLACE, StateSync.decide(local = 30_000, server = 10_000, mark = mark))
         // Played elsewhere since, and newer: down it comes.
-        assertEquals(Action.DOWNLOAD, StateSync.decide(local = 2_000, server = 4_000, mark = mark))
+        assertEquals(Action.DOWNLOAD, StateSync.decide(local = 20_000, server = 40_000, mark = mark))
         // RomM's changed but is older than the device's: the device's stays.
-        assertEquals(Action.NOTHING, StateSync.decide(local = 2_000, server = 1_500, mark = mark))
+        assertEquals(Action.NOTHING, StateSync.decide(local = 20_000, server = 15_000, mark = mark))
         // Both changed, or both there and never synced from here: both kept.
-        assertEquals(Action.KEEP_BOTH, StateSync.decide(local = 3_000, server = 4_000, mark = mark))
-        assertEquals(Action.KEEP_BOTH, StateSync.decide(local = 3_000, server = 4_000, mark = null))
+        assertEquals(Action.KEEP_BOTH, StateSync.decide(local = 30_000, server = 40_000, mark = mark))
+        assertEquals(Action.KEEP_BOTH, StateSync.decide(local = 30_000, server = 40_000, mark = null))
         // Never synced from here but the same size on both sides: the same state, nothing to move.
         assertEquals(Action.NOTHING, StateSync.decide(local = 3_000, server = 4_000, mark = null, sameSize = true))
+    }
+
+    @Test
+    fun `RomM's state is the one last in step when its time differs by less than a second, unless its id or size does`() {
+        val mark = SyncLedger.StateMark(serverUpdatedAt = 10_678, localModified = 20_000, id = 5, size = 700)
+        fun decide(local: Long, server: Long, id: Long? = 5, size: Long? = 700, mark: SyncLedger.StateMark = SyncLedger.StateMark(10_678, 20_000, id = 5, size = 700)) =
+            StateSync.decide(local, server, mark, id = id, size = size)
+        // The list's time, cut or rounded to the second.
+        for (server in listOf(10_000L, 11_000L, 10_678L)) {
+            assertEquals(Action.NOTHING, decide(20_000, server))
+            assertEquals(Action.UPLOAD_REPLACE, decide(30_000, server))
+            // A mark from before the id and the size were kept has the time alone.
+            assertEquals(Action.UPLOAD_REPLACE, decide(30_000, server, mark = mark.copy(id = null, size = null)))
+        }
+        // Replaced within the second, by another state or under another id.
+        assertEquals(Action.KEEP_BOTH, decide(30_000, 10_000, size = 701))
+        assertEquals(Action.KEEP_BOTH, decide(30_000, 10_000, id = 6))
+        assertEquals(Action.DOWNLOAD, StateSync.decide(local = 9_000, server = 10_000, mark = mark.copy(localModified = 9_000), id = 5, size = 701))
+        // A second on, and more: another one.
+        assertEquals(Action.KEEP_BOTH, decide(30_000, 12_000))
+        assertEquals(Action.KEEP_BOTH, decide(30_000, 9_000))
     }
 
     @Test

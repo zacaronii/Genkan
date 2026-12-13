@@ -30,6 +30,7 @@ import app.genkan.romm.RomMSave
 import app.genkan.romm.RomMSession
 import app.genkan.romm.RomMSyncOperation
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkConstructor
@@ -86,7 +87,7 @@ class SaveSyncTest {
     private var shizuku: Privileged = mockk(relaxed = true)
 
     /** Each thing that happens to a save, here or in RomM, happens a minute after the one before. */
-    private var clock = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS).minusSeconds(86_400)
+    private var clock = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).minusSeconds(86_400).plusMillis(178)
     private fun tick(): Instant = clock.plusSeconds(60).also { clock = it }
 
     /**
@@ -1905,7 +1906,8 @@ class SaveSyncTest {
         builtIn = true
         val states = mutableListOf<State>()
         fun dto(s: State) = app.genkan.romm.RomMSaveState(s.id, 7, s.name, s.text.length.toLong(), s.at.toString(), "genkan-pcsx_rearmed")
-        coEvery { api.getStates(any()) } answers { Response.success(states.map(::dto)) }
+        // As RomM does: its answers have the time to the millisecond, its list to the second.
+        coEvery { api.getStates(any()) } answers { Response.success(states.map { s -> dto(s).copy(updatedAt = s.at.truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString()) }) }
         coEvery { api.uploadState(any(), any(), any()) } answers {
             Response.success(dto(State(200L + states.size, nameOf(thirdArg()), bytesOf(thirdArg()).decodeToString(), tick()).also { states += it }))
         }
@@ -2119,7 +2121,8 @@ class SaveSyncTest {
     private fun statesInRomM(): MutableList<State> {
         val states = mutableListOf<State>()
         fun dto(s: State) = app.genkan.romm.RomMSaveState(s.id, 7, s.name, s.text.length.toLong(), s.at.toString(), "genkan-pcsx_rearmed")
-        coEvery { api.getStates(any()) } answers { Response.success(states.map(::dto)) }
+        // As RomM does: its answers have the time to the millisecond, its list to the second.
+        coEvery { api.getStates(any()) } answers { Response.success(states.map { s -> dto(s).copy(updatedAt = s.at.truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString()) }) }
         coEvery { api.uploadState(any(), any(), any()) } answers {
             Response.success(dto(State(200L + states.size, nameOf(thirdArg()), bytesOf(thirdArg()).decodeToString(), tick()).also { states += it }))
         }
@@ -2128,6 +2131,35 @@ class SaveSyncTest {
         }
         coEvery { api.downloadState(any()) } answers { Response.success(states.first { it.id == firstArg<Long>() }.text.toResponseBody()) }
         return states
+    }
+
+    @Test
+    fun `a state just sent is neither fetched again nor kept twice`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val states = statesInRomM()
+        val sync = sync()
+        leave(sync, srm, "v1")
+        sync.sync(7, atStart = false)
+        assertEquals(listOf("left with v1"), states.map { it.text })
+        // The next start has nothing to fetch.
+        sync().sync(7, atStart = true)
+        coVerify(exactly = 0) { api.downloadState(any()) }
+        assertFalse(File(resumeOf("pcsx_rearmed").path + ".bak").exists())
+        // Played on with no sync at the start: the one line goes on, also from a mark with the time alone.
+        leave(sync, srm, "v2")
+        sync.sync(7, atStart = false)
+        assertEquals(listOf("left with v2"), states.map { it.text })
+        ledger().setStateMark(7, ledger().stateMark(7)!!.copy(id = null, size = null))
+        leave(sync, srm, "v3")
+        sync.sync(7, atStart = false)
+        assertEquals(listOf("left with v3"), states.map { it.text })
+        assertEquals(200L, ledger().stateMark(7)!!.id)
+        // Another device's, within the same second: the size tells.
+        states.single().text = "the other's, longer"
+        sync().sync(7, atStart = true)
+        assertEquals("the other's, longer", resumeOf("pcsx_rearmed").readText())
+        assertEquals(200L to 19L, ledger().stateMark(7)!!.let { it.id to it.size })
     }
 
     /** This game left offline with v1 and its state, both in RomM since. Another device left a later state there, and then saved v2 in a short play. */
@@ -2178,6 +2210,9 @@ class SaveSyncTest {
         File(pcsx, "in the way").apply { parentFile!!.mkdirs() }.writeText("x")
         sync().sync(7, atStart = true)
         assertEquals(1, coming())
+        // A process ended here finishes the mark from this, at the next start.
+        val said = org.json.JSONObject(File(context.filesDir, SyncLedger.FILE).readText()).getJSONObject("statesComing").let { it.getJSONObject(it.keys().next()) }
+        assertEquals(200L to "the other's".length.toLong(), said.getLong("id") to said.getLong("size"))
         pcsx.deleteRecursively()
         sync().sync(7, atStart = true)
         assertEquals("the other's", pcsx.readText())

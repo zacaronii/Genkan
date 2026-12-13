@@ -127,6 +127,10 @@ game's own again, and that file stays in RomM as it is.
 There's no question in any other case, nor where the saves aren't synced (3DS, PS2). The pause menu's
 "Where you left off" doesn't ask.
 
+Whether RomM's state changed since the last sync goes by its time, id and size. RomM's answer to an
+upload has the time to the millisecond and its list to the second, so less than a second apart is the
+same time; a state replaced within that second shows by its id or its size.
+
 ## Known limits
 
 In each of these a save can go up over another without a question. Nothing is lost for good: the one

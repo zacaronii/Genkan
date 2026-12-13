@@ -1119,30 +1119,24 @@ class CoreActivity : ComponentActivity() {
         resumeAsked = asked
         resumePicture = picture
         resumeChoice = asked.choices.first()
+        val density = resources.displayMetrics.density
+        val width = root.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val height = root.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        // As wide as it needs: by default a column's children are as wide as the column, which the
+        // picture's width then sets, and the words keep the height they had on fewer lines.
+        fun asItNeeds() = android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         val question = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             gravity = android.view.Gravity.CENTER
             setBackgroundColor(0xCC000000.toInt())
             setPadding(48, 36, 48, 36)
-            // The screen as it was left, when it was kept.
-            picture?.let { bitmap ->
-                addView(
-                    android.widget.ImageView(context).apply {
-                        setImageBitmap(bitmap)
-                        adjustViewBounds = true
-                        scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-                        contentDescription = "Where you left off"
-                    },
-                    android.widget.LinearLayout.LayoutParams((RESUME_PICTURE_DP * resources.displayMetrics.density).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
-                        .apply { bottomMargin = (16 * resources.displayMetrics.density).toInt() },
-                )
-            }
             addView(TextView(context).apply {
                 text = asked.text
                 setTextColor(android.graphics.Color.WHITE)
                 textSize = 20f
                 gravity = android.view.Gravity.CENTER
-            })
+                maxWidth = minOf((RESUME_WORDS_DP * density).toInt(), width * 4 / 5)
+            }, asItNeeds())
             val row = android.widget.LinearLayout(context).apply {
                 orientation = android.widget.LinearLayout.HORIZONTAL
                 gravity = android.view.Gravity.CENTER
@@ -1157,7 +1151,25 @@ class CoreActivity : ComponentActivity() {
                     setOnClickListener { answerResume(choice) }
                 })
             }
-            addView(row)
+            addView(row, asItNeeds())
+        }
+        // The screen as it was left, when it was kept, in the height the words and the choices leave.
+        if (picture != null) {
+            question.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.AT_MOST), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            val below = (16 * density).toInt()
+            val left = height - question.measuredHeight - 2 * below
+            val wide = minOf(RESUME_PICTURE_DP * density, left * picture.width / picture.height.toFloat()).toInt()
+            if (left >= RESUME_PICTURE_LEAST_DP * density) {
+                question.addView(
+                    android.widget.ImageView(this).apply {
+                        setImageBitmap(picture)
+                        scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                        contentDescription = "Where you left off"
+                    },
+                    0,
+                    android.widget.LinearLayout.LayoutParams(wide, wide * picture.height / picture.width).apply { bottomMargin = below },
+                )
+            }
         }
         resumeQuestion = question
         root.addView(question, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER))
@@ -1912,6 +1924,10 @@ class CoreActivity : ComponentActivity() {
         private const val NOTE_MS = 4_000L
         /** The Continue question's picture width, in dp. */
         private const val RESUME_PICTURE_DP = 360f
+        /** With less height than this left for it, the question has no picture. */
+        private const val RESUME_PICTURE_LEAST_DP = 60f
+        /** How wide the question's words go before they take another line. */
+        private const val RESUME_WORDS_DP = 560f
         /** How long a quit waits for the resume state to be taken and written before it closes anyway. */
         private const val QUIT_RESUME_WAIT_MS = 15_000L
         /** How long a pause waits for the resume state to be taken (the game is paused after). */
