@@ -89,7 +89,7 @@ the save is another one at the next start:
 
 1. It's copied to `Genkan/save-backups` before the game starts, the same save once.
 2. Start comes first, and Continue says it is from before the newer save. Chosen, it asks once more.
-3. If the copy can't be made, there's no Continue this time.
+3. If the copy can't be made, or takes more than five seconds, there's no Continue this time.
 
 Without a note (a state from before this rule, or a play whose end wasn't seen) a save written after
 the state counts as another. A state from another device that is older than RomM's save does too.
