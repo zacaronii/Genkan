@@ -156,6 +156,60 @@ class DownloaderTest {
     }
 
     @Test
+    fun `a rest of another version, from a server that ignores If-Range, is not added`() {
+        fun other(name: String, value: String) = MockResponse.Builder().code(206).body("y".repeat(600)).setHeader(name, value)
+            .setHeader("Content-Range", "bytes 400-999/1000").build()
+        val date = "Sat, 12 Dec 2026 10:00:00 GMT"
+        for ((mark, answer) in listOf("\"v1\"" to other("ETag", "\"v2\""), date to other("Last-Modified", "Sun, 13 Dec 2026 10:00:00 GMT"))) {
+            target().delete()
+            interrupted(payload.take(400), mark)
+            server.enqueue(answer)
+            server.enqueue(whole(payload))
+            download().getOrThrow()
+            assertEquals(mark, payload, target().readText())
+            assertNothingLeft()
+        }
+        // The same version called weakly, or not named at all, goes on.
+        for (answer in listOf(
+            MockResponse.Builder().code(206).body(payload.drop(400)).setHeader("ETag", "W/\"v1\"").setHeader("Content-Range", "bytes 400-999/1000").build(),
+            MockResponse.Builder().code(206).body(payload.drop(400)).setHeader("Last-Modified", date).setHeader("Content-Range", "bytes 400-999/1000").build(),
+        )) {
+            target().delete()
+            interrupted(payload.take(400), "\"v1\"")
+            val asked = server.requestCount
+            server.enqueue(answer)
+            download().getOrThrow()
+            assertEquals(asked + 1, server.requestCount)
+            assertEquals(payload, target().readText())
+        }
+    }
+
+    @Test
+    fun `a login page in the middle leaves the part file to go on from`() {
+        interrupted(payload.take(400), "\"v1\"")
+        server.enqueue(whole("<html>Sign in</html>", etag = null))
+        assertTrue(download().exceptionOrNull() is IOException)
+        assertEquals(payload.take(400), part().readText())
+        server.enqueue(rest(payload.drop(400), "bytes 400-999/1000"))
+        download().getOrThrow()
+        assertEquals(payload, target().readText())
+        assertNothingLeft()
+    }
+
+    @Test
+    fun `a name as long as a part file's can be is downloaded, with no mark`() = runBlocking {
+        // 255 bytes at most in a name: the .part fits up to 250, its mark up to 245.
+        for (bytes in listOf(245, 246, 250)) {
+            val long = File(tmp.root, "a".repeat(bytes))
+            server.enqueue(whole(payload))
+            downloader.download(server.url("/f").toString(), null, long, 1000) {}
+            assertEquals("$bytes", payload, long.readText())
+            assertEquals(listOf(long.name), tmp.root.list()!!.toList())
+            long.delete()
+        }
+    }
+
+    @Test
     fun `a part file longer than the game is started over`() {
         interrupted("x".repeat(1200), "\"v1\"")
         server.enqueue(whole(payload))

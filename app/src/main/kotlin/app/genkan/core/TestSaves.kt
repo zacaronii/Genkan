@@ -8,7 +8,15 @@ import java.io.File
  * when it starts, so it plays and loads as it would (with the last test play's own resume state, so
  * Continue can be tried); nothing is ever copied back, so a test play
  * that saves, crashes or ends any other way leaves the real files as they were. A core's own
- * saves folder (a memory card's, a memory stick's) starts empty there.
+ * saves folder (a memory card's, a memory stick's) starts empty there; a core that would keep its
+ * cards elsewhere is told to use that folder ([CoreDef.testVariables]).
+ *
+ * A PS2 state copied in was saved with the owner's card, and the test play's is another, empty one.
+ * A state holds no card contents, only each card's checksum and where an access to it had got to
+ * (LRPS2's Sio.c, sio2Freeze). With another checksum the core takes the cards out for a moment after
+ * the load, so a game that checks for that reads the card again and finds it empty. What the game had
+ * already read is in its memory, as the state has it; what it saves goes to the test play's card.
+ * Read from the core's source, not tried on a device.
  */
 object TestSaves {
     const val FOLDER = "test-saves"
