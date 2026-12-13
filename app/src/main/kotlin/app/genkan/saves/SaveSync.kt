@@ -18,6 +18,7 @@ import app.genkan.romm.RomMApi
 import app.genkan.romm.RomMClientSave
 import app.genkan.romm.RomMDownloadedPayload
 import app.genkan.romm.RomMNegotiatePayload
+import app.genkan.core.NewerSave
 import app.genkan.launch.BuiltInBoot
 import app.genkan.launch.LaunchCommandBuilder
 import app.genkan.romm.RomMSession
@@ -304,6 +305,11 @@ class SaveSync @Inject constructor(
                     if (local.isFile) local.copyTo(File(local.path + ".bak"), overwrite = true)
                     check(incoming.renameTo(local)) { "couldn't put the downloaded state in place" }
                 }
+                // Both sides send the save first, then the state: one older than RomM's save is from before it.
+                val saveAt = newestIn(api, romId, scope.slot)?.let { StateSync.millis(it.updatedAt) }
+                if (!scope.test && saveAt != null && saveAt > (serverAt ?: 0)) {
+                    ledger.setResumeNote(romId, core.id, SyncLedger.ResumeNote(local.lastModified(), SyncLedger.OTHER_SAVE))
+                }
                 server
             }
             StateSync.Action.KEEP_BOTH -> {
@@ -321,6 +327,52 @@ class SaveSync @Inject constructor(
         if (action != StateSync.Action.NOTHING || (mark == null && serverAt != null && localAt != null)) {
             val nowServer = synced?.let { StateSync.millis(it.updatedAt) } ?: serverAt ?: 0
             ledger.setStateMark(romId, SyncLedger.StateMark(nowServer, local.takeIf { it.isFile }?.lastModified() ?: 0, own))
+        }
+    }
+
+    /** [core]'s resume state of [romId]: where the player left it. */
+    private fun resumeFile(core: CoreDef, romId: Long, rom: File): File = app.genkan.core.SaveStates(
+        app.genkan.core.SaveStates.dirFor(File(context.filesDir, app.genkan.core.SaveStates.FOLDER), core.id, app.genkan.core.GameFile.keyFor(romId, rom)), core.id,
+    ).file(app.genkan.core.SaveStates.RESUME)
+
+    /** Notes the save [romId]'s play left beside its resume state, so the next start can tell whether it's still that one. */
+    private suspend fun noteResume(romId: Long, platformSlug: String) {
+        if (testMode.active()) return
+        val rom = romOf(romId) ?: return
+        val core = builtInFor(romId, platformSlug, rom) ?: return
+        val stateAt = resumeFile(core, romId, rom).takeIf { it.isFile }?.lastModified() ?: return
+        if (ledger.resumeNote(romId, core.id)?.stateAt == stateAt) return
+        val save = ioOf(romId, platformSlug, rom, SyncScope(test = false), core)?.read() ?: return
+        // Saved again after the state was kept (the play then ended in a crash): not left together.
+        if (save.updatedAt <= stateAt + StateSync.LEAVING_MS) ledger.setResumeNote(romId, core.id, SyncLedger.ResumeNote(stateAt, save.hash))
+        save.discard()
+    }
+
+    /**
+     * Whether the save [romId] is about to start with is another than the one its resume state was
+     * left with: going on from the state would end in that save being replaced. Null when it's the
+     * same, or there's no state. The save is copied to Genkan/save-backups here, before the game
+     * starts, the same save once; [NewerSave.NOT_COPIED] when that fails.
+     */
+    suspend fun newerThanResume(romId: Long, platformSlug: String): NewerSave? = withContext(Dispatchers.IO) {
+        if (testMode.active()) return@withContext null
+        val rom = romOf(romId) ?: return@withContext null
+        val core = builtInFor(romId, platformSlug, rom) ?: return@withContext null
+        val stateAt = resumeFile(core, romId, rom).takeIf { it.isFile }?.lastModified() ?: return@withContext null
+        val io = ioOf(romId, platformSlug, rom, SyncScope(test = false), core) ?: return@withContext null
+        val save = io.read() ?: return@withContext null
+        save.discard()
+        if (!StateSync.anotherSave(ledger.resumeNote(romId, core.id), stateAt, save.hash, save.updatedAt)) return@withContext null
+        Log.i(TAG, "Rom $romId's save is newer than where it was left")
+        if (ledger.copiedAside(romId, io.place, save.hash)?.let { File(it).isDirectory } == true) return@withContext NewerSave.COPIED
+        try {
+            ledger.setCopiedAside(romId, io.place, save.hash, io.copyAside().path)
+            NewerSave.COPIED
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Rom $romId's newer save couldn't be copied aside", e)
+            NewerSave.NOT_COPIED
         }
     }
 
@@ -465,6 +517,9 @@ class SaveSync @Inject constructor(
     private suspend fun afterPlay(romId: Long) = noting.withLock {
         runCatching { library.game(romId)?.let { learn(romId, it.platformSlug) } }
             .onFailure { Log.w(TAG, "What rom $romId's play changed couldn't be read", it) }
+        // After learning: the files it made are its save too.
+        runCatching { library.game(romId)?.let { noteResume(romId, it.platformSlug) } }
+            .onFailure { Log.w(TAG, "The save rom $romId was left with couldn't be noted", it) }
         noted -= romId
     }
 
@@ -889,13 +944,14 @@ class SaveSync @Inject constructor(
         }
     }
 
-    /** Copies the device's save aside before anything replaces it. */
-    private fun backUp(target: SaveTarget) {
-        if (!target.path.exists()) return
+    /** Copies the device's save aside before anything replaces it; the folder it went to, or null with no save. */
+    private fun backUp(target: SaveTarget): File? {
+        if (!target.path.exists()) return null
         val dir = backupDir(target.emulator, target.name.substringBeforeLast('.'))
         dir.mkdirs()
         target.path.copyRecursively(File(dir, target.path.name), overwrite = true)
         Log.i(TAG, "Backed up ${target.path} to $dir")
+        return dir
     }
 
     /** Replaces [folder]'s contents with [zip]'s files, refusing any entry that would land outside it. */
@@ -942,6 +998,8 @@ class SaveSync @Inject constructor(
          * its place, unless the player has [chosen] RomM's; [Taken] when another game's is, always.
          */
         suspend fun replace(incoming: File, fileName: String, chosen: Boolean = false)
+        /** Copies the save here to Genkan/save-backups, whole or it throws; the folder it went to. */
+        fun copyAside(): File
         /** Takes [paths], found where this game's save goes, as its own; the device's save with them. */
         suspend fun adopt(paths: List<String>): LocalSave? = read()
         /** Whether files the save is known to have aren't here, so what's here isn't all of it. */
@@ -967,6 +1025,7 @@ class SaveSync @Inject constructor(
         override val ownFile = true
         override fun present() = if (target.folder) target.path.walkTopDown().any { it.isFile } else target.path.isFile
         override fun read() = LocalSave.read(target, context.cacheDir)
+        override fun copyAside() = checkNotNull(backUp(target)) { "no save to copy" }
         override suspend fun replace(incoming: File, fileName: String, chosen: Boolean) {
             backUp(target)
             if (target.folder) unzipInto(incoming, target.path) else {
@@ -997,6 +1056,15 @@ class SaveSync @Inject constructor(
         override val place = base
         override val mayHoldOwnFiles get() = watched.notSaves.isNotEmpty()
         override fun present() = existing().let { there -> paths.any { it in there } }
+
+        override fun copyAside(): File {
+            val there = existing()
+            return backupDir(watched.emulator, "rom-$romId").also { copyTo(it, paths.filter { path -> path in there }) }
+        }
+
+        /** Copies [paths] into [backup]. No backup, no restore: a save that can't be copied out mustn't be overwritten. */
+        private fun copyTo(backup: File, paths: List<String>) =
+            paths.forEach { check(files.copy("$base/$it", File(backup, it).path)) { "couldn't back up $it" } }
 
         override fun sameAs(theirs: File, mine: String): Boolean {
             val stage = staging("compare")
@@ -1051,11 +1119,9 @@ class SaveSync @Inject constructor(
             }
             val there = existing()
             refuseOthers(restored, there, stage)
-            // Everything there now, learned or not, is copied aside first. No backup, no restore: a
-            // save that can't be copied out mustn't be overwritten.
+            // Everything there now, learned or not, is copied aside first.
             val backup = backupDir(watched.emulator, "rom-$romId")
-            (paths + restored).distinct().filter { it in there }
-                .forEach { check(files.copy("$base/$it", File(backup, it).path)) { "couldn't back up $it" } }
+            copyTo(backup, (paths + restored).distinct().filter { it in there })
             val unknown = restored.filter { it in there && it !in paths && SaveHash.ofFile(File(backup, it)) != SaveHash.ofFile(File(stage, it)) }
             if (unknown.isNotEmpty()) {
                 // All of the save here, not only what differs: a part of it is no save. Nor is it

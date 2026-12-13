@@ -103,7 +103,8 @@ data class CoreDef(
     val ownSaves: String = id,
     /**
      * Whether its saves are the battery save Genkan keeps as one file. Azahar's are a title's folder
-     * in its own data, which Genkan doesn't sync yet: a file put beside them is never read.
+     * in its own data and LRPS2's are on a memory card all its games share, which Genkan doesn't sync
+     * yet: a file put beside them is never read.
      */
     val batterySave: Boolean = true,
     /**
@@ -343,6 +344,7 @@ object CoreCatalog {
             // player unless ARMSX2 is chosen for it (Settings, CoreCatalog.choice).
             id = "lrps2", displayName = "LRPS2", library = "libpcsx2_libretro_android.so",
             platforms = setOf("ps2"),
+            batterySave = false,
             variables = mapOf("pcsx2_bios" to "ps2-0230a-20080220.bin"),
             // A DualShock's sticks: a game in analog mode that also got the D-pad Android makes of the
             // left stick would read both, and one that walks on the stick and turns on the D-pad

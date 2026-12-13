@@ -14,8 +14,9 @@ Where a place is one file named after the game, two games with the same file nam
 them. It syncs as the save of the game first started or synced there, for as long as that one is in
 the library. The other game isn't synced, and its status says why.
 
-The built-in player keeps 3DS saves as folders in Azahar's own data, which Genkan can't sync yet:
-nothing goes either way, and the status says so. The resume state still syncs.
+The built-in player keeps 3DS saves as folders in Azahar's own data, and all PS2 saves on one memory
+card, which Genkan can't sync yet: nothing goes either way, and the status says so. The resume state
+still syncs.
 
 ## When RomM's save may come down
 
@@ -69,6 +70,19 @@ One per game and core, the built-in player's own. The side that changed since th
 step goes to the other. When both changed, both are kept: this device's goes up beside RomM's under
 a name of its own, and from then on only that one is replaced, never another device's. Once this
 device takes RomM's, there is one line again.
+
+A resume state holds the save as it was then, so going on from an old one and saving in the game
+replaces a newer save. As a play ends, Genkan notes which save its resume state was left with. If
+the save is another one at the next start:
+
+1. It's copied to `Genkan/save-backups` before the game starts, the same save once.
+2. Start comes first, and Continue says it is from before the newer save. Chosen, it asks once more.
+3. If the copy can't be made, there's no Continue this time.
+
+Without a note (a state from before this rule, or a play whose end wasn't seen) a save written after
+the state counts as another. A state from another device that is older than RomM's save does too.
+There's no question in any other case, nor where the saves aren't synced (3DS, PS2). The pause menu's
+"Where you left off" doesn't ask.
 
 ## Known limits
 
