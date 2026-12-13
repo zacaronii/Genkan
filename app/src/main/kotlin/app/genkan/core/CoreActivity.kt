@@ -78,9 +78,8 @@ class CoreActivity : ComponentActivity() {
     private var saidNotSaved = false
     /** Between onPause and onResume: the game isn't on screen. */
     private var paused = false
-    /** A Disk System game's sides, and the one in (swapFdsSide); 0 for any other game. */
-    @Volatile private var fdsSides = 0
-    @Volatile private var fdsSide = 0
+    /** A Disk System game's drive, when it has more than one side ([swapFdsSide]); null for any other game. */
+    @Volatile private var fdsDrive: FdsDrive? = null
     /** The game couldn't be played: its reason is on screen until the player closes. */
     @Volatile private var failed = false
     private var deviceCallback: AudioDeviceCallback? = null
@@ -400,7 +399,7 @@ class CoreActivity : ComponentActivity() {
         // Read now, from the file the core plays: the reader asks for it to find the game's catalog entry.
         cartridge = CartridgeId.of(intent.getStringExtra(EXTRA_PLATFORM).orEmpty(), game)
         // A Disk System game's sides, which FCEUmm changes by its own buttons, not libretro's disk control.
-        fdsSides = if (intent.getStringExtra(EXTRA_PLATFORM) == "fds") FdsDisk.sides(game) else 0
+        fdsDrive = if (intent.getStringExtra(EXTRA_PLATFORM) == "fds") FdsDisk.sides(game).takeIf { it > 1 }?.let(::FdsDrive) else null
         cartridge?.let { Log.i(TAG, "Game id from its file: ${it.id}, build ${it.build ?: it.headerCrc32}") }
         val served = CartridgeImage.served(intent.getStringExtra(EXTRA_PLATFORM).orEmpty(), game)
         GenkanTap.setCartridge(served?.image, served?.pieces?.flatMap { listOf(it.address, it.offset.toLong(), it.length.toLong()) }?.toLongArray())
@@ -783,14 +782,14 @@ class CoreActivity : ComponentActivity() {
 
         override fun disks(): IntArray {
             if (!gameLoaded()) return IntArray(0)
-            if (fdsSides > 1) return intArrayOf(fdsSides, fdsSide)
+            fdsDrive?.let { return intArrayOf(it.sides, it.side) }
             val count = retroView.getAvailableDisks()
             return if (count > 1) intArrayOf(count, retroView.getCurrentDisk()) else IntArray(0)
         }
 
         override fun swapDisk(index: Int, emptyMs: Int): Boolean {
             if (!gameLoaded()) return false
-            if (fdsSides > 1) return swapFdsSide(index, emptyMs)
+            fdsDrive?.let { return swapFdsSide(it, index, emptyMs) }
             if (index !in 0 until retroView.getAvailableDisks()) return false
             // The drive stays open a while, as a hand takes one disk out and puts the next in: a game
             // that waits to see it empty (a Disk System one, before the other side) sees that.
@@ -1470,19 +1469,18 @@ class CoreActivity : ComponentActivity() {
     /**
      * A Disk System game's side changed as FCEUmm has it done, by its own buttons on the first pad
      * (libretro-fceumm's input: R takes the disk out or puts it in, L turns to the next side while
-     * it's out): out, the drive left empty for [emptyMs], turned to side [index], in. The side in is
-     * kept here, from disk 1 side A as the game starts.
+     * it's out): out, the drive left empty for [emptyMs], turned to side [index], in. [drive]
+     * knows the side in.
      */
-    private fun swapFdsSide(index: Int, emptyMs: Int): Boolean {
-        if (index !in 0 until fdsSides) return false
-        val turns = Math.floorMod(index - fdsSide, fdsSides)
-        fdsSide = index
-        lifecycleScope.launch {
-            pressForGame(KeyEvent.KEYCODE_BUTTON_R1)
+    private fun swapFdsSide(drive: FdsDrive, index: Int, emptyMs: Int): Boolean {
+        val change = drive.change(index) ?: return false
+        // A state loaded meanwhile waits for it, as for any disk ([giveState]).
+        discSwap = lifecycleScope.launch {
+            if (change.out) pressForGame(KeyEvent.KEYCODE_BUTTON_R1)
             delay(emptyMs.coerceIn(0, MAX_DISK_OUT_MS).toLong())
-            repeat(turns) { pressForGame(KeyEvent.KEYCODE_BUTTON_L1) }
+            repeat(change.turns) { pressForGame(KeyEvent.KEYCODE_BUTTON_L1) }
             pressForGame(KeyEvent.KEYCODE_BUTTON_R1)
-            Log.i(TAG, "Disk System: side ${index + 1} of $fdsSides in")
+            Log.i(TAG, "Disk System: side ${index + 1} of ${drive.sides} in")
         }
         return true
     }
@@ -1750,7 +1748,12 @@ class CoreActivity : ComponentActivity() {
     private fun giveState(state: ByteArray, disc: Int?): StateMover.Given {
         // A disc on its way in would go into the drive after the state's.
         discSwap?.let { kotlinx.coroutines.runBlocking { it.join() } }
-        if (disc == null) return if (retroView.unserializeState(state)) StateMover.Given.DONE else StateMover.Given.REFUSED
+        if (disc == null) {
+            if (!retroView.unserializeState(state)) return StateMover.Given.REFUSED
+            // The core has the state's side in; its own buttons go on from there.
+            fdsDrive?.loaded(state)
+            return StateMover.Given.DONE
+        }
         return when (retroView.unserializeStateWithDisk(state, disc)) {
             GLRetroView.StateWithDisk.LOADED -> StateMover.Given.DONE
             GLRetroView.StateWithDisk.REFUSED -> StateMover.Given.REFUSED
