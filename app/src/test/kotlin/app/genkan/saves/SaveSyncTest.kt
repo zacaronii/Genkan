@@ -19,6 +19,7 @@ import app.genkan.play.PlaySessionDao
 import app.genkan.play.PlaySessionEntity
 import app.genkan.play.SessionTracker
 import app.genkan.play.TestMode
+import app.genkan.privileged.FileService
 import app.genkan.privileged.Privileged
 import app.genkan.romm.RomMApi
 import app.genkan.romm.RomMDownloadedPayload
@@ -30,6 +31,8 @@ import app.genkan.romm.RomMSyncOperation
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkConstructor
+import io.mockk.unmockkConstructor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -2112,6 +2115,97 @@ class SaveSyncTest {
         leave(sync, save, "v1", core = "ppsspp")
         assertNull(sync.newerThanResume(7, platform))
         write(save, "v2")
+        assertEquals(NewerSave.COPIED, sync.newerThanResume(7, platform))
+        assertEquals(setOf("v2", "picture"), backups().toSet())
+    }
+
+    /** A save of two files, left as v1 and v2 now: known to be another one, its copy still to come. */
+    private suspend fun newerOfTwoFiles(sync: SaveSync) {
+        platform = "psp"
+        builtIn = true
+        write(File(save.parentFile, "ICON0.PNG"), "picture")
+        leave(sync, save, "v1", core = "ppsspp")
+        write(save, "v2")
+    }
+
+    private fun copiesMade(): List<File> = File(storage, "Genkan/save-backups/ppsspp/rom-7").listFiles().orEmpty().toList()
+
+    @Test
+    fun `a copy that takes too long is no copy - it's said, not noted, and its part goes`() = runBlocking {
+        val sync = sync()
+        newerOfTwoFiles(sync)
+        val copied = java.util.concurrent.atomic.AtomicInteger()
+        val slow = java.util.concurrent.CountDownLatch(1)
+        mockkConstructor(FileService::class)
+        try {
+            every { anyConstructed<FileService>().copy(any(), any()) } answers {
+                File(firstArg<String>()).copyTo(File(secondArg<String>()))
+                // Read as always; of the copy the first file is there, and the storage takes its time.
+                if ("save-backups" in secondArg<String>()) {
+                    copied.incrementAndGet()
+                    slow.await()
+                }
+                true
+            }
+            assertEquals(NewerSave.NOT_COPIED, sync.newerThanResume(7, platform, limitMs = 300))
+            assertEquals("the case: stopped part way", 1, copied.get())
+            assertEquals(1, copiesMade().size)
+            slow.countDown()
+            withTimeout(5_000) { while (copiesMade().isNotEmpty()) delay(10) }
+            assertEquals("the second file wasn't begun", 1, copied.get())
+        } finally {
+            slow.countDown()
+            unmockkConstructor(FileService::class)
+        }
+        assertFalse("copiedAside" in File(context.filesDir, SyncLedger.FILE).readText())
+        // The next start copies it whole.
+        assertEquals(NewerSave.COPIED, sync.newerThanResume(7, platform))
+        assertEquals(setOf("v2", "picture"), backups().toSet())
+    }
+
+    @Test
+    fun `a copy that is whole only after it was given up goes as well`() = runBlocking {
+        platform = "psp"
+        builtIn = true
+        val sync = sync()
+        leave(sync, save, "v1", core = "ppsspp")
+        write(save, "v2")
+        val slow = java.util.concurrent.CountDownLatch(1)
+        mockkConstructor(FileService::class)
+        try {
+            every { anyConstructed<FileService>().copy(any(), any()) } answers {
+                File(firstArg<String>()).copyTo(File(secondArg<String>()))
+                if ("save-backups" in secondArg<String>()) slow.await()
+                true
+            }
+            assertEquals(NewerSave.NOT_COPIED, sync.newerThanResume(7, platform, limitMs = 300))
+            assertEquals("the case: its one file is there", listOf("v2"), backups())
+            slow.countDown()
+            withTimeout(5_000) { while (copiesMade().isNotEmpty()) delay(10) }
+        } finally {
+            slow.countDown()
+            unmockkConstructor(FileService::class)
+        }
+        assertFalse("copiedAside" in File(context.filesDir, SyncLedger.FILE).readText())
+    }
+
+    @Test
+    fun `a copy that fails part way leaves no folder that looks like one`() = runBlocking {
+        val sync = sync()
+        newerOfTwoFiles(sync)
+        var copied = 0
+        mockkConstructor(FileService::class)
+        try {
+            every { anyConstructed<FileService>().copy(any(), any()) } answers {
+                val aside = "save-backups" in secondArg<String>()
+                if (aside && copied == 1) false else { if (aside) copied++; File(firstArg<String>()).copyTo(File(secondArg<String>())); true }
+            }
+            assertEquals(NewerSave.NOT_COPIED, sync.newerThanResume(7, platform))
+        } finally {
+            unmockkConstructor(FileService::class)
+        }
+        assertEquals("the case: one file was copied", 1, copied)
+        assertTrue(copiesMade().isEmpty())
         assertEquals(NewerSave.COPIED, sync.newerThanResume(7, platform))
         assertEquals(setOf("v2", "picture"), backups().toSet())
     }

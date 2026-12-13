@@ -11,8 +11,10 @@ import app.genkan.play.SessionTracker
 import app.genkan.privileged.Privileged
 import app.genkan.privileged.FileService
 import app.genkan.privileged.IFileService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import app.genkan.romm.RomMApi
 import app.genkan.romm.RomMClientSave
@@ -43,6 +45,7 @@ import java.io.File
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipFile
 import app.genkan.core.BuiltInPlayer
 import app.genkan.core.CoreCatalog
@@ -369,29 +372,71 @@ class SaveSync @Inject constructor(
     /**
      * Whether the save [romId] is about to start with is another than the one its resume state was
      * left with: going on from the state would end in that save being replaced. Null when it's the
-     * same, or there's no state. The save is copied to Genkan/save-backups here, before the game
-     * starts, the same save once; [NewerSave.NOT_COPIED] when that fails.
+     * same, when there's no state, or when it can't be found out. The save is copied to
+     * Genkan/save-backups here, before the game starts, the same save once. Once it's known to be
+     * another one the answer is never null: [NewerSave.NOT_COPIED] when the copy fails or takes
+     * longer than [limitMs].
      */
-    suspend fun newerThanResume(romId: Long, platformSlug: String): NewerSave? = withContext(Dispatchers.IO) {
-        if (testMode.active()) return@withContext null
-        val rom = romOf(romId) ?: return@withContext null
-        val core = builtInFor(romId, platformSlug, rom) ?: return@withContext null
-        val stateAt = resumeFile(core, romId, rom).takeIf { it.isFile }?.lastModified() ?: return@withContext null
-        val io = ioOf(romId, platformSlug, rom, SyncScope(test = false), core) ?: return@withContext null
-        val save = io.read() ?: return@withContext null
-        save.discard()
-        if (!StateSync.anotherSave(ledger.resumeNote(romId, core.id), stateAt, save.hash, save.updatedAt)) return@withContext null
-        Log.i(TAG, "Rom $romId's save is newer than where it was left")
-        if (ledger.copiedAside(romId, io.place, save.hash)?.let { File(it).isDirectory } == true) return@withContext NewerSave.COPIED
-        try {
-            ledger.setCopiedAside(romId, io.place, save.hash, io.copyAside().path)
-            NewerSave.COPIED
-        } catch (e: kotlinx.coroutines.CancellationException) {
+    suspend fun newerThanResume(romId: Long, platformSlug: String, limitMs: Long = COPY_ASIDE_MS): NewerSave? = withContext(Dispatchers.IO) {
+        val another = try {
+            anotherThanResume(romId, platformSlug)
+        } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            Log.w(TAG, "Rom $romId's save couldn't be compared with the one it was left with", e)
+            null
+        } ?: return@withContext null
+        Log.i(TAG, "Rom $romId's save is newer than where it was left")
+        try {
+            if (ledger.copiedAside(romId, another.io.place, another.hash)?.let { File(it).isDirectory } == true) return@withContext NewerSave.COPIED
+            val copy = copyAside(another.io, limitMs)
+            if (copy == null) {
+                Log.w(TAG, "Rom $romId's newer save took too long to copy aside")
+                return@withContext NewerSave.NOT_COPIED
+            }
+            ledger.setCopiedAside(romId, another.io.place, another.hash, copy.path)
+            NewerSave.COPIED
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
             Log.w(TAG, "Rom $romId's newer save couldn't be copied aside", e)
             NewerSave.NOT_COPIED
         }
+    }
+
+    private class AnotherSave(val io: SaveIo, val hash: String)
+
+    /** [romId]'s save when it's another than the one its resume state was left with, else null. */
+    private suspend fun anotherThanResume(romId: Long, platformSlug: String): AnotherSave? {
+        if (testMode.active()) return null
+        val rom = romOf(romId) ?: return null
+        val core = builtInFor(romId, platformSlug, rom) ?: return null
+        val stateAt = resumeFile(core, romId, rom).takeIf { it.isFile }?.lastModified() ?: return null
+        val io = ioOf(romId, platformSlug, rom, SyncScope(test = false), core) ?: return null
+        val save = io.read() ?: return null
+        save.discard()
+        return AnotherSave(io, save.hash).takeIf { StateSync.anotherSave(ledger.resumeNote(romId, core.id), stateAt, save.hash, save.updatedAt) }
+    }
+
+    /**
+     * [io]'s save copied aside, or null when that takes longer than [limitMs]. A file being copied
+     * can't be interrupted, so the copy has a job of its own: left behind, it stops after that file
+     * and takes away what it made.
+     */
+    private suspend fun copyAside(io: SaveIo, limitMs: Long): File? {
+        // Set once: by the copy when it's whole, or by the wait when it's given up.
+        val settled = AtomicBoolean()
+        val copy = scope.async {
+            val into = io.copyAside(stopped = settled::get)
+            if (settled.compareAndSet(false, true)) into else null.also { into.deleteRecursively() }
+        }
+        val givenUp: Boolean
+        try {
+            withTimeoutOrNull(limitMs) { copy.join() }
+        } finally {
+            givenUp = settled.compareAndSet(false, true)
+        }
+        return if (givenUp && copy.isActive) null else copy.await()
     }
 
     private val locator = SaveLocator()
@@ -1069,7 +1114,13 @@ class SaveSync @Inject constructor(
         if (!target.path.exists()) return null
         val dir = backupDir(target.emulator, target.name.substringBeforeLast('.'))
         dir.mkdirs()
-        target.path.copyRecursively(File(dir, target.path.name), overwrite = true)
+        try {
+            target.path.copyRecursively(File(dir, target.path.name), overwrite = true)
+        } catch (e: Throwable) {
+            // Part of a save is no copy of it.
+            dir.deleteRecursively()
+            throw e
+        }
         Log.i(TAG, "Backed up ${target.path} to $dir")
         return dir
     }
@@ -1118,8 +1169,11 @@ class SaveSync @Inject constructor(
          * its place, unless the player has [chosen] RomM's; [Taken] when another game's is, always.
          */
         suspend fun replace(incoming: File, fileName: String, chosen: Boolean = false)
-        /** Copies the save here to Genkan/save-backups, whole or it throws; the folder it went to. */
-        fun copyAside(): File
+        /**
+         * Copies the save here to Genkan/save-backups; the folder it went to. Whole, or it throws and
+         * leaves nothing: also when [stopped] says so before it's done.
+         */
+        fun copyAside(stopped: () -> Boolean): File
         /** Takes [paths], found where this game's save goes, as its own; the device's save with them. */
         suspend fun adopt(paths: List<String>): LocalSave? = read()
         /** Whether files the save is known to have aren't here, so what's here isn't all of it. */
@@ -1145,7 +1199,8 @@ class SaveSync @Inject constructor(
         override val ownFile = true
         override fun present() = if (target.folder) target.path.walkTopDown().any { it.isFile } else target.path.isFile
         override fun read() = LocalSave.read(target, context.cacheDir)
-        override fun copyAside() = checkNotNull(backUp(target)) { "no save to copy" }
+        // One file or folder of the player's own, copied in one go.
+        override fun copyAside(stopped: () -> Boolean) = checkNotNull(backUp(target)) { "no save to copy" }
         override suspend fun replace(incoming: File, fileName: String, chosen: Boolean) {
             backUp(target)
             if (target.folder) unzipInto(incoming, target.path) else {
@@ -1177,9 +1232,19 @@ class SaveSync @Inject constructor(
         override val mayHoldOwnFiles get() = watched.notSaves.isNotEmpty()
         override fun present() = existing().let { there -> paths.any { it in there } }
 
-        override fun copyAside(): File {
+        override fun copyAside(stopped: () -> Boolean): File {
             val there = existing()
-            return backupDir(watched.emulator, "rom-$romId").also { copyTo(it, paths.filter { path -> path in there }) }
+            val into = backupDir(watched.emulator, "rom-$romId")
+            try {
+                for (path in paths.filter { it in there }) {
+                    check(!stopped()) { "stopped part way" }
+                    copyTo(into, listOf(path))
+                }
+            } catch (e: Throwable) {
+                into.deleteRecursively()
+                throw e
+            }
+            return into
         }
 
         /** Copies [paths] into [backup]. No backup, no restore: a save that can't be copied out mustn't be overwritten. */
@@ -1338,6 +1403,8 @@ class SaveSync @Inject constructor(
         /** What a file name may be long, here and in RomM. */
         private const val MAX_NAME_BYTES = 255
         private const val CONFIRM_TIMEOUT_MS = 5_000L
+        /** How long a start waits for a newer save's copy ([newerThanResume]). */
+        private const val COPY_ASIDE_MS = 5_000L
         private val OCTET = "application/octet-stream".toMediaType()
     }
 }
