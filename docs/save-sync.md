@@ -115,7 +115,8 @@ version before it, and never sent, looks exactly like an ordinary play not sent 
 the first sync after the upgrade, also over a newer save in RomM.
 
 **Two games that shared a save file before these rules.** Where Genkan never noted which save each
-was last in step with, it can't tell whose the file holds at the first start after the upgrade.
+was last in step with, it can't tell whose the file holds at the first start after the upgrade. The
+same goes for a play of the other game that was never sent before the upgrade.
 
 ## Deleting
 
