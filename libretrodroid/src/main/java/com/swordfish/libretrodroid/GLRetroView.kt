@@ -205,6 +205,26 @@ class GLRetroView(
         }
     }
 
+    /** Genkan: how [unserializeStateWithDisk] went. */
+    enum class StateWithDisk { LOADED, REFUSED, DISK_NOT_TAKEN }
+
+    /**
+     * Genkan: puts disk [index] in, when it isn't, then gives the core the state kept with it, with no
+     * frame between: the state goes last, so the game finds its drive as it knew it. The disk that was
+     * in goes back when the core refuses either.
+     */
+    @androidx.annotation.AnyThread
+    fun unserializeStateWithDisk(data: ByteArray, index: Int): StateWithDisk = runOnEmulationThread(true) {
+        val before = LibretroDroid.currentDisk()
+        val result = when {
+            before != index && !LibretroDroid.insertDisk(index) -> StateWithDisk.DISK_NOT_TAKEN
+            LibretroDroid.unserializeState(data) -> StateWithDisk.LOADED
+            else -> StateWithDisk.REFUSED
+        }
+        if (result != StateWithDisk.LOADED && before != index) LibretroDroid.insertDisk(before)
+        result
+    }
+
     // Genkan: safe from any thread, it runs on the emulation thread (lint infers a View's methods are UI-only).
     @androidx.annotation.AnyThread
     fun serializeSRAM(useEmulationThread: Boolean = true): ByteArray {

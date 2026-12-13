@@ -48,13 +48,15 @@ object Resume {
 
     /**
      * How a resume state taken now is kept, so a short play can't push a long one out:
+     * - while the newest waits for its discs ([SaveStates.missing], [waiting]), nothing is kept over it;
      * - a play that already kept one replaces its own (a pause, then the quit: one rotation a play);
      * - a play of [SHORT_PLAY_MS] or more rotates;
      * - a short play that continued from the newest replaces it (it carries on from it);
      * - a short play that started fresh (Start by mistake, a quick look) keeps nothing, unless
      *   there's no resume state at all.
      */
-    fun keepAs(keptThisPlay: Boolean, playedMs: Long, continued: Boolean, hasNewest: Boolean): Keep = when {
+    fun keepAs(keptThisPlay: Boolean, playedMs: Long, continued: Boolean, hasNewest: Boolean, waiting: Boolean = false): Keep = when {
+        waiting -> Keep.SKIP
         keptThisPlay -> Keep.REPLACE
         playedMs >= SHORT_PLAY_MS || !hasNewest -> Keep.ROTATE
         continued -> Keep.REPLACE
@@ -64,10 +66,15 @@ object Resume {
     /** The question's choices; [BACK] is only in the second one, asked for a [NewerSave]. */
     enum class Choice { CONTINUE, START, BACK }
 
-    /** The question as it stands: [newer] as the game started, and whether Continue was chosen over it and is asked again ([again]). */
-    data class Question(val savedAt: String, val newer: NewerSave? = null, val again: Boolean = false) {
+    /**
+     * The question as it stands: [newer] as the game started, and whether Continue was chosen over it
+     * and is asked again ([again]). [discs]: the state can't be continued from with the discs here,
+     * said as [DiscNote.missing] does.
+     */
+    data class Question(val savedAt: String, val newer: NewerSave? = null, val again: Boolean = false, val discs: String? = null) {
         /** Its choices, left to right; the first is the one picked first. */
         val choices: List<Choice> = when {
+            discs != null -> listOf(Choice.START)
             again -> listOf(Choice.BACK, Choice.CONTINUE)
             newer == NewerSave.COPIED -> listOf(Choice.START, Choice.CONTINUE)
             newer == NewerSave.NOT_COPIED -> listOf(Choice.START)
@@ -75,6 +82,8 @@ object Resume {
         }
 
         val text: String = when {
+            discs != null -> "You left this game at $savedAt\non $discs, so you can't continue from there now.\n" +
+                "That place stays kept. Where you leave this time isn't, so save in the game."
             again -> "Your save is newer than where you left off.\nIf you go on from there and save in the game, the newer save is replaced.\n" +
                 "A copy of it is in Genkan/save-backups."
             newer == NewerSave.COPIED -> "You left this game at $savedAt\nYour save is newer than that"

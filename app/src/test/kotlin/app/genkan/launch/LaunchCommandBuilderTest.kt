@@ -105,6 +105,19 @@ class LaunchCommandBuilderTest {
     }
 
     @Test
+    fun `a game's discs here are those its playlist lists that are there`() {
+        val game = tmp.newFolder("Discs")
+        val list = File(game, "Game.m3u").apply { writeText("# discs\n\n.Disc 1.chd\n .Disc 2.chd \n.Disc 3.chd\n") }
+        assertEquals(0, LaunchCommandBuilder.discsOf(list))
+        File(game, ".Disc 1.chd").writeBytes(ByteArray(10))
+        File(game, ".Disc 3.chd").writeBytes(ByteArray(10))
+        assertEquals(2, LaunchCommandBuilder.discsOf(list))
+        assertEquals(1, LaunchCommandBuilder.discsOf(File(game, ".Disc 1.chd")))
+        // These can hold several, and a playlist that can't be read says nothing.
+        for (name in listOf("Game.pbp", "Game.PBP", "Game.zip", "Game.7z", "gone.m3u")) assertNull(name, LaunchCommandBuilder.discsOf(File(game, name)))
+    }
+
+    @Test
     fun `a multi-file game boots its playlist, else its cue, else its biggest file`() {
         val game = tmp.newFolder("Xenosaga II")
         File(game, "Xenosaga II.m3u").writeText(".Disc 1.chd\n.Disc 2.chd\n")

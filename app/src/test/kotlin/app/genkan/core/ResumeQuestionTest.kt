@@ -27,7 +27,8 @@ import java.io.File
 class ResumeQuestionTest {
 
     private val questions = listOf(null, NewerSave.COPIED, NewerSave.NOT_COPIED).map { Resume.Question("Dec 13, 12:01 AM", it) } +
-        Resume.Question("Dec 13, 12:01 AM", NewerSave.COPIED, again = true)
+        Resume.Question("Dec 13, 12:01 AM", NewerSave.COPIED, again = true) +
+        Resume.Question("Dec 13, 12:01 AM", discs = DiscNote(2, 3).missing(2))
 
     /** None, a handheld's, a wide one, and a DS's two screens. */
     private val pictures = listOf(null, 160 to 144, 640 to 360, 256 to 384)

@@ -12,6 +12,7 @@ import app.genkan.core.GameFile
 import app.genkan.core.GamePlayers
 import app.genkan.core.NewerSave
 import app.genkan.core.PlayerSettings
+import app.genkan.core.DiscNote
 import app.genkan.core.SaveStates
 import app.genkan.download.DownloadDao
 import app.genkan.download.DownloadEntity
@@ -2197,6 +2198,40 @@ class SaveSyncTest {
         }
         coEvery { api.downloadState(any()) } answers { Response.success(stateOf(states.first { it.id == firstArg<Long>() }.text).toResponseBody()) }
         return states
+    }
+
+    @Test
+    fun `a resume state that waits for its discs stays, here and in RomM`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val states = statesInRomM()
+        val sync = sync()
+        // Left on disc 2 of 3; the game here is one disc now.
+        val waiting = DiscNote(2, 3)
+        statesOf("pcsx_rearmed").write(SaveStates.RESUME, "on disc 2".toByteArray(), disc = waiting)
+        resumeOf("pcsx_rearmed").setLastModified(tick().toEpochMilli())
+        sync.sync(7, atStart = false)
+        assertEquals(listOf("on disc 2"), states.map { it.text })
+        // Plays from the start keep no resume state: nothing goes up over RomM's, and nothing comes down.
+        for (save in listOf("v1", "v2")) {
+            sync().sync(7, atStart = true)
+            write(srm, save)
+            sync.sync(7, atStart = false)
+        }
+        assertEquals(listOf("on disc 2"), states.map { it.text })
+        coVerify(exactly = 1) { api.uploadState(any(), any(), any()) }
+        coVerify(exactly = 0) { api.updateState(any(), any()) }
+        coVerify(exactly = 0) { api.downloadState(any()) }
+        // Another device plays on, again and again: what it left comes down, and this one is still kept.
+        for (n in 1..4) {
+            // A state that comes down has the time it did.
+            clock = maxOf(clock, Instant.now())
+            states.single().apply { text = "the other's $n"; at = tick() }
+            sync().sync(7, atStart = true)
+        }
+        val kept = statesOf("pcsx_rearmed")
+        assertEquals(listOf("the other's 4", "the other's 3", "on disc 2"), listOf(SaveStates.RESUME, SaveStates.RESUME_BEFORE, SaveStates.RESUME_BEFORE_THAT).map { kept.text(it) })
+        assertEquals(waiting, kept.disc(SaveStates.RESUME_BEFORE_THAT))
     }
 
     @Test

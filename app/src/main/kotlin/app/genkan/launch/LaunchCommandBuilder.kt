@@ -126,11 +126,19 @@ class LaunchCommandBuilder(
         }
 
         /** The first file [playlist] lists that is there, or null: disc 1, for an emulator that can't open a playlist. */
-        fun firstListed(playlist: File): File? = playlist.readLines().asSequence()
+        fun firstListed(playlist: File): File? = listed(playlist).firstOrNull { it.isFile }
+
+        private fun listed(playlist: File): Sequence<File> = playlist.readLines().asSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("#") }
             .map { File(it).takeIf(File::isAbsolute) ?: File(playlist.parentFile, it) }
-            .firstOrNull { it.isFile }
+
+        /** How many discs of the game started from [rom] are here: those its playlist lists that are there, else one; null when the file can hold several itself (an archive, a playlist of them). */
+        fun discsOf(rom: File): Int? = when (rom.extension.lowercase()) {
+            "m3u" -> runCatching { listed(rom).count { it.isFile } }.getOrNull()
+            "pbp", "zip", "7z" -> null
+            else -> 1
+        }
 
         /** "Disc 2", "Disk 2", "CD2": a disc's number in its file name. */
         private val DISC = Regex("""(?i)\b(?:disc|disk|cd)\s*(\d+)""")

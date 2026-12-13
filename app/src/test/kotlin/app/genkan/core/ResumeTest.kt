@@ -77,6 +77,18 @@ class ResumeTest {
     }
 
     @Test
+    fun `nothing is kept over a resume state that waits for its discs, and only Start is offered`() {
+        for (kept in listOf(true, false)) for (played in listOf(0, Resume.SHORT_PLAY_MS * 10)) for (continued in listOf(true, false)) {
+            assertEquals(Resume.Keep.SKIP, Resume.keepAs(kept, played, continued, hasNewest = true, waiting = true))
+        }
+        for (newer in listOf(null) + NewerSave.entries) {
+            val asked = Resume.Question("Dec 13, 12:01 AM", newer, discs = DiscNote(2, 3).missing(1))
+            assertEquals(listOf(Resume.Choice.START), asked.choices)
+            assertTrue(asked.text, "on disc 2 of 3, and there is 1 disc here" in asked.text)
+        }
+    }
+
+    @Test
     fun `a resume state kept as a bak before is the one before, once`() {
         val states = states()
         states.write(SaveStates.RESUME, byteArrayOf(1))

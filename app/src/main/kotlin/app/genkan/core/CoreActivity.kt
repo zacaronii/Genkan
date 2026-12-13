@@ -89,7 +89,14 @@ class CoreActivity : ComponentActivity() {
     private val chords = PadChords()
     private lateinit var states: SaveStates
     /** Every state taken from the core or given to it goes through here, one in memory at a time. */
-    private val mover by lazy { StateMover(states, { retroView.serializeState() }, { retroView.unserializeState(it) }) }
+    private val mover by lazy { StateMover(states, { retroView.serializeState() }, ::discNow, ::giveState) }
+    /** How many discs the game has here; null until it has loaded. */
+    @Volatile private var discsHere: Int? = null
+    /** A disc being changed ([swapDisk] of the session): the drive is open until it's done. */
+    @Volatile private var discSwap: kotlinx.coroutines.Job? = null
+    @Volatile private var discGoingIn = -1
+    /** The resume state's disc wasn't taken by the core: the state stays as it is, whatever this play does. */
+    @Volatile private var resumeDiscNotTaken = false
     /** The slot the state shortcuts save to and load from; [SaveStates.BEFORE_LOAD] undoes a load. */
     private var slot = 1
     private var fastForward = 1
@@ -200,6 +207,8 @@ class CoreActivity : ComponentActivity() {
     private var unsettled = false
     /** The game being played, as it was started: never read again from an intent. */
     private var startedRom: File? = null
+    /** The file the core plays: [startedRom], or what was unpacked from it. */
+    private lateinit var gameFile: File
     /** Another start that came while this game is open: made once this one's process has ended. */
     private var nextStart: Intent? = null
 
@@ -303,7 +312,7 @@ class CoreActivity : ComponentActivity() {
         if (testSaves) Log.i(TAG, "Test play: saves in ${paths.statesDirectory.parentFile}")
         saveFile = paths.saveFile
         savesFolder = paths.savesDirectory
-        states = SaveStates(paths.statesDirectory, def.id)
+        states = SaveStates(paths.statesDirectory, def.id, ::countDiscs)
         // Registered after the lifecycle's own watcher, so it's told first of a pause (Android
         // tells an activity's watchers of a pause in reverse): the game still runs then.
         registerActivityLifecycleCallbacks(pauseWatch)
@@ -385,6 +394,7 @@ class CoreActivity : ComponentActivity() {
 
     /** Starts [def] on [game], the file it plays (unpacked from [rom] when that is a zip), with its system files in [system] and the options for its memory [cards]. */
     private fun play(def: CoreDef, rom: File, game: File, system: File, cards: Map<String, String>) {
+        gameFile = game
         // Read now, from the file the core plays: the reader asks for it to find the game's catalog entry.
         cartridge = CartridgeId.of(intent.getStringExtra(EXTRA_PLATFORM).orEmpty(), game)
         // A Disk System game's sides, which FCEUmm changes by its own buttons, not libretro's disk control.
@@ -783,9 +793,11 @@ class CoreActivity : ComponentActivity() {
             // The drive stays open a while, as a hand takes one disk out and puts the next in: a game
             // that waits to see it empty (a Disk System one, before the other side) sees that.
             if (!retroView.ejectDisk()) return false
-            lifecycleScope.launch(Dispatchers.Default) {
+            discGoingIn = index
+            discSwap = lifecycleScope.launch(Dispatchers.Default) {
                 delay(emptyMs.coerceIn(0, MAX_DISK_OUT_MS).toLong())
                 val inserted = retroView.insertDisk(index)
+                discGoingIn = -1
                 Log.i(TAG, "Disk ${index + 1}: ${if (inserted) "in" else "not taken by the core"}")
             }
             return true
@@ -1048,8 +1060,9 @@ class CoreActivity : ComponentActivity() {
         quitting = true
         save()
         if (!keep) return finish()
-        say("Keeping where you are…")
         lifecycleScope.launch {
+            val waiting = kotlinx.coroutines.withContext(Dispatchers.IO) { resumeWaits() }
+            say(if (waiting) "Where you left off before stays kept, not where you are now" else "Keeping where you are…")
             kotlinx.coroutines.withTimeoutOrNull(QUIT_RESUME_WAIT_MS) { kotlinx.coroutines.withContext(Dispatchers.IO) { keepResume() } }
                 ?: Log.w(TAG, "Resume state not kept in time: the one before stays")
             finish()
@@ -1063,7 +1076,12 @@ class CoreActivity : ComponentActivity() {
     private suspend fun keepResume() = resumeLock.withLock {
         try {
             val played = android.os.SystemClock.uptimeMillis() - playStartedAt
-            val keep = Resume.keepAs(keptThisPlay, played, continuedThisPlay, states.savedAt(SaveStates.RESUME) != null)
+            val waiting = resumeWaits()
+            val keep = Resume.keepAs(keptThisPlay, played, continuedThisPlay, states.savedAt(SaveStates.RESUME) != null, waiting)
+            if (waiting) {
+                Log.i(TAG, "The resume state waits for its disc (${states.disc(SaveStates.RESUME)?.label}): it stays, this play's isn't kept")
+                return@withLock
+            }
             if (keep == Resume.Keep.SKIP) {
                 Log.i(TAG, "A short play from the start (${played / 1000} s): the kept resume states stay")
                 return@withLock
@@ -1164,8 +1182,9 @@ class CoreActivity : ComponentActivity() {
         resumeAsking = true
         val newer = intent.getStringExtra(EXTRA_NEWER_SAVE)?.let { name -> NewerSave.entries.firstOrNull { it.name == name } }
         resumeHeld = newer == NewerSave.NOT_COPIED
-        askResume(Resume.Question(clock(savedAt), newer), picture)
-        Log.i(TAG, "Resume offered: state from ${clock(savedAt)}" + (newer?.let { ", the save is newer ($it)" } ?: ""))
+        val discs = kotlinx.coroutines.withContext(Dispatchers.IO) { states.missing(SaveStates.RESUME)?.let(::otherDiscs) }
+        askResume(Resume.Question(clock(savedAt), newer, discs = discs), picture)
+        Log.i(TAG, "Resume offered: state from ${clock(savedAt)}" + (newer?.let { ", the save is newer ($it)" } ?: "") + (discs?.let { ", not from here: $it" } ?: ""))
     }
 
     /** Puts [asked] up, in place of the question before it, over the screen as it was left ([picture]). */
@@ -1294,6 +1313,11 @@ class CoreActivity : ComponentActivity() {
                     "Continued from ${clock(loaded.savedAt)}"
                 }
                 is StateMover.Loaded.Refused -> "Couldn't continue: ${core.displayName} refused the state"
+                is StateMover.Loaded.OtherDiscs -> "Couldn't continue: you left it on ${otherDiscs(loaded.disc)}"
+                is StateMover.Loaded.DiscNotTaken -> {
+                    resumeDiscNotTaken = true
+                    "Couldn't continue: ${core.displayName} didn't take ${loaded.disc?.label}"
+                }
                 is StateMover.Loaded.NotRead -> when (val read = loaded.read) {
                     SaveStates.Read.Empty -> "Couldn't continue: the state is gone"
                     is SaveStates.Read.OtherCore -> "Couldn't continue: it was saved by another core (${read.core})"
@@ -1695,6 +1719,36 @@ class CoreActivity : ComponentActivity() {
         }
     }
 
+    /** [SaveStates]' number of discs here: the game's files', or the core's for a file that can hold several. */
+    private fun countDiscs(): Int? = discsHere ?: run {
+        if (!gameLoaded()) return null
+        (app.genkan.launch.LaunchCommandBuilder.discsOf(gameFile) ?: maxOf(1, retroView.getAvailableDisks())).also { discsHere = it }
+    }
+
+    private fun otherDiscs(disc: DiscNote): String = disc.missing(countDiscs() ?: 1)
+
+    /** Whether the kept resume state waits for a disc that isn't here: nothing is kept over it. */
+    private fun resumeWaits(): Boolean = resumeDiscNotTaken || states.missing(SaveStates.RESUME) != null
+
+    /** The disc in, for a state taken now, or the one going in; null for a game on one, and where the core counts other discs than the files. */
+    private fun discNow(): DiscNote? {
+        val count = retroView.getAvailableDisks()
+        if (count < 2 || count != countDiscs()) return null
+        return DiscNote.at(discGoingIn.takeIf { it >= 0 } ?: retroView.getCurrentDisk(), count)
+    }
+
+    /** Gives the core [state], with disc [disc] (from 0) in first when the state says which. */
+    private fun giveState(state: ByteArray, disc: Int?): StateMover.Given {
+        // A disc on its way in would go into the drive after the state's.
+        discSwap?.let { kotlinx.coroutines.runBlocking { it.join() } }
+        if (disc == null) return if (retroView.unserializeState(state)) StateMover.Given.DONE else StateMover.Given.REFUSED
+        return when (retroView.unserializeStateWithDisk(state, disc)) {
+            GLRetroView.StateWithDisk.LOADED -> StateMover.Given.DONE
+            GLRetroView.StateWithDisk.REFUSED -> StateMover.Given.REFUSED
+            GLRetroView.StateWithDisk.DISK_NOT_TAKEN -> StateMover.Given.NO_DISC
+        }
+    }
+
     private fun clock(at: Long): String =
         android.text.format.DateUtils.formatDateTime(this, at, android.text.format.DateUtils.FORMAT_SHOW_TIME or android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_ABBREV_MONTH)
 
@@ -1766,6 +1820,11 @@ class CoreActivity : ComponentActivity() {
                     is StateMover.Loaded.Refused -> {
                         if (loaded.back) scriptStateLoaded = true
                         "Couldn't load $name: ${core.displayName} refused it"
+                    }
+                    is StateMover.Loaded.OtherDiscs -> "Couldn't load $name: it was saved on ${otherDiscs(loaded.disc)}"
+                    is StateMover.Loaded.DiscNotTaken -> {
+                        if (loaded.back) scriptStateLoaded = true
+                        "Couldn't load $name: ${core.displayName} didn't take ${loaded.disc?.label}"
                     }
                     is StateMover.Loaded.NotRead -> when (val read = loaded.read) {
                         is SaveStates.Read.Unreadable -> "Couldn't load $name: ${read.reason}"
