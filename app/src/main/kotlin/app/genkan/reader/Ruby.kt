@@ -21,21 +21,12 @@ data class Ruby(val start: Int, val end: Int, val reading: String) {
         }
 
         /**
-         * [ruby] on [original] moved onto [normalised], which is [original] with its spaces and line
-         * breaks collapsed or taken out (Lines.normalise) and every other character kept in order.
+         * [ruby] on [original] moved onto [normalised], the same text as [Lines.normalise] gives it.
          * One over characters that didn't survive is dropped.
          */
         fun remap(ruby: List<Ruby>, original: String, normalised: String): List<Ruby> {
             if (ruby.isEmpty()) return ruby
-            val at = IntArray(original.length) { -1 }
-            var j = 0
-            for (i in original.indices) {
-                val c = original[i]
-                if (c.isWhitespace()) continue
-                while (j < normalised.length && normalised[j] != c) j++
-                if (j == normalised.length) break
-                at[i] = j++
-            }
+            val at = Lines.offsets(original, normalised)
             return ruby.mapNotNull { r ->
                 if (r.start !in original.indices || r.end !in r.start + 1..original.length) return@mapNotNull null
                 val start = at[r.start]

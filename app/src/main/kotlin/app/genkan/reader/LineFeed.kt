@@ -50,6 +50,24 @@ object Lines {
         }
     }
 
+    /**
+     * Where each character of [original] is in [normalised], which is [original] with its spaces and
+     * line breaks collapsed or taken out ([normalise]) and every other character kept in order; -1
+     * for a space or a break.
+     */
+    fun offsets(original: String, normalised: String): IntArray {
+        val at = IntArray(original.length) { -1 }
+        var j = 0
+        for (i in original.indices) {
+            val c = original[i]
+            if (c.isWhitespace()) continue
+            while (j < normalised.length && normalised[j] != c) j++
+            if (j == normalised.length) break
+            at[i] = j++
+        }
+        return at
+    }
+
     /** Nothing Japanese in it: stray marks, numbers, letters. */
     fun isJunk(text: String) = !hasJapanese(text)
 
