@@ -73,6 +73,14 @@ data class Lookup(val lineId: Long, val start: Int, val result: LookupResult?, v
 fun lookupGameKey(lineId: Long?, manualKey: String?, playingKey: String): String? =
     manualKey?.takeIf { lineId == MANUAL_LINE } ?: playingKey.takeIf { it != NowPlaying.NONE.key }
 
+/**
+ * The backlog line a tap on [text] on the game's picture is on: the newest one holding it. A [whole]
+ * text, as a script gives it, is a line of its own first: a short one said earlier may also be a
+ * part of what was said after it.
+ */
+fun lineOnScreen(lines: List<ReaderLineEntity>, text: String, whole: Boolean): ReaderLineEntity? =
+    (if (whole) lines.lastOrNull { it.text == text } else null) ?: lines.lastOrNull { text in it.text }
+
 @HiltViewModel
 class ReaderViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -229,9 +237,10 @@ class ReaderViewModel @Inject constructor(
      * A tap on the overlay over the game, at [offset] in the [text] OCR read there (one row of
      * the box): the same lookup, on the newest backlog line holding that row when there is one
      * (it's highlighted there, and the whole line and its voice go on a card), else on the row.
+     * A script's [text] is a whole one, perhaps said before the newest ([lineOnScreen]).
      */
     fun lookUpOnScreen(text: String, offset: Int) {
-        val line = session.lines.value.lastOrNull { text in it.text }
+        val line = lineOnScreen(session.lines.value, text, whole = builtIn.scriptScreen.value.lines.any { it.text == text })
         if (line != null) lookUp(line.id, line.text, line.text.indexOf(text) + offset) else lookUp(SCREEN_LINE, text, offset)
     }
 
