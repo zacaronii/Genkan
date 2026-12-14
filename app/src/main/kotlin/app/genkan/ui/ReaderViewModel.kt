@@ -30,6 +30,7 @@ import app.genkan.reader.ReaderLineEntity
 import app.genkan.reader.ReaderSession
 import app.genkan.reader.ThreadSample
 import app.genkan.dictionary.ScannedWord
+import app.genkan.reader.Lines
 import app.genkan.reader.NowPlaying
 import app.genkan.words.GameLookupDao
 import app.genkan.words.LookupCounts
@@ -74,12 +75,25 @@ fun lookupGameKey(lineId: Long?, manualKey: String?, playingKey: String): String
     manualKey?.takeIf { lineId == MANUAL_LINE } ?: playingKey.takeIf { it != NowPlaying.NONE.key }
 
 /**
- * The backlog line a tap on [text] on the game's picture is on: the newest one holding it. A [whole]
- * text, as a script gives it, is a line of its own first: a short one said earlier may also be a
- * part of what was said after it.
+ * The backlog line a tap at [offset] in [text] on the game's picture is on, and the offset there:
+ * the newest one holding it. A [whole] text, as a script gives it, is a line of its own first: a
+ * short one said earlier may also be a part of what was said after it. It comes with its rows'
+ * breaks, which its line is kept without ([Lines.normalise]). Null when no line holds it: answers
+ * and menus, whose rows aren't one text, have none.
  */
-fun lineOnScreen(lines: List<ReaderLineEntity>, text: String, whole: Boolean): ReaderLineEntity? =
-    (if (whole) lines.lastOrNull { it.text == text } else null) ?: lines.lastOrNull { text in it.text }
+fun lineOnScreen(lines: List<ReaderLineEntity>, text: String, offset: Int, whole: Boolean): Pair<ReaderLineEntity, Int>? {
+    if (whole && offset in text.indices) {
+        val kept = Lines.normalise(text)
+        val line = lines.lastOrNull { it.text == kept }
+        if (line != null) {
+            // On a space or a break: the character after it, or the last one.
+            val at = Lines.offsets(text, kept)
+            val there = (offset until at.size).firstOrNull { at[it] >= 0 } ?: at.indices.lastOrNull { at[it] >= 0 }
+            if (there != null) return line to at[there]
+        }
+    }
+    return lines.lastOrNull { text in it.text }?.let { it to it.text.indexOf(text) + offset }
+}
 
 @HiltViewModel
 class ReaderViewModel @Inject constructor(
@@ -240,8 +254,8 @@ class ReaderViewModel @Inject constructor(
      * A script's [text] is a whole one, perhaps said before the newest ([lineOnScreen]).
      */
     fun lookUpOnScreen(text: String, offset: Int) {
-        val line = lineOnScreen(session.lines.value, text, whole = builtIn.scriptScreen.value.lines.any { it.text == text })
-        if (line != null) lookUp(line.id, line.text, line.text.indexOf(text) + offset) else lookUp(SCREEN_LINE, text, offset)
+        val found = lineOnScreen(session.lines.value, text, offset, whole = builtIn.scriptScreen.value.lines.any { it.text == text })
+        if (found != null) found.let { (line, at) -> lookUp(line.id, line.text, at) } else lookUp(SCREEN_LINE, text, offset)
     }
 
     /** Taps on the playing game's manual: each looks the word under it up as a line of its own. */
