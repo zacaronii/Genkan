@@ -1,6 +1,7 @@
 package app.genkan.core
 
 import app.genkan.reader.HookMessage
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -35,13 +36,22 @@ class ScriptReader {
         val screen: Int = 0,
     )
 
-    /** The last text in each window, and its seq, to give a layout its text. */
-    private val windowTexts = HashMap<String, Triple<Long, String, String>>()
-    private val windowLayouts = LinkedHashMap<String, WindowLayout>()
+    /** A text the script gave in a window; [seq] is what a layout names it by. */
+    private class Said(val seq: Long, val text: String, val channel: String)
+
+    /**
+     * The last [WINDOW_TEXTS] texts of each window, the newest last, to give a layout its text and
+     * those said before it which it says still show.
+     */
+    private val windowTexts = HashMap<String, ArrayDeque<Said>>()
+    private val windowLayouts = LinkedHashMap<String, List<WindowLayout>>()
     private var layoutsChanged = false
 
-    /** Where the script's texts are drawn now, a window each, in the order they came up. */
-    val layouts: List<WindowLayout> get() = windowLayouts.values.toList()
+    /**
+     * Where the script's texts are drawn now: the windows in the order they came up, and in each
+     * the newest text first, then the earlier ones that still show.
+     */
+    val layouts: List<WindowLayout> get() = windowLayouts.values.flatten()
 
     private var choiceWindow: String? = null
     private var answers: List<String> = emptyList()
@@ -81,7 +91,9 @@ class ScriptReader {
         lastTextId = event.optString("id").takeIf { it.isNotEmpty() } ?: lastTextId
         // The window's new text takes the place of its last one, and of where that was drawn.
         if (window != null) {
-            windowTexts[window] = Triple(event.optLong("seq"), text, event.optString("channel", DIALOGUE))
+            val said = windowTexts.getOrPut(window) { ArrayDeque() }
+            if (said.size == WINDOW_TEXTS) said.removeFirst()
+            said += Said(event.optLong("seq"), text, event.optString("channel", DIALOGUE))
             if (windowLayouts.remove(window) != null) layoutsChanged = true
         }
         // A new text in the choice's window takes the choice's place.
@@ -133,16 +145,24 @@ class ScriptReader {
             if (window == choiceWindow) closeChoice(lines)
         } else {
             openWindows.add(window)
-            // The layout is for the window's text of the same seq; one for an older text is dropped.
-            val (seq, text, channel) = windowTexts[window] ?: return
-            if (event.optLong("seq") != seq) return
+            // The layout is for the window's newest text, by its seq; one for an older text is dropped.
+            val said = windowTexts[window] ?: return
+            val newest = said.last()
+            if (event.optLong("seq") != newest.seq) return
             val space = event.optJSONArray("space") ?: return
             val glyphs = event.optJSONArray("glyphs") ?: return
-            windowLayouts[window] = WindowLayout(
-                window, text, channel, space.optDouble(0).toFloat(), space.optDouble(1).toFloat(),
+            fun drawn(text: Said, glyphs: JSONArray) = WindowLayout(
+                window, text.text, text.channel, space.optDouble(0).toFloat(), space.optDouble(1).toFloat(),
                 (0 until glyphs.length()).map { i -> glyphs.optJSONArray(i)?.let { c -> FloatArray(4) { c.optDouble(it).toFloat() } } },
                 event.optInt("screen", 0),
             )
+            // Texts said before it that still show, given oldest first: by seq, as the same words said twice have one id.
+            val earlier = event.optJSONArray("earlier")
+            windowLayouts[window] = listOf(drawn(newest, glyphs)) + (0 until (earlier?.length() ?: 0)).reversed().mapNotNull { i ->
+                val one = earlier?.optJSONObject(i) ?: return@mapNotNull null
+                val text = said.find { it.seq == one.optLong("seq") && it !== newest } ?: return@mapNotNull null
+                one.optJSONArray("glyphs")?.let { drawn(text, it) }
+            }
             layoutsChanged = true
         }
     }
@@ -191,6 +211,8 @@ class ScriptReader {
         const val INTERFACE = "interface"
         /** A reading source id for the script's text id: never one of a line's own hash. */
         const val SOURCE = "script:"
+        /** How many texts of a window are kept: the newest, and the 64 before it the runtime lets a layout name. */
+        private const val WINDOW_TEXTS = 65
         /** After the script's last text, how long OCR stays out of the backlog without a window open. */
         const val QUIET_MS = 4_000L
         /** The runtime's error when it switches a frame callback off after it failed five times running. */

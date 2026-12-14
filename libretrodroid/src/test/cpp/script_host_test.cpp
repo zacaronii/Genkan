@@ -106,6 +106,28 @@ end)
     check(!host.loaded() && host.frame(4).empty(), "nothing runs after a refusal");
 }
 
+/** A text said before the newest that still shows: the runtime names it in the layout by its own number. */
+void earlier() {
+    std::vector<uint8_t> ram(16);
+    ScriptHost host;
+    ScriptHost::Game game{"sfc", "SHVC-XX", "", 0xFFFFFFFF, 0};
+    const std::string source = R"lua(
+-- reader: runtime 2
+reader.on_frame(function(frame)
+    if frame ~= 1 then return end
+    local first = reader.emit{ text = "ab", id = "one", window = "w" }
+    reader.emit{ text = "c", id = "two", window = "w" }
+    reader.layout("w", { space = { 256, 224 }, glyphs = { false },
+        earlier = { { seq = first, glyphs = { { 8, 16, 8, 16 }, false } } } })
+end)
+)lua";
+    std::string error = host.load("earlier.lua", source, game, {}, region(ram, 0));
+    check(error.empty(), ("a script of level 2 loads: " + error).c_str());
+    auto events = host.frame(1);
+    check(has(events, 3, 2, R"("glyphs":[null])"), "the newest text has no cell left");
+    check(has(events, 3, 2, R"("earlier":[{"seq":)") && has(events, 3, 2, R"("id":"one")"), "the text before it still has its own");
+}
+
 void refusals() {
     std::vector<uint8_t> ram(16);
     ScriptHost host;
@@ -132,6 +154,7 @@ void refusals() {
 int main() {
     ps1();
     gamecube();
+    earlier();
     refusals();
     if (failures > 0) {
         std::fprintf(stderr, "%d failed\n", failures);
