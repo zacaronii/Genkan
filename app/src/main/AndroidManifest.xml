@@ -156,6 +156,17 @@
             android:taskAffinity="app.genkan.core"
             android:theme="@style/Theme.Genkan.Core" />
 
+        <!--
+            The reader over a game in the built-in player, where it has no screen of its own: in the
+            launcher's process, opened by the player into its own task, over the top of the game.
+        -->
+        <activity
+            android:name=".ReaderPanelActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode|keyboard|keyboardHidden|navigation"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.Genkan.ReaderPanel" />
+
         <service
             android:name=".core.CoreHostService"
             android:exported="false" />

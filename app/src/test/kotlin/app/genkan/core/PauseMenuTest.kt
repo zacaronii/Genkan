@@ -29,6 +29,24 @@ class PauseMenuTest {
     }
 
     @Test
+    fun `the reader's row is there only where the reader opens over the game`() {
+        val here = PauseMenu.rows(PauseMenu.Page.MAIN, PauseMenu.Info(readerHere = true), clock)
+        assertEquals(listOf("Continue", "Reader", "Save a state", "Load a state", "Fast-forward", "Quit"), here.map { it.label })
+        assertEquals(PauseMenu.Action.Reader, here[1].action)
+        assertTrue(PauseMenu.closes(PauseMenu.Action.Reader))
+        assertNull(PauseMenu.pageAfter(PauseMenu.Page.MAIN, PauseMenu.Action.Reader))
+        // With a screen of its own (the Thor's, the Duo's): the rows as they were.
+        assertEquals(PauseMenu.rows(PauseMenu.Page.MAIN, PauseMenu.Info(), clock), PauseMenu.rows(PauseMenu.Page.MAIN, PauseMenu.Info(readerHere = false), clock))
+        assertFalse(PauseMenu.rows(PauseMenu.Page.MAIN, PauseMenu.Info(), clock).any { it.action == PauseMenu.Action.Reader })
+    }
+
+    @Test
+    fun `the reader opens over the game only when it has no screen of its own`() {
+        assertTrue(ReaderPlace.onPlayer(app.genkan.home.ScreenMode.SINGLE))
+        assertFalse(ReaderPlace.onPlayer(app.genkan.home.ScreenMode.DUAL))
+    }
+
+    @Test
     fun `hardcore's row shows only with a session, and its rules turn off loads and fast-forward`() {
         val none = PauseMenu.rows(PauseMenu.Page.MAIN, PauseMenu.Info(), clock)
         assertFalse(none.any { it.label == "Hardcore" })

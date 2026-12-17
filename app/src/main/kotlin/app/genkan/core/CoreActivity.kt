@@ -467,6 +467,8 @@ class CoreActivity : ComponentActivity() {
         root.addView(retroView, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         if (testSaves) root.addView(testSaveMark(), FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.TOP or android.view.Gravity.START))
         overlay?.let { root.addView(it, 1, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) }
+        // Shown only where the reader opens over the game (checkReaderPlace).
+        overlay?.let { readerButton = readerButton().also { root.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.BOTTOM or android.view.Gravity.END)) } }
         retroView.requestFocus()
         // A load that fails says why on screen, then closes: never a silent black screen.
         lifecycleScope.launch {
@@ -679,13 +681,43 @@ class CoreActivity : ComponentActivity() {
         }.also { audio.registerAudioDeviceCallback(it, null) }
     }
 
-    /** A tap on the overlay: the reader looks the word up. */
+    /** A tap on the overlay: the reader looks the word up, over the game where it has no screen of its own. */
     private fun tapped(hit: app.genkan.ocr.ScreenText.Hit) {
         try {
             host?.overlayTap(hit.text, hit.offset)
         } catch (e: RemoteException) {
             host = null
         }
+        if (readerHere) openReader(hit)
+    }
+
+    /**
+     * Whether the reader opens over the game ([ReaderPlace]): asked of the launcher once it's
+     * reached, and again each time the player comes to the front (a second screen may have gone or
+     * come back). Its boxes are then not drawn, and the reader's button shows.
+     */
+    @Volatile private var readerHere = false
+    private var readerButton: View? = null
+
+    private fun checkReaderPlace() {
+        lifecycleScope.launch {
+            val here = kotlinx.coroutines.withContext(Dispatchers.IO) { lowerScreen == null && readerOnPlayer() }
+            readerHere = here
+            overlay?.boxesShown = !here
+            readerButton?.visibility = if (here) View.VISIBLE else View.GONE
+        }
+    }
+
+    /** The reader's button, small in the bottom corner: the lines read so far, over the game. */
+    private fun readerButton() = TextView(this).apply {
+        text = "Lines"
+        textSize = 12f
+        setTextColor(android.graphics.Color.argb(200, 255, 255, 255))
+        setBackgroundColor(android.graphics.Color.argb(90, 0, 0, 0))
+        setPadding(24, 12, 24, 12)
+        isFocusable = false
+        visibility = View.GONE
+        setOnClickListener { openReader() }
     }
 
     private val connection = object : ServiceConnection {
@@ -697,6 +729,7 @@ class CoreActivity : ComponentActivity() {
             } catch (e: RemoteException) {
                 Log.w(TAG, "Reader unreachable: $e")
             }
+            checkReaderPlace()
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
@@ -1405,6 +1438,11 @@ class CoreActivity : ComponentActivity() {
             // A PlayStation game's pad has stick clicks of its own: they stay the game's.
             if (!stickCycles) return false
             val lower = lowerScreen
+            // No second screen for the reader: the click opens it over the game ([ReaderPlace]).
+            if (lower == null && readerHere) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) openReader()
+                return true
+            }
             val h = host
             val hasManual = h?.let { runCatching { it.hasManual() }.getOrDefault(false) } == true
             if (lower == null && !hasManual) return false
@@ -1579,7 +1617,22 @@ class CoreActivity : ComponentActivity() {
             hardcore = achievements?.takeIf { !it.softcoreOnly }?.hardcore,
             hardcoreRules = hardcoreRules(),
             held = heldStates(),
+            readerHere = readerHere,
         )
+    }
+
+    /** Whether the reader has no screen of its own, so it opens over the game; false when the launcher can't be asked. */
+    private fun readerOnPlayer(): Boolean = host?.let { runCatching { it.readerOnPlayer() }.getOrDefault(false) } == true
+
+    /**
+     * The reader over the game, in the launcher's process. It covers part of the player, which
+     * Android pauses for it: the game holds, and goes on when the reader closes.
+     */
+    private fun openReader(hit: app.genkan.ocr.ScreenText.Hit? = null) {
+        val intent = Intent(this, app.genkan.ReaderPanelActivity::class.java)
+        hit?.let { intent.putExtra(app.genkan.ReaderPanelActivity.EXTRA_TEXT, it.text).putExtra(app.genkan.ReaderPanelActivity.EXTRA_OFFSET, it.offset) }
+        runCatching { startActivity(intent) }
+            .onFailure { Log.w(TAG, "No reader over the game: $it") }
     }
 
     /** The states a play started with a newer save that couldn't be copied doesn't load. */
@@ -1717,6 +1770,10 @@ class CoreActivity : ComponentActivity() {
             PauseMenu.Action.Quit -> {
                 closeMenu(release = false)
                 quit()
+            }
+            PauseMenu.Action.Reader -> {
+                closeMenu()
+                openReader()
             }
             PauseMenu.Action.OpenSave, PauseMenu.Action.OpenLoad, PauseMenu.Action.OpenAchievements, PauseMenu.Action.Nothing -> Unit
         }
@@ -1865,6 +1922,7 @@ class CoreActivity : ComponentActivity() {
             return
         }
         resumedAt = android.os.SystemClock.uptimeMillis()
+        if (host != null) checkReaderPlace()
     }
 
     override fun onPause() {

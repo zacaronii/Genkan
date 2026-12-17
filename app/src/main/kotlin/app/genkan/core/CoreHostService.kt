@@ -18,6 +18,7 @@ class CoreHostService : Service() {
     @Inject lateinit var player: BuiltInPlayer
     @Inject lateinit var audio: GameAudioRecorder
     @Inject lateinit var manual: PlayManual
+    @Inject lateinit var dualScreen: app.genkan.home.DualScreenState
 
     private val binder = object : ICoreHost.Stub() {
         override fun attach(session: ICoreSession, romId: Long, coreId: String, look: String) {
@@ -53,6 +54,8 @@ class CoreHostService : Service() {
         override fun setManual(open: Boolean) {
             runBlocking(Dispatchers.Main) { if (open) manual.show() else manual.hide() }
         }
+
+        override fun readerOnPlayer(): Boolean = ReaderPlace.onPlayer(dualScreen.status.value.mode)
 
         // The bottom screen's viewers live on the main thread, as BottomBack wants.
         override fun bottomBack(): Boolean = runBlocking(Dispatchers.Main) { BottomBack.handle() }

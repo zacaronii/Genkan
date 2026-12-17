@@ -29,4 +29,6 @@ interface ICoreHost {
     oneway void scriptStateLoaded() = 10;
     /** Starts the player again with [intent] once this process has ended (a game going back to GL after Vulkan failed). */
     oneway void relaunch(in Intent intent) = 11;
+    /** Whether the reader has no screen of its own (one screen, or the second one off or handed back): it opens over the game. */
+    boolean readerOnPlayer() = 12;
 }
