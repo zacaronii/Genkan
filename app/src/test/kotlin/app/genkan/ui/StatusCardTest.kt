@@ -68,6 +68,17 @@ class StatusCardTest {
     }
 
     @Test
+    fun `one screen is said plainly, not marked`() {
+        val single = state().copy(status = DualScreenStatus(secondaryDisplayId = null, lowerDisplayId = null))
+        assertEquals(StatusLine("Second screen", "One screen"), line(single, "Second screen"))
+        assertEquals(StatusLine("Companion", "Not used"), line(single, "Companion"))
+        assertEquals(StatusLine("Companion", "Not used"), line(state().copy(status = DualScreenStatus(secondaryUsable = false)), "Companion"))
+        assertEquals(StatusLine("Second screen", "Display 4"), line(state(), "Second screen"))
+        assertEquals("Running", line(state(), "Companion").value)
+        assertTrue(line(state().copy(status = DualScreenStatus(secondaryDisplayId = 4, secondaryUsable = false)), "Companion").attention)
+    }
+
+    @Test
     fun `AnkiConnect's line is what Settings found when it asked, else the last send`() {
         assertEquals("Reachable (AnkiConnect 6)", line(state().copy(ankiReach = AnkiReach.Reachable(6)), "AnkiConnect").value)
         assertTrue(line(state(anki = AnkiStatus.Sent(5)).copy(ankiReach = AnkiReach.Unreachable("refused")), "AnkiConnect").attention)

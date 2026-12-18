@@ -49,8 +49,6 @@ class ReaderPanelActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, (resources.displayMetrics.heightPixels * ReaderPlace.PANEL_SHARE).toInt())
-        window.setGravity(Gravity.TOP)
         setFinishOnTouchOutside(true)
         // The game ended under it (quit, or its process gone): nothing left to read beside.
         lifecycleScope.launch {
@@ -72,6 +70,10 @@ class ReaderPanelActivity : ComponentActivity() {
                 }
             }
         }
+        // After the content: a floating window's size is set back to wrap-content (at a dialog's
+        // narrow minimum width) when its decor is made, so a size set before it doesn't hold.
+        window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, (resources.displayMetrics.heightPixels * ReaderPlace.PANEL_SHARE).toInt())
+        window.setGravity(Gravity.TOP)
     }
 
     override fun onNewIntent(intent: Intent) {
