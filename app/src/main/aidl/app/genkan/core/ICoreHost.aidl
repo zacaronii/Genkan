@@ -31,4 +31,15 @@ interface ICoreHost {
     oneway void relaunch(in Intent intent) = 11;
     /** Whether the reader has no screen of its own (one screen, or the second one off or handed back): it opens over the game. */
     boolean readerOnPlayer() = 12;
+    /**
+     * Where the reader is over the game: looks the tapped text up from [offset] for the player's
+     * own popup; the popup page's script, or null when nothing was found (no popup).
+     */
+    String popupLookup(String text, int offset) = 13;
+    /** What the popup page asked ("mine", "mark", "kanji", "word") of hit [index]; the script showing it, or null. */
+    String popupAction(String kind, int index, String arg) = 14;
+    /** A dictionary's picture for the popup page ("<dictionary>/<file>"), or null. */
+    byte[] popupMedia(String path) = 15;
+    /** The player's popup closed. */
+    oneway void popupClosed() = 16;
 }

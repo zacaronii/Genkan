@@ -469,6 +469,8 @@ class CoreActivity : ComponentActivity() {
         overlay?.let { root.addView(it, 1, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) }
         // Shown only where the reader opens over the game (checkReaderPlace).
         overlay?.let { readerButton = readerButton().also { root.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.BOTTOM or android.view.Gravity.END)) } }
+        // Over the game and its overlay, used only where the reader opens over the game (readerHere).
+        overlay?.let { popup = PlayerPopupView(this, { host }, ::popupTouched, ::popupClosed).also { root.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) } }
         retroView.requestFocus()
         // A load that fails says why on screen, then closes: never a silent black screen.
         lifecycleScope.launch {
@@ -681,14 +683,64 @@ class CoreActivity : ComponentActivity() {
         }.also { audio.registerAudioDeviceCallback(it, null) }
     }
 
-    /** A tap on the overlay: the reader looks the word up, over the game where it has no screen of its own. */
+    /**
+     * A tap on the overlay: the reader looks the word up; where it has no screen of its own, the
+     * word's entries show in a popup over the game instead, and the game runs on.
+     */
     private fun tapped(hit: app.genkan.ocr.ScreenText.Hit) {
+        if (readerHere) return lookUpInPopup(hit)
         try {
             host?.overlayTap(hit.text, hit.offset)
         } catch (e: RemoteException) {
             host = null
         }
-        if (readerHere) openReader(hit)
+    }
+
+    /** The popup over the game, where the reader is over it too ([readerHere]). */
+    private var popup: PlayerPopupView? = null
+    /** Whether the popup holds the game: from its first touch until it closes. */
+    private var popupHolds = false
+    /** Whether the popup's word came from the overlay's panel (a choice's answers), not a line. */
+    private var popupFromPanel = false
+
+    /** Looks [hit] up for the popup, which shows by its line; nothing found closes it. */
+    private fun lookUpInPopup(hit: app.genkan.ocr.ScreenText.Hit) {
+        val view = popup ?: return
+        lifecycleScope.launch {
+            val script = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                try {
+                    host?.popupLookup(hit.text, hit.offset)
+                } catch (e: RemoteException) {
+                    null
+                }
+            }
+            if (script == null) return@launch view.close()
+            val line = hit.line
+            popupFromPanel = line == null
+            // A panel row has no box of its own: the popup sits as for a line across the top.
+            if (line != null) view.show(script, hit.text, line.left, line.top, line.right, line.bottom)
+            else view.show(script, hit.text, 0.5f, 0f, 0.5f, 0.1f)
+        }
+    }
+
+    /** The popup was touched: the game holds while it's read, until it closes. */
+    private fun popupTouched() {
+        if (popupHolds) return
+        popupHolds = true
+        lifecycleScope.launch(Dispatchers.IO) { retroView.setHeld(true) }
+    }
+
+    private fun popupClosed() {
+        // The pause menu holds the game itself and lets it go as it closes.
+        if (popupHolds && menuView == null && !menuOpening) lifecycleScope.launch(Dispatchers.IO) { retroView.setHeld(false) }
+        popupHolds = false
+        // The pad stays with the game, whatever the page did with focus.
+        retroView.requestFocus()
+        try {
+            host?.popupClosed()
+        } catch (e: RemoteException) {
+            host = null
+        }
     }
 
     /**
@@ -704,6 +756,7 @@ class CoreActivity : ComponentActivity() {
             val here = kotlinx.coroutines.withContext(Dispatchers.IO) { lowerScreen == null && readerOnPlayer() }
             readerHere = here
             overlay?.boxesShown = !here
+            if (!here) popup?.close()
             readerButton?.visibility = if (here) View.VISIBLE else View.GONE
         }
     }
@@ -895,12 +948,20 @@ class CoreActivity : ComponentActivity() {
 
         override fun showPanel(panelJson: String) {
             val panel = OverlayPanel.fromJson(panelJson)
-            runOnUiThread { overlay?.showPanel(panel) }
+            runOnUiThread {
+                overlay?.showPanel(panel)
+                // A popup from the panel goes with the panel's answer it came from.
+                popup?.takeIf { it.open && popupFromPanel && panel?.items?.contains(it.lineText) != true }?.close()
+            }
         }
 
         override fun showOverlay(screenTextJson: String) {
             val text = runCatching { app.genkan.ocr.ScreenText.fromJson(screenTextJson) }.getOrNull() ?: return
-            runOnUiThread { overlay?.show(text) }
+            runOnUiThread {
+                overlay?.show(text)
+                // The game's text moved on: the popup goes with its line, unless it's being read (the game holds).
+                popup?.takeIf { it.open && !popupFromPanel && !popupHolds && text.lines.none { line -> line.text == it.lineText } }?.close()
+            }
         }
 
         override fun nativeFrame(): Bundle? {
@@ -1568,6 +1629,9 @@ class CoreActivity : ComponentActivity() {
     private fun openMenu() {
         if (!gameLoaded() || failed || quitting || resumeQuestion != null || menuView != null || menuOpening) return
         menuOpening = true
+        // The menu holds the game now: the popup goes, leaving the hold to the menu.
+        popupHolds = false
+        popup?.close()
         lifecycleScope.launch {
             kotlinx.coroutines.withContext(Dispatchers.IO) { retroView.setHeld(true) }
             menuInfo = kotlinx.coroutines.withContext(Dispatchers.IO) { menuInfoNow() }
@@ -1629,6 +1693,7 @@ class CoreActivity : ComponentActivity() {
      * Android pauses for it: the game holds, and goes on when the reader closes.
      */
     private fun openReader(hit: app.genkan.ocr.ScreenText.Hit? = null) {
+        popup?.close()
         val intent = Intent(this, app.genkan.ReaderPanelActivity::class.java)
         hit?.let { intent.putExtra(app.genkan.ReaderPanelActivity.EXTRA_TEXT, it.text).putExtra(app.genkan.ReaderPanelActivity.EXTRA_OFFSET, it.offset) }
         runCatching { startActivity(intent) }
@@ -1926,6 +1991,7 @@ class CoreActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        popup?.close()
         save(pausing = true)
         paused = true
         super.onPause()
@@ -1945,6 +2011,8 @@ class CoreActivity : ComponentActivity() {
         achievements = null
         menuScreen?.dismiss()
         menuScreen = null
+        popup?.destroy()
+        popup = null
         super.onDestroy()
         if (::core.isInitialized) {
             makeNextStart()
