@@ -21,6 +21,25 @@
         <item name="android:windowDisablePreview">true</item>
     </style>
 
+    <!--
+        The reader over the game (ReaderPanelActivity): a window over part of the player, which
+        stays in sight behind it, not dimmed.
+    -->
+    <style name="Theme.Genkan.ReaderPanel" parent="Theme.Genkan">
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowCloseOnTouchOutside">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowAnimationStyle">@style/Animation.Genkan.ReaderPanel</item>
+    </style>
+
+    <!-- The reader slides down from the top over the game, and back up as it closes. -->
+    <style name="Animation.Genkan.ReaderPanel" parent="android:Animation">
+        <item name="android:windowEnterAnimation">@anim/reader_panel_in</item>
+        <item name="android:windowExitAnimation">@anim/reader_panel_out</item>
+    </style>
+
     <!-- Invisible, untouchable, no animation: exists only to pull WM focus to its display. -->
     <style name="Theme.Genkan.FocusDirector" parent="android:Theme.Translucent.NoTitleBar">
         <item name="android:windowNoDisplay">false</item>
