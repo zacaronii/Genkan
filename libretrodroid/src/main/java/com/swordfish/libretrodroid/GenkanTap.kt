@@ -168,8 +168,7 @@ object GenkanTap {
     @JvmStatic external fun scriptLoaded(): Boolean
     /** After a savestate was loaded, before the next [scriptFrame]. */
     @JvmStatic external fun scriptStateLoaded()
-    /** The size of the game's picture in pixels, for the script's reader.picture(). */
-    @JvmStatic external fun scriptPicture(width: Int, height: Int)
+    // The picture's size reaches the script from the frames themselves (scriptpicture.h).
 
     @JvmStatic
     @JvmName("scriptLoad")

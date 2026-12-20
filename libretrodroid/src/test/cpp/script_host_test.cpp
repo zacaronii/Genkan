@@ -128,6 +128,36 @@ end)
     check(has(events, 3, 2, R"("earlier":[{"seq":)") && has(events, 3, 2, R"("id":"one")"), "the text before it still has its own");
 }
 
+/** reader.picture(): none before a frame, then the core's size, kept through a reload and a state load. */
+void picture() {
+    std::vector<uint8_t> ram(16);
+    ScriptHost::Game game{"sfc", "SHVC-XX", "", 0xFFFFFFFF, 0};
+    const std::string source = R"lua(
+reader.on_frame(function()
+    local w, h = reader.picture()
+    reader.emit{ text = w and (w .. "x" .. h) or "none", id = tostring(w) .. "x" .. tostring(h) }
+end)
+)lua";
+    ScriptHost host;
+    check(host.load("picture.lua", source, game, {}, region(ram, 0)).empty(), "the picture script loads");
+    check(has(host.frame(1), 1, 1, R"("text":"none")"), "no picture before the first frame");
+    host.picture(0, 0);
+    check(has(host.frame(2), 0, 1, R"("text":"none")"), "a size of 0 is no picture");
+    host.picture(256, 224);
+    check(has(host.frame(3), 0, 1, R"("text":"256x224")"), "the frame's size reaches the script");
+    host.picture(512, 448);
+    check(has(host.frame(4), 0, 1, R"("text":"512x448")"), "a new size reaches it");
+    // A script loaded after the first frame is told the picture already shown.
+    check(host.load("picture.lua", source, game, {}, region(ram, 0)).empty(), "the script loads again");
+    check(has(host.frame(5), 1, 1, R"("text":"512x448")"), "a script loaded later knows the picture");
+    host.stateLoaded();
+    check(has(host.frame(6), 0, 1, R"("text":"512x448")"), "after a state load it still does");
+    // The game ended: the next one's script knows no picture until its first frame.
+    host.forgetPicture();
+    check(host.load("picture.lua", source, game, {}, region(ram, 0)).empty(), "the next game's script loads");
+    check(has(host.frame(1), 1, 1, R"("text":"none")"), "it isn't told the last game's picture");
+}
+
 void refusals() {
     std::vector<uint8_t> ram(16);
     ScriptHost host;
@@ -155,6 +185,7 @@ int main() {
     ps1();
     gamecube();
     earlier();
+    picture();
     refusals();
     if (failures > 0) {
         std::fprintf(stderr, "%d failed\n", failures);

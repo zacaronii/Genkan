@@ -30,6 +30,7 @@
 #include "libretrodroid.h"
 #include "cheevos.h"
 #include "genkantap.h"
+#include "scriptpicture.h"
 #include "framestats.h"
 #include "utils/libretrodroidexception.h"
 #include "log.h"
@@ -438,6 +439,7 @@ void LibretroDroid::destroy() {
     }
 
     GenkanTap::getInstance().clear();
+    scriptPictureGone();
     core->retro_unload_game();
     core->retro_deinit();
     // Genkan: the core's Vulkan device goes after the core (vulkanbridge.h).
@@ -667,6 +669,8 @@ void LibretroDroid::handleVideoRefresh(
     size_t pitch
 ) {
     videoCallbackThisStep = true;
+    // Genkan: the script's picture is the frame as the core made it, before it's split for two displays.
+    scriptPictureShown(width, height);
     if (video) {
         auto &tap = GenkanTap::getInstance();
         bool presented = false;
