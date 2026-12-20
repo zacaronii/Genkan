@@ -10,6 +10,7 @@
 #include <jni.h>
 
 #include <algorithm>
+#include <atomic>
 #include <map>
 #include <mutex>
 #include <string>
@@ -17,6 +18,7 @@
 
 #include "genkantap.h"
 #include "scripthost.h"
+#include "scriptpicture.h"
 
 static_assert(libretrodroid::ScriptHost::CARTRIDGE_IMAGE_AT == libretrodroid::GenkanTap::CARTRIDGE_IMAGE_AT,
               "the script host reads the cartridge's image where GenkanTap serves it");
@@ -144,9 +146,27 @@ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_GenkanTap_scriptStateLoa
     host.stateLoaded();
 }
 
-JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_GenkanTap_scriptPicture(JNIEnv *, jclass, jint width, jint height) {
+}
+
+namespace libretrodroid {
+
+namespace {
+/** The last frame's size, width over height: most frames are that size, and it's checked without the lock. */
+std::atomic<uint64_t> lastPicture{0};
+}
+
+void scriptPictureShown(unsigned width, unsigned height) {
+    uint64_t size = (static_cast<uint64_t>(width) << 32) | height;
+    if (width == 0 || height == 0 || lastPicture.load(std::memory_order_relaxed) == size) return;
+    lastPicture.store(size, std::memory_order_relaxed);
     std::lock_guard<std::mutex> lock(scriptLock);
-    host.picture(static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+    host.picture(width, height);
+}
+
+void scriptPictureGone() {
+    lastPicture.store(0, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> lock(scriptLock);
+    host.forgetPicture();
 }
 
 }
