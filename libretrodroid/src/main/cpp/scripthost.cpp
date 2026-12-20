@@ -54,6 +54,9 @@ std::string ScriptHost::load(const std::string &name, const std::string &source,
         unload();
         return why.empty() ? "the script didn't load" : why;
     }
+    // A new reader knows no picture: it is told the one shown already.
+    told = {0, 0};
+    tellPicture();
     // Its log lines from loading come out with the first frame's events.
     return "";
 }
@@ -75,11 +78,22 @@ std::vector<ScriptHost::Event> ScriptHost::frame(uint64_t frame) {
 }
 
 void ScriptHost::stateLoaded() {
-    if (reader != nullptr) yk_state_loaded(reader);
+    if (reader == nullptr) return;
+    yk_state_loaded(reader);
+    told = {0, 0};
+    tellPicture();
 }
 
 void ScriptHost::picture(uint32_t width, uint32_t height) {
-    if (reader != nullptr) yk_picture(reader, width, height);
+    if (width == 0 || height == 0) return;
+    pictureSize = {width, height};
+    tellPicture();
+}
+
+void ScriptHost::tellPicture() {
+    if (reader == nullptr || pictureSize.first == 0 || pictureSize == told) return;
+    yk_picture(reader, pictureSize.first, pictureSize.second);
+    told = pictureSize;
 }
 
 std::string ScriptHost::error() const {

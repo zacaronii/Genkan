@@ -65,7 +65,14 @@ public:
     std::vector<Event> frame(uint64_t frame);
     /** After a savestate was loaded, before the next frame. */
     void stateLoaded();
+    /**
+     * The size of the picture the core hands over, from its frames (reader.picture). The script is
+     * told when it differs from what it was last told, and again after it loads or a state loads; a
+     * size of 0 is no picture and is kept from it.
+     */
     void picture(uint32_t width, uint32_t height);
+    /** The game has ended: no picture until the next one's first frame. */
+    void forgetPicture() { pictureSize = {0, 0}; }
     /** The runtime's last error, or "". */
     std::string error() const;
 
@@ -90,6 +97,9 @@ private:
     RegionRead regionRead;
     std::map<std::string, std::string> data;
     std::vector<Event> events;
+    std::pair<uint32_t, uint32_t> pictureSize{0, 0}; // the core's, kept across scripts
+    std::pair<uint32_t, uint32_t> told{0, 0};        // what this script was last told
+    void tellPicture();
 };
 
 }

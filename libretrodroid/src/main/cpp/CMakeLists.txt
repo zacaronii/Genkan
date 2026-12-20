@@ -112,6 +112,7 @@ add_library(libretrodroid SHARED
         scripthost.h
         scripthost.cpp
         scriptjni.cpp
+        scriptpicture.h
         vfs/vfs.h
         vfs/vfs.cpp
         vfs/vfsinterfacenegotiation.h
