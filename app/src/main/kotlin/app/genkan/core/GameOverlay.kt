@@ -99,6 +99,7 @@ class GameOverlay @Inject constructor(
     }
 
     private fun send(game: CoreGame, screen: ScreenText) {
+        Log.d(TAG, "To the player: ${screen.lines.size} lines")
         try {
             game.session.showOverlay(screen.toJson())
         } catch (e: RemoteException) {

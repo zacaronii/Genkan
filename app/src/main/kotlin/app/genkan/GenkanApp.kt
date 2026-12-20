@@ -35,6 +35,7 @@ class GenkanApp : Application(), SingletonImageLoader.Factory {
     @Inject lateinit var azaharText: Lazy<AzaharText>
     @Inject lateinit var armsxText: Lazy<ArmsxText>
     @Inject lateinit var builtInText: Lazy<BuiltInText>
+    @Inject lateinit var gameOverlay: Lazy<app.genkan.core.GameOverlay>
     @Inject lateinit var downloadQueue: Lazy<DownloadQueue>
     @Inject lateinit var wordMarks: Lazy<WordMarks>
     @Inject lateinit var hachidori: Lazy<HachidoriLink>
@@ -66,6 +67,9 @@ class GenkanApp : Application(), SingletonImageLoader.Factory {
         azaharText.get().start()
         armsxText.get().start()
         builtInText.get().start()
+        // The lines to tap on the built-in player's game go to it from the start: with one screen there's
+        // no reader below to bring the overlay up, and it used to stay off until the reader was opened.
+        gameOverlay.get()
         // Which words Anki has, for the backlog's marks; asked again after each card reaches Anki.
         wordMarks.get().start(ankiMiner.get().deliveries)
         // Hand marks and lookup counts shared with a Hachidori host, when one is set.
