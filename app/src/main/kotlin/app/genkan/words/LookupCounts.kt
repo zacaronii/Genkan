@@ -55,8 +55,16 @@ interface LookupCountDao {
     }
 }
 
+/**
+ * The lookups counted here. A device round's ([testing]: test mode on, or a test play) count here and
+ * never go to a Hachidori host, where there's no taking one back.
+ */
 @Singleton
-class LookupCounts @Inject constructor(private val dao: LookupCountDao) {
+class LookupCounts internal constructor(private val dao: LookupCountDao, private val testing: () -> Boolean) {
+    @Inject constructor(dao: LookupCountDao, testMode: app.genkan.play.TestMode, nowPlaying: app.genkan.reader.NowPlaying) :
+        this(dao, { testMode.active() || nowPlaying.game.value.test })
+
+    internal constructor(dao: LookupCountDao) : this(dao, { false })
 
     /** Whether lookups go to a Hachidori host too. */
     @Volatile var linked: Boolean = false
@@ -65,11 +73,11 @@ class LookupCounts @Inject constructor(private val dao: LookupCountDao) {
     /** A lookup was counted here: it may be waiting for the host. */
     val changed: kotlinx.coroutines.flow.SharedFlow<Unit> = _changed
 
-    /** One lookup of [term] / [reading] (a popup visit); its count now. */
+    /** One lookup of [term] / [reading] (a popup visit); its count now. In a test play or with test mode on, it isn't sent on. */
     suspend fun record(term: String, reading: String): Int {
         val t = WordStatuses.key(term)
         if (t.isEmpty()) return 0
-        return dao.record(t, WordStatuses.key(reading), System.currentTimeMillis(), linked).lookupCount
+        return dao.record(t, WordStatuses.key(reading), System.currentTimeMillis(), linked && !testing()).lookupCount
             .also { _changed.tryEmit(Unit) }
     }
 
