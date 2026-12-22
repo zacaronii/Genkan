@@ -1,0 +1,72 @@
+package app.genkan.ui
+
+import android.content.Intent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.genkan.home.ScreenMode
+
+/**
+ * Reading beside a game in an emulator app, on a device with one screen: Home brings Genkan up
+ * on the Reading page and the play goes on, until B ends it or A goes back to the game.
+ */
+object ReadingPlace {
+    /**
+     * Whether coming back to Genkan keeps the open play in [emulatorPackage] going, on the Reading
+     * page, rather than ending it: on one screen ([mode]), in an emulator app (not the built-in
+     * player, [ownPackage], whose reader opens over the game).
+     */
+    fun keepsPlay(mode: ScreenMode, emulatorPackage: String?, ownPackage: String): Boolean =
+        mode == ScreenMode.SINGLE && emulatorPackage != null && emulatorPackage != ownPackage
+
+    /** Both ways off the page, always in sight: a game quit in the emulator still lands here. */
+    val hints = listOf(ButtonHint(PadButton.A, "Back to game"), ButtonHint(PadButton.B, "End play"))
+
+    /** Shown when the emulator can't be gone back to (uninstalled or turned off meanwhile). */
+    const val GONE_NOTE = "The game was closed, so its play ended"
+
+    sealed interface Back {
+        /** Bring the emulator back with [intent]. */
+        data class Resume(val intent: Intent) : Back
+        /** The emulator is gone: the play ends. */
+        data object Gone : Back
+    }
+
+    /**
+     * Back to the game, from the emulator's own launch intent [launch] (null once it can't be
+     * started): sent as the home screen sends it, so a running emulator comes back as it was.
+     * Never the game's file again: an emulator Android closed meanwhile opens at its own start.
+     */
+    fun back(launch: Intent?): Back = launch
+        ?.let { Back.Resume(Intent(it).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)) }
+        ?: Back.Gone
+}
+
+/** The play kept going while its reading is on the page: [romId] in [emulatorPackage]. */
+data class Reading(val romId: Long, val emulatorPackage: String, val title: String, val emulator: String)
+
+/** The Reading page: what's playing, the reader ([reader]) and the two ways off. */
+@Composable
+fun ReadingPage(reading: Reading, reader: @Composable () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Text(
+            "Playing ${reading.title} in ${reading.emulator}",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        Box(Modifier.weight(1f).fillMaxWidth()) { reader() }
+        HintRow(ReadingPlace.hints, Modifier.align(Alignment.End).padding(horizontal = 16.dp, vertical = 8.dp))
+    }
+}

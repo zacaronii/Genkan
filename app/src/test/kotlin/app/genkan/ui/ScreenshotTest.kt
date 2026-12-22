@@ -135,6 +135,20 @@ class ScreenshotTest {
         GameDetailsContent(details = FakeData.fullDetails, onShowReader = {}, chips = false, padFocus = true)
     }
 
+    /**
+     * The Reading page on the Nova: back in Genkan from a game in an emulator app, its play going
+     * on; the reader under what's playing, and both ways off in the hints.
+     */
+    @Test
+    @Config(qualifiers = NOVA_SCREEN)
+    fun novaReadingPage() = shoot("nova_reading_page", NOVA_PIXELS) {
+        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.tv.material3.MaterialTheme.colorScheme.background)) {
+            ReadingPage(Reading(1L, "org.example.emu", "Test Quest", "Example Emulator")) {
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.tv.material3.MaterialTheme.colorScheme.surfaceVariant))
+            }
+        }
+    }
+
     /** The shelf on a single 4:3 screen: Y opens the details there, and the hints say so. */
     @Test
     @Config(qualifiers = SQUARE_SCREEN)

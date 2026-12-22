@@ -93,6 +93,7 @@ class HomeActivity : ComponentActivity() {
     @Inject lateinit var sampleInbox: SampleInbox
     @Inject lateinit var downloadQueue: DownloadQueue
     @Inject lateinit var feedback: app.genkan.feedback.UiFeedback
+    @Inject lateinit var nowPlaying: app.genkan.reader.NowPlaying
 
     private val viewModel: SetupViewModel by viewModels()
     private val appViewModel: AppViewModel by viewModels()
@@ -109,6 +110,13 @@ class HomeActivity : ComponentActivity() {
     private val headphonesViewModel: app.genkan.ui.HeadphonesViewModel by viewModels()
     /** The focused game's details, as a page on a device with one screen (Y in the library). */
     private val gameDetailsViewModel: app.genkan.ui.GameDetailsViewModel by viewModels()
+
+    /** The reader on the Reading page, beside a game in an emulator app (a single screen's); made only there. */
+    private val readerViewModel: app.genkan.ui.ReaderViewModel by viewModels()
+    private val audioPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        readerViewModel.onAudioPermission(granted)
+    }
+    private val readingHeadphones: app.genkan.ui.HeadphonesViewModel by viewModels()
 
     private val roleRequest = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         Log.d(TAG, "ROLE_HOME request returned ${it.resultCode}")
@@ -192,6 +200,25 @@ class HomeActivity : ComponentActivity() {
                         LaunchedEffect(onPage) { if (!onPage) appViewModel.closeDetails() }
                         app.genkan.ui.GameDetailsScreen(gameDetailsViewModel, onShowReader = {}, chips = false, padFocus = true)
                     }
+                    // Back in Genkan from a game in an emulator app, its play kept going: its reading.
+                    Screen.READING -> {
+                        val reading by appViewModel.reading.collectAsStateWithLifecycle()
+                        val status by dualScreen.status.collectAsStateWithLifecycle()
+                        // A second screen came: the reader is the bottom screen's, and the play ends as there.
+                        LaunchedEffect(status.mode) { if (status.mode != app.genkan.home.ScreenMode.SINGLE) endPlay() }
+                        reading?.let {
+                            app.genkan.ui.ReadingPage(it) {
+                                app.genkan.ui.ReaderScreen(
+                                    viewModel = readerViewModel,
+                                    onAskCaptureConsent = { startActivity(Intent(this@HomeActivity, app.genkan.capture.CaptureConsentActivity::class.java)) },
+                                    onAskAudioPermission = { audioPermission.launch(Manifest.permission.RECORD_AUDIO) },
+                                    headphones = readingHeadphones,
+                                )
+                                app.genkan.ui.PlayManualLayer(readerViewModel.manual, readerViewModel)
+                                app.genkan.ui.ReaderLookPicker(readerViewModel)
+                            }
+                        }
+                    }
                 }
             } }
         }
@@ -244,6 +271,12 @@ class HomeActivity : ComponentActivity() {
         viewModel.refresh()
         startCompanionIfMissing()
         lifecycleScope.launch {
+            // On one screen, a game in an emulator app goes on while its reading is read here.
+            val open = sessionTracker.openPlay()
+            if (open != null && app.genkan.ui.ReadingPlace.keepsPlay(dualScreen.status.value.mode, open.emulatorPackage, packageName)) {
+                appViewModel.openReading(readingOf(open))
+                return@launch
+            }
             if (sessionTracker.onLauncherResumed()) reclaimFocusAfterGame()
         }
         // Back from a game: memory samples it saved go to the Yomikata inbox, if one is set.
@@ -273,6 +306,38 @@ class HomeActivity : ComponentActivity() {
      * the window settles. The wait also keeps the FocusDirector window clear of the emulator's
      * removal (the Thor's 400 ms add/remove crash, T5).
      */
+    /** What the Reading page says is playing: the game's title, and the emulator's name as the system shows it. */
+    private fun readingOf(open: app.genkan.play.PlaySessionEntity): app.genkan.ui.Reading {
+        val playing = nowPlaying.game.value
+        val title = playing.title.takeIf { playing.key == "game:${open.romId}" } ?: "the game"
+        val emulator = runCatching {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(open.emulatorPackage, 0)).toString()
+        }.getOrDefault(open.emulatorPackage)
+        return app.genkan.ui.Reading(open.romId, open.emulatorPackage, title, emulator)
+    }
+
+    /** The Reading page's B: the play ends as a return to Genkan ends it elsewhere (upload, save sync), and the library shows. */
+    private fun endPlay() {
+        if (appViewModel.reading.value == null) return
+        appViewModel.closeReading()
+        lifecycleScope.launch { if (sessionTracker.onLauncherResumed()) reclaimFocusAfterGame() }
+    }
+
+    /** The Reading page's A: the emulator back as it was; one that's gone ends the play, saying so. */
+    private fun backToGame() {
+        val reading = appViewModel.reading.value ?: return
+        val launch = runCatching { packageManager.getLaunchIntentForPackage(reading.emulatorPackage) }.getOrNull()
+        val started = when (val back = app.genkan.ui.ReadingPlace.back(launch)) {
+            is app.genkan.ui.ReadingPlace.Back.Resume -> runCatching { startActivity(back.intent) }
+                .onFailure { Log.w(TAG, "Couldn't go back to ${reading.emulatorPackage}: $it") }.isSuccess
+            app.genkan.ui.ReadingPlace.Back.Gone -> false
+        }
+        if (!started) {
+            endPlay()
+            libraryViewModel.note(app.genkan.ui.ReadingPlace.GONE_NOTE)
+        }
+    }
+
     private fun reclaimFocusAfterGame() {
         window.decorView.postDelayed({
             if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) && !hasWindowFocus()) {
@@ -391,6 +456,17 @@ class HomeActivity : ComponentActivity() {
             // B closes what's open over it (a sheet, the manual, a screenshot), then the page.
             Screen.DETAILS -> when (pad) {
                 PadKey.B -> if (!BottomBack.handle()) appViewModel.closeDetails()
+                PadKey.START -> {
+                    viewModel.checkServers()
+                    appViewModel.openSettings()
+                }
+                else -> return super.dispatchKeyEvent(event)
+            }
+            // The Reading page: A back to the game, B closes what's open over the reader (the
+            // manual, a look list), then ends the play.
+            Screen.READING -> when (pad) {
+                PadKey.A -> if (BottomBack.active) return super.dispatchKeyEvent(event) else backToGame()
+                PadKey.B -> if (!BottomBack.handle()) endPlay()
                 PadKey.START -> {
                     viewModel.checkServers()
                     appViewModel.openSettings()

@@ -1167,6 +1167,9 @@ class LibraryViewModel @Inject constructor(
         show("Closed ${emulator.displayName}")
     }
 
+    /** [message] in the library's line, from elsewhere (the Reading page's end). */
+    fun note(message: String) = show(message)
+
     private fun show(message: String) {
         lingering = null
         noticeJob?.cancel()

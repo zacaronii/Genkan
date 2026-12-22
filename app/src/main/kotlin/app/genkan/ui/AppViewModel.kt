@@ -13,6 +13,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -21,7 +22,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-enum class Screen { LOADING, LOGIN, HOME_OFFER, LIBRARY, SETTINGS, DICTIONARIES, ANKI, READING_LOG, RETROACHIEVEMENTS, YOMIKATA, YOMIKATA_SERVERS, ANKI_SERVER, WORDS, CONSOLE, HEADPHONES, NOTICE, TUNING_STEPS, DETAILS }
+enum class Screen { LOADING, LOGIN, HOME_OFFER, LIBRARY, SETTINGS, DICTIONARIES, ANKI, READING_LOG, RETROACHIEVEMENTS, YOMIKATA, YOMIKATA_SERVERS, ANKI_SERVER, WORDS, CONSOLE, HEADPHONES, NOTICE, TUNING_STEPS, DETAILS, READING }
 
 /** Top-screen navigation: the library when signed in, the login otherwise, settings on Start. */
 @HiltViewModel
@@ -43,13 +44,20 @@ class AppViewModel @Inject constructor(
     /** The focused game's details, as a page over the library (a single screen's; Y opens it). */
     private val detailsOpen = MutableStateFlow(false)
 
-    val screen: StateFlow<Screen> = combine(session.state, settingsOpen, page, homeOffer, detailsOpen) { state, settings, page, offer, details ->
+    /** A play in an emulator app kept going while its reading is on the page (a single screen's; ReadingPlace). */
+    private val _reading = MutableStateFlow<Reading?>(null)
+    val reading: StateFlow<Reading?> = _reading.asStateFlow()
+
+    private val over = combine(detailsOpen, _reading) { details, reading -> details to (reading != null) }
+
+    val screen: StateFlow<Screen> = combine(session.state, settingsOpen, page, homeOffer, over) { state, settings, page, offer, (details, reading) ->
         when {
             settings && page != null -> page
             settings -> Screen.SETTINGS
             state is RomMState.Loading -> Screen.LOADING
             state is RomMState.SignedIn -> when {
                 offer -> Screen.HOME_OFFER
+                reading -> Screen.READING
                 details -> Screen.DETAILS
                 else -> Screen.LIBRARY
             }
@@ -134,5 +142,14 @@ class AppViewModel @Inject constructor(
 
     fun closeDetails() {
         detailsOpen.value = false
+    }
+
+    /** Back in Genkan with [reading]'s play kept going: its Reading page. */
+    fun openReading(reading: Reading) {
+        _reading.value = reading
+    }
+
+    fun closeReading() {
+        _reading.value = null
     }
 }
