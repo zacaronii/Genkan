@@ -51,6 +51,9 @@ class SessionTracker @Inject constructor(
         dao.insert(PlaySessionEntity(romId = romId, emulatorPackage = emulatorPackage, startedAt = System.currentTimeMillis()))
     }
 
+    /** The play still open, if any: a test play opens none. */
+    suspend fun openPlay(): PlaySessionEntity? = dao.open()
+
     /** Closes the running session, if any, and starts its upload. True when one was closed. */
     suspend fun onLauncherResumed(): Boolean {
         val closed = endOpenSession()
