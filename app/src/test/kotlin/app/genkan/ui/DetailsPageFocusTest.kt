@@ -61,15 +61,15 @@ class DetailsPageFocusTest {
         compose.onNodeWithText("Play").assertIsFocused()
 
         val seen = mutableListOf(focusedLabel())
-        repeat(4) {
+        repeat(5) {
             compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
             compose.waitForIdle()
             seen += focusedLabel()
         }
-        assertEquals(listOf("Play", "Open manual", "Add to favourites", "Look: console's (Sharp)", "Delete download"), seen)
+        assertEquals(listOf("Play", "Open manual", "Lines", "Add to favourites", "Look: console's (Sharp)", "Delete download"), seen)
 
         // Back up to Play, and A (the centre key, as the activity hands it over) presses it.
-        repeat(4) { compose.onRoot().performKeyInput { pressKey(Key.DirectionUp) } }
+        repeat(5) { compose.onRoot().performKeyInput { pressKey(Key.DirectionUp) } }
         compose.waitForIdle()
         compose.onNodeWithText("Play").assertIsFocused()
         compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }

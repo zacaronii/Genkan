@@ -104,6 +104,8 @@ fun GameDetailsScreen(
     chips: Boolean = true,
     /** Driven by the pad (a page of its own on a single screen): Play takes focus as it opens. */
     padFocus: Boolean = false,
+    /** Whether the page offers the game's lines (LinesPlace.offered); only without [chips]. */
+    lines: Boolean = true,
 ) {
     val details by viewModel.details.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
@@ -130,6 +132,7 @@ fun GameDetailsScreen(
         factsScroll = scroll,
         chips = chips,
         padFocus = padFocus,
+        lines = lines,
     )
     val pickingLook by viewModel.pickingLook.collectAsStateWithLifecycle()
     details?.look?.takeIf { pickingLook }?.let { look ->
@@ -200,6 +203,8 @@ fun GameDetailsContent(
     chips: Boolean = true,
     /** Play takes the pad's focus once the game's details are in. */
     padFocus: Boolean = false,
+    /** Whether the page offers the game's lines (only without [chips]). */
+    lines: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
     val current = details ?: return Box(Modifier.fillMaxSize().backgroundToEdge(colors.background))
@@ -231,7 +236,7 @@ fun GameDetailsContent(
                 Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                ArtAndActions(current, notice, manualFetch, onPlay, onOpenManual, onDelete, onToggleFavourite, onLook, onResetTuning, onResolveSave, achievements, onAchievements, onSettings, actionsScroll, Modifier.width(176.dp).fillMaxHeight(), padFocus)
+                ArtAndActions(current, notice, manualFetch, onPlay, onOpenManual, onDelete, onToggleFavourite, onLook, onResetTuning, onResolveSave, achievements, onAchievements, onSettings, actionsScroll, Modifier.width(176.dp).fillMaxHeight(), padFocus, onLines = onShowReader.takeIf { !chips && lines })
                 Facts(current, factsScroll, onScreenshot = { viewing = it }, Modifier.weight(1f).fillMaxHeight())
             }
         }
@@ -287,6 +292,8 @@ private fun ArtAndActions(
     scroll: ScrollState,
     modifier: Modifier,
     padFocus: Boolean = false,
+    /** The game's lines in the reader, as a page of their own (one screen's: chips have the Backlog elsewhere); null: no button. */
+    onLines: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val game = details.focus.game
@@ -367,6 +374,7 @@ private fun ArtAndActions(
                     null -> DetailsButton("Open manual", ButtonStyle.PLAIN, onOpenManual)
                 }
             }
+            onLines?.let { DetailsButton("Lines", ButtonStyle.PLAIN, it) }
             if (Favourites.canMark(game)) {
                 DetailsButton(if (details.favourite) "Remove from favourites" else "Add to favourites", ButtonStyle.PLAIN, onToggleFavourite)
             }

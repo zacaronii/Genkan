@@ -101,6 +101,8 @@ sealed class LibraryEvent {
     data object OpenAndroidSettings : LibraryEvent()
     /** Y on one screen: the focused game's details, as a page of their own. */
     data object OpenDetails : LibraryEvent()
+    /** The quick menu's "Lines" (one screen): [game]'s lines in the reader, on a page. */
+    data class OpenLines(val game: GameEntity) : LibraryEvent()
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -120,6 +122,8 @@ class LibraryViewModel @Inject constructor(
     private val testMode: app.genkan.play.TestMode,
     private val nowPlaying: NowPlaying,
     private val focusedGame: FocusedGame,
+    private val builtInPlayer: app.genkan.core.BuiltInPlayer,
+    private val readingKeeper: app.genkan.play.ReadingKeeper,
     private val saveSync: SaveSync,
     private val ppssppText: PpssppText,
     private val azaharText: AzaharText,
@@ -138,6 +142,11 @@ class LibraryViewModel @Inject constructor(
     val detailsOnPage: StateFlow<Boolean> = dualScreen.status
         .map { DetailsPlace.onPage(it.mode) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, DetailsPlace.onPage(dualScreen.status.value.mode))
+
+    /** Whether a game's lines are offered (the quick menu's and the details page's "Lines"): LinesPlace.offered. */
+    val linesOffered: StateFlow<Boolean> = combine(detailsOnPage, readingKeeper.reading, builtInPlayer.game) { onPage, reading, game ->
+        LinesPlace.offered(oneScreen = onPage, keptPlay = reading != null, builtInHeld = game != null)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     private val local = MutableStateFlow(LocalShelves.Shelves(emptyList(), emptyMap()))
 
@@ -796,6 +805,7 @@ class LibraryViewModel @Inject constructor(
             hasPlayed = mostPlayed.value.isNotEmpty(),
             focusedInstalled = focused?.id in here,
             sync = detailsOnPage.value,
+            lines = linesOffered.value && focused != null,
         )
         if (items.isEmpty()) return
         feedback.play(Cue.OPEN)
@@ -881,6 +891,14 @@ class LibraryViewModel @Inject constructor(
                 feedback.play(Cue.SELECT)
                 closeQuickMenu()
                 sync()
+            }
+            QuickMenu.Item.LINES -> {
+                val game = games.value.getOrNull(_focus.value.gameIndex)
+                closeQuickMenu()
+                if (game != null && linesOffered.value) {
+                    feedback.play(Cue.SELECT)
+                    _events.tryEmit(LibraryEvent.OpenLines(game))
+                }
             }
             null -> Unit
         }

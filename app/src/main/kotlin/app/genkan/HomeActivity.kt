@@ -92,6 +92,8 @@ class HomeActivity : ComponentActivity() {
     @Inject lateinit var downloadQueue: DownloadQueue
     @Inject lateinit var feedback: app.genkan.feedback.UiFeedback
     @Inject lateinit var readingKeeper: app.genkan.play.ReadingKeeper
+    @Inject lateinit var nowPlaying: app.genkan.reader.NowPlaying
+    @Inject lateinit var testMode: app.genkan.play.TestMode
 
     private val viewModel: SetupViewModel by viewModels()
     private val appViewModel: AppViewModel by viewModels()
@@ -151,6 +153,7 @@ class HomeActivity : ComponentActivity() {
                     LibraryEvent.OpenSystemQuickSettings -> openSystemQuickSettings()
                     LibraryEvent.OpenAndroidSettings -> openAndroidSettings()
                     LibraryEvent.OpenDetails -> appViewModel.openDetails()
+                    is LibraryEvent.OpenLines -> openLines(event.game)
                     LibraryEvent.NeedNotifications -> if (!askedForNotifications &&
                         checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                     ) {
@@ -196,7 +199,13 @@ class HomeActivity : ComponentActivity() {
                         val onPage by libraryViewModel.detailsOnPage.collectAsStateWithLifecycle()
                         // A second screen came (or came back): the details are its again.
                         LaunchedEffect(onPage) { if (!onPage) appViewModel.closeDetails() }
-                        app.genkan.ui.GameDetailsScreen(gameDetailsViewModel, onShowReader = {}, chips = false, padFocus = true)
+                        app.genkan.ui.GameDetailsScreen(
+                            gameDetailsViewModel,
+                            onShowReader = { gameDetailsViewModel.details.value?.focus?.game?.let(::openLines) },
+                            chips = false,
+                            padFocus = true,
+                            lines = libraryViewModel.linesOffered.collectAsStateWithLifecycle().value,
+                        )
                     }
                     // Back in Genkan from a game in an emulator app, its play kept going: its reading.
                     Screen.READING -> {
@@ -206,18 +215,12 @@ class HomeActivity : ComponentActivity() {
                         LaunchedEffect(status.secondScreenPresent) {
                             if (readingKeeper.onScreens(oneScreen = !status.secondScreenPresent)) reclaimFocusAfterGame()
                         }
-                        reading?.let {
-                            app.genkan.ui.ReadingPage(it) {
-                                app.genkan.ui.ReaderScreen(
-                                    viewModel = readerViewModel,
-                                    onAskCaptureConsent = { startActivity(Intent(this@HomeActivity, app.genkan.capture.CaptureConsentActivity::class.java)) },
-                                    onAskAudioPermission = { audioPermission.launch(Manifest.permission.RECORD_AUDIO) },
-                                    headphones = readingHeadphones,
-                                )
-                                app.genkan.ui.PlayManualLayer(readerViewModel.manual, readerViewModel)
-                                app.genkan.ui.ReaderLookPicker(readerViewModel)
-                            }
-                        }
+                        reading?.let { app.genkan.ui.ReadingPage(it) { ReaderLayers() } }
+                    }
+                    // A game's lines from the library (one screen): the reader on a page, B back.
+                    Screen.LINES -> {
+                        val title by appViewModel.lines.collectAsStateWithLifecycle()
+                        title?.let { app.genkan.ui.ReaderPage(app.genkan.ui.LinesPlace.header(it), app.genkan.ui.LinesPlace.hints) { ReaderLayers() } }
                     }
                 }
             } }
@@ -303,6 +306,30 @@ class HomeActivity : ComponentActivity() {
      * the window settles. The wait also keeps the FocusDirector window clear of the emulator's
      * removal (the Thor's 400 ms add/remove crash, T5).
      */
+    /** The reader with what goes over it (the playing game's manual, the looks), as the bottom screen has it. */
+    @androidx.compose.runtime.Composable
+    private fun ReaderLayers() {
+        app.genkan.ui.ReaderScreen(
+            viewModel = readerViewModel,
+            onAskCaptureConsent = { startActivity(Intent(this@HomeActivity, app.genkan.capture.CaptureConsentActivity::class.java)) },
+            onAskAudioPermission = { audioPermission.launch(Manifest.permission.RECORD_AUDIO) },
+            headphones = readingHeadphones,
+        )
+        app.genkan.ui.PlayManualLayer(readerViewModel.manual, readerViewModel)
+        app.genkan.ui.ReaderLookPicker(readerViewModel)
+    }
+
+    /**
+     * [game]'s lines on their page: the reader shows the lines of the game last played, so [game]
+     * becomes it, as its start would make it (a test play while a device round's switch is on).
+     */
+    private fun openLines(game: app.genkan.library.GameEntity) {
+        // Never off a live play: the buttons are hidden then, and a late press does nothing.
+        if (!libraryViewModel.linesOffered.value) return
+        nowPlaying.started(game.id, game.name, game.platformSlug, test = testMode.active())
+        appViewModel.openLines(game.name)
+    }
+
     /** The Reading page's B: the play ends as a return to Genkan ends it elsewhere (upload, save sync), and the library shows. */
     private fun endPlay() {
         lifecycleScope.launch { if (readingKeeper.endPlay()) reclaimFocusAfterGame() }
@@ -452,6 +479,15 @@ class HomeActivity : ComponentActivity() {
             Screen.READING -> when (pad) {
                 PadKey.A -> if (BottomBack.active) return super.dispatchKeyEvent(event) else backToGame()
                 PadKey.B -> if (!BottomBack.handle()) endPlay()
+                PadKey.START -> {
+                    viewModel.checkServers()
+                    appViewModel.openSettings()
+                }
+                else -> return super.dispatchKeyEvent(event)
+            }
+            // A game's lines: B closes what's open over the reader, then the page.
+            Screen.LINES -> when (pad) {
+                PadKey.B -> if (!BottomBack.handle()) appViewModel.closeLines()
                 PadKey.START -> {
                     viewModel.checkServers()
                     appViewModel.openSettings()
