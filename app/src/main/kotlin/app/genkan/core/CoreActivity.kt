@@ -468,7 +468,8 @@ class CoreActivity : ComponentActivity() {
         })
         lifecycle.addObserver(retroView)
         // OCR reads the view's own frame (see frame()), so its fractions are the view's.
-        if (!def.splitScreens) overlay = OverlayView(this) { hit -> tapped(hit) }.apply {
+        // Over a DS split across two displays too: its upper screen's lines, the only ones here.
+        overlay = OverlayView(this) { hit -> tapped(hit) }.apply {
             // A DS drawn whole (one screen): its lower screen takes touches for the game, lookups only above it.
             if (screensWhole) takesTap = { _, y -> GenkanTap.pictureBounds()?.let { OneScreen.onUpper(y, it) } ?: true }
         }
@@ -477,7 +478,7 @@ class CoreActivity : ComponentActivity() {
         overlay?.let { root.addView(it, 1, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) }
         // Shown only where the reader opens over the game (checkReaderPlace).
         overlay?.let { readerButton = readerButton().also { root.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.BOTTOM or android.view.Gravity.END)) } }
-        // Over the game and its overlay, used only where the reader opens over the game (readerHere).
+        // Over the game and its overlay, used where the reader opens over the game (readerHere) or is under a DS's lower screen.
         overlay?.let { popup = PlayerPopupView(this, { host }, ::popupTouched, ::popupClosed).also { root.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) } }
         retroView.requestFocus()
         // A load that fails says why on screen, then closes: never a silent black screen.
@@ -693,10 +694,11 @@ class CoreActivity : ComponentActivity() {
 
     /**
      * A tap on the overlay: the reader looks the word up; where it has no screen of its own, the
-     * word's entries show in a popup over the game instead, and the game runs on.
+     * word's entries show in a popup over the game instead, and the game runs on. A split DS's
+     * too: its lower screen covers the reader on the other display.
      */
     private fun tapped(hit: app.genkan.ocr.ScreenText.Hit) {
-        if (readerHere) return lookUpInPopup(hit)
+        if (readerHere || core.splitScreens) return lookUpInPopup(hit)
         try {
             host?.overlayTap(hit.text, hit.offset)
         } catch (e: RemoteException) {
@@ -853,7 +855,10 @@ class CoreActivity : ComponentActivity() {
 
         override fun scriptLevel(): Int = GenkanTap.scriptLevel()
 
-        override fun pictureBounds(): FloatArray? = GenkanTap.pictureBounds()
+        // A split DS's script lays its texts out in the whole stacked frame: the bounds it would have,
+        // so the upper screen's lines land on the half drawn here and the lower one's fall outside.
+        override fun pictureBounds(): FloatArray? =
+            GenkanTap.pictureBounds()?.let { if (core.splitScreens) SplitPicture.whole(it, core.lowerOnTop) else it }
 
         override fun setTuningStep(step: String): Boolean {
             val moved = moveToStep(step)

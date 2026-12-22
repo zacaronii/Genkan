@@ -138,3 +138,20 @@ object OneScreen {
     /** Whether [y] (a fraction of the view's height) is on the upper screen of the picture in [bounds] (left, top, right, bottom). */
     fun onUpper(y: Float, bounds: FloatArray): Boolean = y < (bounds[1] + bounds[3]) / 2f
 }
+
+/** A DS's stacked frame split over two displays: the upper screen here, the lower on the other one. */
+object SplitPicture {
+    /** Whether [core]'s frame is split now: it stacks two screens, and there are two displays ([mode]). */
+    fun split(core: CoreDef, mode: app.genkan.home.ScreenMode): Boolean = core.splitScreens && mode == app.genkan.home.ScreenMode.DUAL
+
+    /**
+     * The bounds (left, top, right, bottom, fractions of the view) the whole stacked frame would
+     * have, from [shown], those of the upper screen drawn here: the lower one below it, or above it
+     * where the core draws it first ([lowerOnTop]).
+     */
+    fun whole(shown: FloatArray, lowerOnTop: Boolean): FloatArray {
+        val height = shown[3] - shown[1]
+        return if (lowerOnTop) floatArrayOf(shown[0], shown[1] - height, shown[2], shown[3])
+        else floatArrayOf(shown[0], shown[1], shown[2], shown[3] + height)
+    }
+}
