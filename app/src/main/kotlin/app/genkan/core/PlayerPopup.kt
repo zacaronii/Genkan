@@ -53,53 +53,43 @@ class PlayerPopup @Inject constructor(
     private val lock = Mutex()
 
     /** What the popup shows now: the text looked up, from where, and its entries. */
-    private class Shown(val lineId: Long, val lineText: String, val start: Int, val looked: LookupResult, var result: LookupResult)
+    private class Shown(val lineId: Long, val lineText: String, val start: Int, val looked: LookupResult, val result: LookupResult) {
+        fun with(result: LookupResult) = Shown(lineId, lineText, start, looked, result)
+    }
 
-    private var shown: Shown? = null
+    private val shown = PopupShown<Shown>()
 
     /**
      * Looks the game's text [text] up from [offset], on its backlog line when the backlog has it;
-     * the popup page's script, or null when nothing was found there (no popup).
+     * the popup page's script, or null when nothing was found there (no popup) or a lookup after [turn] came first.
      */
-    suspend fun lookUp(text: String, offset: Int): String? = lock.withLock {
-        if (offset !in text.indices) return null
+    suspend fun lookUp(text: String, offset: Int, turn: Long): String? = lock.withLock {
+        if (!shown.begin(turn) || offset !in text.indices) return null
         val found = lineOnScreen(session.lines.value, text, offset, whole = builtIn.scriptScreen.value.lines.any { it.text == text })
         val (lineId, lineText, at) = found?.let { (line, at) -> Triple(line.id, line.text, at) } ?: Triple(ReaderViewModel.SCREEN_LINE, text, offset)
         // Start on a whole character: never between the halves of a surrogate pair.
         val start = if (at > 0 && lineText[at].isLowSurrogate()) at - 1 else at
         val result = dictionaries.lookup(lineText.substring(start), popupPrefs.prefs.value.maxResults)
-        if (result.hits.isEmpty()) {
-            shown = null
-            return null
-        }
-        shown = Shown(lineId, lineText, start, result, result)
-        content(result, record = true).script()
+        if (result.hits.isEmpty()) return null
+        show(Shown(lineId, lineText, start, result, result))
     }
 
     /**
      * What the page asked for ([kind]: "mine", "mark", "kanji" or "word"), on hit [index] with
-     * [arg]; the script that shows the outcome, or null when nothing changes.
+     * [arg]; the script that shows the outcome, or null when nothing changes, or the popup no longer
+     * shows [entries] (PopupShown), the ones the page had when it asked.
      */
-    suspend fun act(kind: String, index: Int, arg: String): String? = lock.withLock {
-        val now = shown ?: return null
+    suspend fun act(kind: String, index: Int, arg: String, entries: Long): String? = if (kind == "mine") makeCard(index, arg, entries) else lock.withLock {
+        val now = shown.at(entries) ?: return null
         when (kind) {
             "mark" -> {
                 val hit = now.result.hits.getOrNull(index) ?: return null
                 val mark = runCatching { WordStatus.valueOf(arg) }.getOrNull() ?: return null
                 words.toggle(hit.expression, mark)
-                "genkanSetMarks(${marksJson(now.result)})"
-            }
-            "mine" -> {
-                val hit = now.result.hits.getOrNull(index) ?: return null
-                mine(now, hit, arg)
-                "genkanSetStates(${statesJson(now.result.hits.map { it.expression })})"
+                PopupShown.update(entries, "genkanSetMarks(${marksJson(now.result)})")
             }
             "kanji" -> PopupContent.Kanji(arg, dictionaries.kanjiJson(arg)).script()
-            "word" -> {
-                val result = dictionaries.lookup(arg, popupPrefs.prefs.value.maxResults)
-                now.result = result
-                content(result, record = true).script()
-            }
+            "word" -> show(now.with(dictionaries.lookup(arg, popupPrefs.prefs.value.maxResults)))
             else -> null
         }
     }
@@ -111,16 +101,32 @@ class PlayerPopup @Inject constructor(
         return dictionaries.media(path.substring(0, slash), path.substring(slash + 1))
     }
 
-    fun closed() {
-        scope.launch { lock.withLock { shown = null } }
+    /** The popup of lookup [turn] closed. */
+    fun closed(turn: Long) {
+        scope.launch { lock.withLock { shown.closed(turn) } }
     }
 
-    /** The page's content for [result]; a first showing ([record]) counts, as the reader's popup does. */
-    private suspend fun content(result: LookupResult, record: Boolean): PopupContent.Terms {
+    /** The popup shows [next] from here: the page's script for it. Call under [lock]. */
+    private suspend fun show(next: Shown): String {
+        val entries = shown.show(next)
+        return PopupShown.script(entries, content(next, record = true).script())
+    }
+
+    /** A card of hit [index]: its pictures take seconds, so other lookups and marks don't wait for it. */
+    private suspend fun makeCard(index: Int, furiganaPlain: String, entries: Long): String? {
+        val now = lock.withLock { shown.at(entries) } ?: return null
+        val hit = now.result.hits.getOrNull(index) ?: return null
+        mine(now, hit, furiganaPlain)
+        return PopupShown.update(entries, "genkanSetStates(${statesJson(now.result.hits.map { it.expression })})")
+    }
+
+    /** The page's content for [showing]; a first showing ([record]) counts, as the reader's popup does. */
+    private suspend fun content(showing: Shown, record: Boolean): PopupContent.Terms {
+        val result = showing.result
         val prefs = popupPrefs.prefs.value
         val first = result.hits.firstOrNull()
         val count = if (record && first != null && prefs.counts) counts.record(first.expression, first.reading) else 0
-        val game = lookupGameKey(shown?.lineId, null, session.game.value.key)
+        val game = lookupGameKey(showing.lineId, null, session.game.value.key)
         if (record && first != null && game != null) {
             WordStatuses.key(first.expression).takeIf { it.isNotEmpty() }?.let { term ->
                 gameLookups.record(game, term, WordStatuses.key(first.reading), System.currentTimeMillis())

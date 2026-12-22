@@ -156,7 +156,13 @@ class CoreActivity : ComponentActivity() {
         override fun onActivityDestroyed(activity: android.app.Activity) = Unit
     }
     /** What a Back closes before it quits: the popup over the game, or something on the bottom screen ([closedOnBottom]). */
-    private val backPress = BackPress(closedPopup = { menuView == null && popup?.back() == true }, closedOnBottom = ::closedOnBottom)
+    private val backPress = BackPress(closedPopup = { menuView == null && popup?.back() == true }, closedOnBottom = ::closedOnBottom) {
+        // Still opening, it has no page to go back from: the Back is taken all the same, not a quit.
+        // (Asked before: on its first page, Back closes the menu.)
+        val up = menuView != null
+        if (up) menuAction(PauseMenu.Action.Back)
+        up || menuOpening
+    }
     /** Whether the stick clicks step the bottom screen: on consoles whose own pad has none. */
     private var stickCycles = false
     private var lowerScreen: LowerScreen? = null
@@ -479,7 +485,7 @@ class CoreActivity : ComponentActivity() {
         // Shown only where the reader opens over the game (checkReaderPlace).
         overlay?.let { readerButton = readerButton().also { root.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.BOTTOM or android.view.Gravity.END)) } }
         // Over the game and its overlay, used where the reader opens over the game (readerHere) or is under a DS's lower screen.
-        overlay?.let { popup = PlayerPopupView(this, { host }, ::popupTouched, ::popupClosed).also { root.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) } }
+        overlay?.let { popup = PlayerPopupView(this, lifecycleScope, { host }, ::popupTouched, ::popupClosed).also { root.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) } }
         retroView.requestFocus()
         // A load that fails says why on screen, then closes: never a silent black screen.
         lifecycleScope.launch {
@@ -721,19 +727,33 @@ class CoreActivity : ComponentActivity() {
     private var popup: PlayerPopupView? = null
     /** Whether the popup holds the game: from its first touch until it closes. */
     private var popupHolds = false
+    private val popupTurn = PopupTurn()
+    private val gameHold = GameHold(lifecycleScope) { retroView.setHeld(it) }
     /** Whether the popup's word came from the overlay's panel (a choice's answers), not a line. */
     private var popupFromPanel = false
 
     /** Looks [hit] up for the popup, which shows by its line; nothing found closes it. */
     private fun lookUpInPopup(hit: app.genkan.ocr.ScreenText.Hit) {
         val view = popup ?: return
+        val turn = popupTurn.next()
         lifecycleScope.launch {
             val script = kotlinx.coroutines.withContext(Dispatchers.IO) {
                 try {
-                    host?.popupLookup(hit.text, hit.offset)
+                    host?.popupLookup(hit.text, hit.offset, turn)?.let(Piped::text)
                 } catch (e: RemoteException) {
                     null
+                } catch (e: java.io.IOException) {
+                    null
                 }
+            }
+            when (popupTurn.answer(turn, inFront = !paused && !quitting && menuView == null && !menuOpening)) {
+                PopupTurn.Answer.LATER -> return@launch
+                PopupTurn.Answer.DROP -> {
+                    // The launcher keeps no word as shown, either.
+                    if (script != null) runCatching { host?.popupClosed(turn) }
+                    return@launch
+                }
+                PopupTurn.Answer.SHOW -> Unit
             }
             if (script == null) return@launch view.close()
             val line = hit.line
@@ -748,17 +768,17 @@ class CoreActivity : ComponentActivity() {
     private fun popupTouched() {
         if (popupHolds) return
         popupHolds = true
-        lifecycleScope.launch(Dispatchers.IO) { retroView.setHeld(true) }
+        gameHold.ask(true)
     }
 
     private fun popupClosed() {
         // The pause menu holds the game itself and lets it go as it closes.
-        if (popupHolds && menuView == null && !menuOpening) lifecycleScope.launch(Dispatchers.IO) { retroView.setHeld(false) }
+        if (popupHolds && menuView == null && !menuOpening) gameHold.ask(false)
         popupHolds = false
         // The pad stays with the game, whatever the page did with focus.
         retroView.requestFocus()
         try {
-            host?.popupClosed()
+            host?.popupClosed(popupTurn.latest)
         } catch (e: RemoteException) {
             host = null
         }
@@ -766,14 +786,18 @@ class CoreActivity : ComponentActivity() {
 
     /**
      * Whether the reader opens over the game ([ReaderPlace]): asked of the launcher once it's
-     * reached, and again each time the player comes to the front (a second screen may have gone or
-     * come back). Its boxes are then not drawn, and the reader's button shows.
+     * reached, again each time the player comes to the front, and when the launcher says it may have
+     * changed (a second screen gone or come back, or the launcher itself started again). Its boxes are then not drawn, and the reader's button shows.
      */
     @Volatile private var readerHere = false
     private var readerButton: View? = null
 
+    private var readerCheck: kotlinx.coroutines.Job? = null
+
     private fun checkReaderPlace() {
-        lifecycleScope.launch {
+        // The latest answer counts.
+        readerCheck?.cancel()
+        readerCheck = lifecycleScope.launch {
             val here = kotlinx.coroutines.withContext(Dispatchers.IO) { lowerScreen == null && readerOnPlayer() }
             readerHere = here
             overlay?.boxesShown = !here
@@ -837,6 +861,8 @@ class CoreActivity : ComponentActivity() {
     @Volatile private var cartridge: CartridgeId? = null
 
     private val session = object : ICoreSession.Stub() {
+        override fun readerPlaceChanged() = runOnUiThread { checkReaderPlace() }
+
         // A cartridge's from its header; else the one the core named (a PS2 disc's serial and CRC).
         override fun cartridgeId(): String? = cartridge?.wire() ?: GenkanTap.gameId()
 
@@ -1658,7 +1684,7 @@ class CoreActivity : ComponentActivity() {
         popupHolds = false
         popup?.close()
         lifecycleScope.launch {
-            kotlinx.coroutines.withContext(Dispatchers.IO) { retroView.setHeld(true) }
+            gameHold.now(true)
             menuInfo = kotlinx.coroutines.withContext(Dispatchers.IO) { menuInfoNow() }
             menuPage = PauseMenu.Page.MAIN
             menuIndex = 0
@@ -1682,7 +1708,7 @@ class CoreActivity : ComponentActivity() {
         menuOverlay = null
         menuPictures.clear()
         retroView.requestFocus()
-        if (release) lifecycleScope.launch(Dispatchers.IO) { retroView.setHeld(false) }
+        if (release) gameHold.ask(false)
         Log.i(TAG, "Pause menu closed")
     }
 
@@ -2290,12 +2316,17 @@ enum class BottomCycle {
  * the system makes from an unhandled pad button (fallback) never ask. A Back with no key of its own
  * (the gesture) comes to [onBack].
  */
-internal class BackPress(private val closedPopup: () -> Boolean, private val closedOnBottom: () -> Boolean) {
+internal class BackPress(
+    private val closedPopup: () -> Boolean,
+    private val closedOnBottom: () -> Boolean,
+    /** The pause menu, when it's up, goes back a page (or closes); its keys come to it by themselves. */
+    private val menuBack: () -> Boolean,
+) {
     private var taken = false
 
-    /** A Back that no key brought, or that [onKey] passed on: the popup closes, else the game does. */
+    /** A Back that no key brought, or that [onKey] passed on: the popup closes, or the menu goes back, else the game closes. */
     fun onBack(quit: () -> Unit) {
-        if (!closedPopup()) quit()
+        if (!closedPopup() && !menuBack()) quit()
     }
 
     /** Whether the Back event ([action], [repeatCount], [fallback]) is taken here; false passes it on (and Back quits). */

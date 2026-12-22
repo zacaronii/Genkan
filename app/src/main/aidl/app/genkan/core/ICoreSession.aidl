@@ -71,4 +71,6 @@ interface ICoreSession {
     int[] disks() = 23;
     /** Swaps to disk [index]: opens the drive now and puts it in [emptyMs] later; false when it can't. */
     boolean swapDisk(int index, int emptyMs) = 24;
+    /** The reader may have got or lost a screen of its own: the player asks again (ICoreHost.readerOnPlayer). */
+    oneway void readerPlaceChanged() = 25;
 }

@@ -3,11 +3,16 @@ package app.genkan.core
 import android.app.Service
 import android.content.Intent
 import android.os.IBinder
+import android.os.ParcelFileDescriptor
 import app.genkan.audio.GameAudioRecorder
 import app.genkan.manual.PlayManual
 import app.genkan.ui.BottomBack
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import javax.inject.Inject
 
@@ -20,6 +25,22 @@ class CoreHostService : Service() {
     @Inject lateinit var manual: PlayManual
     @Inject lateinit var dualScreen: app.genkan.home.DualScreenState
     @Inject lateinit var popup: PlayerPopup
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    override fun onCreate() {
+        super.onCreate()
+        scope.launch {
+            ReaderPlace.changes(player.game, dualScreen.status).collect { runCatching { it.readerPlaceChanged() } }
+        }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private fun piped(script: String) = Piped.send(script.encodeToByteArray(), scope)
 
     private val binder = object : ICoreHost.Stub() {
         override fun attach(session: ICoreSession, romId: Long, coreId: String, look: String) {
@@ -59,14 +80,14 @@ class CoreHostService : Service() {
         override fun readerOnPlayer(): Boolean = ReaderPlace.onPlayer(dualScreen.status.value.mode)
 
         // Binder threads, not the main one: waiting for the dictionaries here holds nothing else up.
-        override fun popupLookup(text: String, offset: Int): String? = runBlocking { popup.lookUp(text, offset) }
+        override fun popupLookup(text: String, offset: Int, turn: Long): ParcelFileDescriptor? = runBlocking { popup.lookUp(text, offset, turn) }?.let(::piped)
 
-        override fun popupAction(kind: String, index: Int, arg: String): String? = runBlocking { popup.act(kind, index, arg) }
+        override fun popupAction(kind: String, index: Int, arg: String, entries: Long): ParcelFileDescriptor? = runBlocking { popup.act(kind, index, arg, entries) }?.let(::piped)
 
-        override fun popupMedia(path: String): ByteArray? = runBlocking { popup.media(path) }
+        override fun popupMedia(path: String): ParcelFileDescriptor? = runBlocking { popup.media(path) }?.let { Piped.send(it, scope) }
 
-        override fun popupClosed() {
-            popup.closed()
+        override fun popupClosed(turn: Long) {
+            popup.closed(turn)
         }
 
         // The bottom screen's viewers live on the main thread, as BottomBack wants.

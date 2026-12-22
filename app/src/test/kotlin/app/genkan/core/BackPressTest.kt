@@ -10,7 +10,7 @@ import org.junit.Test
 class BackPressTest {
     private var asked = 0
 
-    private fun press(closes: Boolean) = BackPress(closedPopup = { false }) { asked++; closes }
+    private fun press(closes: Boolean) = BackPress(closedPopup = { false }, closedOnBottom = { asked++; closes }, menuBack = { false })
 
     @Test
     fun `a first press that closed something takes its repeats and release, then lets go`() {
@@ -53,7 +53,7 @@ class BackPressTest {
     fun `with the popup open a Back closes it, neither quitting nor asking the launcher, and the next quits`() {
         var open = true
         var quits = 0
-        val back = BackPress(closedPopup = { open.also { open = false } }) { asked++; false }
+        val back = BackPress(closedPopup = { open.also { open = false } }, closedOnBottom = { asked++; false }, menuBack = { false })
         assertTrue(back.onKey(ACTION_DOWN, 0, fallback = false))
         assertTrue(back.onKey(ACTION_UP, 0, fallback = false))
         assertEquals(0, asked)
@@ -64,6 +64,18 @@ class BackPressTest {
         open = true
         back.onBack { quits++ }
         assertFalse(open)
+        assertEquals(0, quits)
+        back.onBack { quits++ }
+        assertEquals(1, quits)
+    }
+
+    @Test
+    fun `the gesture with the pause menu up goes back in it, and quits only without it`() {
+        var pages = 2
+        var quits = 0
+        val back = BackPress(closedPopup = { false }, closedOnBottom = { false }, menuBack = { (pages > 0).also { if (it) pages-- } })
+        repeat(2) { back.onBack { quits++ } }
+        assertEquals(0, pages)
         assertEquals(0, quits)
         back.onBack { quits++ }
         assertEquals(1, quits)

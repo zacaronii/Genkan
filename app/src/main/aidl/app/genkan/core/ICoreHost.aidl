@@ -2,6 +2,7 @@
 package app.genkan.core;
 
 import android.content.Intent;
+import android.os.ParcelFileDescriptor;
 import app.genkan.core.ICoreSession;
 
 interface ICoreHost {
@@ -33,13 +34,19 @@ interface ICoreHost {
     boolean readerOnPlayer() = 12;
     /**
      * Where the reader is over the game: looks the tapped text up from [offset] for the player's
-     * own popup; the popup page's script, or null when nothing was found (no popup).
+     * own popup; the popup page's script, or null when nothing was found (no popup), or lookup
+     * [turn] (PopupTurn) is no longer the last. Scripts and pictures come through a pipe (Piped):
+     * a call's own answer has 1 MB for all of them together.
      */
-    String popupLookup(String text, int offset) = 13;
-    /** What the popup page asked ("mine", "mark", "kanji", "word") of hit [index]; the script showing it, or null. */
-    String popupAction(String kind, int index, String arg) = 14;
+    ParcelFileDescriptor popupLookup(String text, int offset, long turn) = 13;
+    /**
+     * What the popup page asked ("mine", "mark", "kanji", "word") of hit [index] of the entries
+     * numbered [entries] (PopupShown), the ones it showed then; the script showing it, or null,
+     * also when the popup has others by now.
+     */
+    ParcelFileDescriptor popupAction(String kind, int index, String arg, long entries) = 14;
     /** A dictionary's picture for the popup page ("<dictionary>/<file>"), or null. */
-    byte[] popupMedia(String path) = 15;
-    /** The player's popup closed. */
-    oneway void popupClosed() = 16;
+    ParcelFileDescriptor popupMedia(String path) = 15;
+    /** The player's popup closed, [turn] being its last lookup: one after it stays. */
+    oneway void popupClosed(long turn) = 16;
 }

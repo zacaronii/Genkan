@@ -15,7 +15,10 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.webkit.WebViewAssetLoader
-import java.io.ByteArrayInputStream
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The dictionary popup over the game, in the player's own window where the reader has no screen of
@@ -30,6 +33,7 @@ import java.io.ByteArrayInputStream
 @SuppressLint("ViewConstructor")
 class PlayerPopupView(
     context: Context,
+    private val scope: CoroutineScope,
     private val host: () -> ICoreHost?,
     private val onTouched: () -> Unit,
     private val onClosed: () -> Unit,
@@ -48,6 +52,8 @@ class PlayerPopupView(
     private var loaded = false
     private var pending: String? = null
     private var touched = false
+    /** Counts the words shown: an answer to a press on one is not for the next, on the same page. */
+    @Volatile private var showings = 0
 
     /** The line the popup came from, while it shows. */
     var lineText: String? = null
@@ -68,6 +74,7 @@ class PlayerPopupView(
      */
     fun show(script: String, lineText: String, left: Float, top: Float, right: Float, bottom: Float) {
         this.lineText = lineText
+        showings++
         place(left, top, right, bottom)
         visibility = VISIBLE
         val view = page ?: makePage().also { page = it }
@@ -182,11 +189,28 @@ class PlayerPopupView(
         return super.dispatchTouchEvent(event)
     }
 
-    /** The page's calls, on a WebView thread: asked of the launcher there, shown on the UI thread. */
+    /** What the page asks, in order; a card, which takes seconds, apart, so the rest doesn't wait for it. */
+    private val asking = Dispatchers.IO.limitedParallelism(1)
+    private val mining = Dispatchers.IO.limitedParallelism(1)
+
+    /** The page's calls, on a WebView thread that must not wait: asked of the launcher apart, shown on the UI thread. */
     private inner class Bridge(private val view: WebView) {
+        /** The entries the page shows (PopupShown), as it said itself: in order with its presses. */
+        @Volatile private var entries = -1L
+
+        /** The page shows [entries] from here (PopupShown.script). */
+        @JavascriptInterface
+        fun showing(entries: String) {
+            this.entries = entries.toLong()
+        }
+
         private fun ask(kind: String, index: Int, arg: String) {
-            val script = runCatching { host()?.popupAction(kind, index, arg) }.getOrNull() ?: return
-            view.post { if (open) view.evaluateJavascript(script, null) }
+            val asked = entries
+            val showing = showings
+            scope.launch(if (kind == "mine") mining else asking) {
+                val script = runCatching { host()?.popupAction(kind, index, arg, asked)?.let(Piped::text) }.getOrNull() ?: return@launch
+                withContext(Dispatchers.Main) { if (open && view === page && showing == showings) view.evaluateJavascript(script, null) }
+            }
         }
 
         @JavascriptInterface
@@ -205,8 +229,8 @@ class PlayerPopupView(
     /** `/popup/media/<dictionary>/<path>`, from the launcher, on a WebView background thread. */
     private class MediaHandler(private val host: () -> ICoreHost?) : WebViewAssetLoader.PathHandler {
         override fun handle(path: String): WebResourceResponse? {
-            val bytes = runCatching { host()?.popupMedia(path) }.getOrNull() ?: return null
-            return WebResourceResponse(mimeOf(path), null, ByteArrayInputStream(bytes))
+            val picture = runCatching { host()?.popupMedia(path) }.getOrNull() ?: return null
+            return WebResourceResponse(mimeOf(path), null, Piped.stream(picture))
         }
 
         private fun mimeOf(file: String) = when (file.substringAfterLast('.').lowercase()) {

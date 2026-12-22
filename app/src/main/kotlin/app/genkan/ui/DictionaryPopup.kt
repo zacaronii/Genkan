@@ -11,14 +11,18 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
 import androidx.webkit.WebViewAssetLoader
 import app.genkan.dictionary.Dictionaries
 import kotlinx.coroutines.runBlocking
@@ -74,11 +78,20 @@ fun DictionaryPopup(content: PopupContent?, dictionaries: Dictionaries, actions:
     // Android may end the page's own process (memory runs short), which would take the app with it
     // unanswered: a new page is made instead, a few times at most, should it be the content's doing.
     var pages by remember { mutableIntStateOf(0) }
-    if (pages <= MAX_PAGES_AGAIN) key(pages) { PopupPage(content, dictionaries, actions, modifier, onGone = { pages++ }) }
+    if (pages <= MAX_PAGES_AGAIN) {
+        key(pages) { PopupPage(content, dictionaries, actions, modifier, onGone = { pages++ }) }
+    } else {
+        // Opened again, it starts afresh.
+        Box(modifier, contentAlignment = Alignment.Center) {
+            Text(POPUP_STOPPED, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
 /** How many times one popup's page is made again after its process ended. */
 private const val MAX_PAGES_AGAIN = 2
+
+private const val POPUP_STOPPED = "Lookup popup stopped; close and reopen"
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
