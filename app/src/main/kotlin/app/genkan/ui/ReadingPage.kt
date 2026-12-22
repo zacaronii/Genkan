@@ -13,7 +13,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.genkan.home.ScreenMode
 
 /**
  * Reading beside a game in an emulator app, on a device with one screen: Home brings Genkan up
@@ -22,11 +21,14 @@ import app.genkan.home.ScreenMode
 object ReadingPlace {
     /**
      * Whether coming back to Genkan keeps the open play in [emulatorPackage] going, on the Reading
-     * page, rather than ending it: on one screen ([mode]), in an emulator app (not the built-in
-     * player, [ownPackage], whose reader opens over the game).
+     * page, rather than ending it: on a device with [oneScreen] (its hardware, not whether the
+     * companion is placed), in an emulator app (not the built-in player, [ownPackage], whose reader
+     * opens over the game) that keeps running behind Genkan. A one-shot launch (RetroArch's, a
+     * file in extras) is finished by Android as Genkan comes up, writing its saves: its play ends.
      */
-    fun keepsPlay(mode: ScreenMode, emulatorPackage: String?, ownPackage: String): Boolean =
-        mode == ScreenMode.SINGLE && emulatorPackage != null && emulatorPackage != ownPackage
+    fun keepsPlay(oneScreen: Boolean, emulatorPackage: String?, ownPackage: String): Boolean =
+        oneScreen && emulatorPackage != null && emulatorPackage != ownPackage &&
+            app.genkan.launch.EmulatorCatalog.keepsRunning(emulatorPackage)
 
     /** Both ways off the page, always in sight: a game quit in the emulator still lands here. */
     val hints = listOf(ButtonHint(PadButton.A, "Back to game"), ButtonHint(PadButton.B, "End play"))

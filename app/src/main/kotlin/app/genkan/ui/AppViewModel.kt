@@ -13,7 +13,6 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -32,6 +31,7 @@ class AppViewModel @Inject constructor(
     private val sessionTracker: SessionTracker,
     private val viewSettings: LibraryViewSettings,
     private val dualScreen: DualScreenState,
+    readingKeeper: app.genkan.play.ReadingKeeper,
 ) : ViewModel() {
 
     private val settingsOpen = MutableStateFlow(false)
@@ -44,11 +44,10 @@ class AppViewModel @Inject constructor(
     /** The focused game's details, as a page over the library (a single screen's; Y opens it). */
     private val detailsOpen = MutableStateFlow(false)
 
-    /** A play in an emulator app kept going while its reading is on the page (a single screen's; ReadingPlace). */
-    private val _reading = MutableStateFlow<Reading?>(null)
-    val reading: StateFlow<Reading?> = _reading.asStateFlow()
+    /** A play in an emulator app kept going while its reading is on the page (a single screen's; ReadingKeeper). */
+    val reading: StateFlow<Reading?> = readingKeeper.reading
 
-    private val over = combine(detailsOpen, _reading) { details, reading -> details to (reading != null) }
+    private val over = combine(detailsOpen, readingKeeper.reading) { details, reading -> details to (reading != null) }
 
     val screen: StateFlow<Screen> = combine(session.state, settingsOpen, page, homeOffer, over) { state, settings, page, offer, (details, reading) ->
         when {
@@ -144,12 +143,4 @@ class AppViewModel @Inject constructor(
         detailsOpen.value = false
     }
 
-    /** Back in Genkan with [reading]'s play kept going: its Reading page. */
-    fun openReading(reading: Reading) {
-        _reading.value = reading
-    }
-
-    fun closeReading() {
-        _reading.value = null
-    }
 }

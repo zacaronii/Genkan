@@ -34,7 +34,7 @@ class SessionTracker @Inject constructor(
     @ApplicationContext private val context: Context,
     private val dao: PlaySessionDao,
     private val session: RomMSession,
-) {
+) : OpenPlays {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val uploadLock = Mutex()
 
@@ -52,14 +52,25 @@ class SessionTracker @Inject constructor(
     }
 
     /** The play still open, if any: a test play opens none. */
-    suspend fun openPlay(): PlaySessionEntity? = dao.open()
+    override suspend fun openPlay(): PlaySessionEntity? = dao.open()
 
-    /** Closes the running session, if any, and starts its upload. True when one was closed. */
-    suspend fun onLauncherResumed(): Boolean {
-        val closed = endOpenSession()
+    override suspend fun staleEnd(open: PlaySessionEntity): Long? {
+        val now = System.currentTimeMillis()
+        val bootAt = now - android.os.SystemClock.elapsedRealtime()
+        // Without usage access there are no events, and nothing to say when the game was last in front.
+        val lastSeen = usageEvents(open.startedAt - LOOK_BACK_MS, now)
+            ?.let { PlayTime.measure(open.startedAt, now, open.emulatorPackage, it).endedAt }
+        return PlayKeep.staleEnd(open.startedAt, now, bootAt, lastSeen)
+    }
+
+    override suspend fun endOpen(endBy: Long?): Boolean {
+        val closed = endOpenSession(endBy ?: System.currentTimeMillis())
         if (closed) scope.launch { upload() }
         return closed
     }
+
+    /** Closes the running session, if any, and starts its upload. True when one was closed. */
+    suspend fun onLauncherResumed(): Boolean = endOpen(null)
 
     fun hasUsageAccess(): Boolean {
         val appOps = context.getSystemService(AppOpsManager::class.java)
@@ -78,9 +89,9 @@ class SessionTracker @Inject constructor(
     /** The game of each session too short to be a play. */
     val dropped: SharedFlow<Long> = _dropped.asSharedFlow()
 
-    private suspend fun endOpenSession(): Boolean {
+    /** Closes the open session as of [now] (a reboot's time, for one the reboot ended). */
+    private suspend fun endOpenSession(now: Long = System.currentTimeMillis()): Boolean {
         val open = dao.open() ?: return false
-        val now = System.currentTimeMillis()
         // The game is often in front before the session opens: look back for its RESUMED. The
         // built-in player shares Genkan's package, so only its own activity is the game.
         val classes = if (open.emulatorPackage == context.packageName) setOf(CoreActivity::class.java.name) else null

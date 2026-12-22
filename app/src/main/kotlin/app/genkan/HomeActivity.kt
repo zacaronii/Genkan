@@ -29,7 +29,6 @@ import app.genkan.home.DualScreenState
 import app.genkan.download.DownloadQueue
 import android.view.Display
 import app.genkan.hardware.FocusDirectorActivity
-import app.genkan.play.SessionTracker
 import app.genkan.home.HomeAppComponent
 import app.genkan.home.SecondaryHomeComponent
 import androidx.compose.runtime.getValue
@@ -88,12 +87,11 @@ private val FORMS = setOf(Screen.LOGIN, Screen.ANKI, Screen.READING_LOG, Screen.
 class HomeActivity : ComponentActivity() {
 
     @Inject lateinit var dualScreen: DualScreenState
-    @Inject lateinit var sessionTracker: SessionTracker
     @Inject lateinit var launcher: LauncherPresence
     @Inject lateinit var sampleInbox: SampleInbox
     @Inject lateinit var downloadQueue: DownloadQueue
     @Inject lateinit var feedback: app.genkan.feedback.UiFeedback
-    @Inject lateinit var nowPlaying: app.genkan.reader.NowPlaying
+    @Inject lateinit var readingKeeper: app.genkan.play.ReadingKeeper
 
     private val viewModel: SetupViewModel by viewModels()
     private val appViewModel: AppViewModel by viewModels()
@@ -205,7 +203,9 @@ class HomeActivity : ComponentActivity() {
                         val reading by appViewModel.reading.collectAsStateWithLifecycle()
                         val status by dualScreen.status.collectAsStateWithLifecycle()
                         // A second screen came: the reader is the bottom screen's, and the play ends as there.
-                        LaunchedEffect(status.mode) { if (status.mode != app.genkan.home.ScreenMode.SINGLE) endPlay() }
+                        LaunchedEffect(status.secondScreenPresent) {
+                            if (readingKeeper.onScreens(oneScreen = !status.secondScreenPresent)) reclaimFocusAfterGame()
+                        }
                         reading?.let {
                             app.genkan.ui.ReadingPage(it) {
                                 app.genkan.ui.ReaderScreen(
@@ -271,13 +271,10 @@ class HomeActivity : ComponentActivity() {
         viewModel.refresh()
         startCompanionIfMissing()
         lifecycleScope.launch {
-            // On one screen, a game in an emulator app goes on while its reading is read here.
-            val open = sessionTracker.openPlay()
-            if (open != null && app.genkan.ui.ReadingPlace.keepsPlay(dualScreen.status.value.mode, open.emulatorPackage, packageName)) {
-                appViewModel.openReading(readingOf(open))
-                return@launch
-            }
-            if (sessionTracker.onLauncherResumed()) reclaimFocusAfterGame()
+            // On one screen (the hardware's), a game in an emulator app goes on while its reading is
+            // read here; any other play ends, as it always has.
+            val oneScreen = !dualScreen.status.value.secondScreenPresent
+            if (readingKeeper.onResume(oneScreen) == app.genkan.play.ReadingKeeper.Resumed.ENDED) reclaimFocusAfterGame()
         }
         // Back from a game: memory samples it saved go to the Yomikata inbox, if one is set.
         lifecycleScope.launch { sampleInbox.send() }
@@ -306,21 +303,9 @@ class HomeActivity : ComponentActivity() {
      * the window settles. The wait also keeps the FocusDirector window clear of the emulator's
      * removal (the Thor's 400 ms add/remove crash, T5).
      */
-    /** What the Reading page says is playing: the game's title, and the emulator's name as the system shows it. */
-    private fun readingOf(open: app.genkan.play.PlaySessionEntity): app.genkan.ui.Reading {
-        val playing = nowPlaying.game.value
-        val title = playing.title.takeIf { playing.key == "game:${open.romId}" } ?: "the game"
-        val emulator = runCatching {
-            packageManager.getApplicationLabel(packageManager.getApplicationInfo(open.emulatorPackage, 0)).toString()
-        }.getOrDefault(open.emulatorPackage)
-        return app.genkan.ui.Reading(open.romId, open.emulatorPackage, title, emulator)
-    }
-
     /** The Reading page's B: the play ends as a return to Genkan ends it elsewhere (upload, save sync), and the library shows. */
     private fun endPlay() {
-        if (appViewModel.reading.value == null) return
-        appViewModel.closeReading()
-        lifecycleScope.launch { if (sessionTracker.onLauncherResumed()) reclaimFocusAfterGame() }
+        lifecycleScope.launch { if (readingKeeper.endPlay()) reclaimFocusAfterGame() }
     }
 
     /** The Reading page's A: the emulator back as it was; one that's gone ends the play, saying so. */

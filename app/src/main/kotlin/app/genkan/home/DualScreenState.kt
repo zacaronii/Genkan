@@ -32,6 +32,12 @@ data class DualScreenStatus(
      * display (T2). Cleared only by [DualScreenReducer.reprobe].
      */
     val secondaryUsable: Boolean = true,
+    /**
+     * The device has a second real screen, on or off, whatever [mode] says: [mode] is DUAL only
+     * once the companion is placed, which a restart, a sleeping lower screen or an emulator that
+     * took it holds back.
+     */
+    val secondScreenPresent: Boolean = false,
 )
 
 /** Pure state transitions, kept apart from Android so they can be unit tested. */
@@ -78,6 +84,7 @@ object DualScreenReducer {
         homeAliasEnabled: Boolean,
         companionEnabled: Boolean,
         secondaryDisplayId: Int?,
+        secondScreenPresent: Boolean = secondaryDisplayId != null,
     ): DualScreenStatus {
         val lowerStillThere = status.lowerDisplayId != null && status.lowerDisplayId == secondaryDisplayId
         return status.copy(
@@ -85,6 +92,7 @@ object DualScreenReducer {
             homeAliasEnabled = homeAliasEnabled,
             companionEnabled = companionEnabled,
             secondaryDisplayId = secondaryDisplayId,
+            secondScreenPresent = secondScreenPresent || secondaryDisplayId != null,
             mode = if (lowerStillThere) ScreenMode.DUAL else ScreenMode.SINGLE,
             lowerDisplayId = status.lowerDisplayId.takeIf { lowerStillThere },
         )
@@ -110,6 +118,7 @@ class DualScreenState @Inject constructor(
             homeAliasEnabled = HomeAppComponent.isEnabled(context),
             companionEnabled = SecondaryHomeComponent.isEnabled(context),
             secondaryDisplayId = displays.secondaryDisplayId(),
+            secondScreenPresent = displays.hasSecondScreen(),
         )
     }
 
