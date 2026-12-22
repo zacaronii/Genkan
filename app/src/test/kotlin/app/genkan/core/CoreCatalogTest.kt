@@ -254,6 +254,36 @@ class CoreCatalogTest {
     }
 
     @Test
+    fun `on one screen a DS or 3DS is drawn whole, upper screen over lower, and other cores are as they were`() {
+        val azahar = CoreCatalog.cores.single { it.id == "azahar_libretro" }.onOneScreen()
+        assertFalse(azahar.splitScreens)
+        assertFalse(azahar.lowerOnTop)
+        assertEquals(0f, azahar.lowerCrop)
+        // Unswapped: the upper screen first, as the console has it; the rest of its options kept.
+        assertEquals("Top", azahar.variables["citra_swap_screen"])
+        assertEquals("default", azahar.variables["citra_layout_option"])
+        assertEquals("c_stick", azahar.variables["citra_analog_function"])
+        val ds = CoreCatalog.cores.single { it.platforms.contains("nds") }
+        val dsAlone = ds.onOneScreen()
+        assertFalse(dsAlone.splitScreens)
+        // Its frame is upper over lower already.
+        assertEquals(ds.variables, dsAlone.variables)
+        assertEquals("top-bottom", dsAlone.variables["melonds_screen_layout1"])
+        // A core with one screen doesn't change.
+        CoreCatalog.cores.filter { !it.splitScreens }.forEach { assertSame(it, it.onOneScreen()) }
+    }
+
+    @Test
+    fun `on a DS drawn whole a lookup tap counts only on its upper screen`() {
+        // The picture from 10% to 90% of the view's height: its middle, 50%, is where the lower screen starts.
+        val bounds = floatArrayOf(0.3f, 0.1f, 0.7f, 0.9f)
+        assertTrue(OneScreen.onUpper(0.2f, bounds))
+        assertTrue(OneScreen.onUpper(0.49f, bounds))
+        assertFalse(OneScreen.onUpper(0.51f, bounds))
+        assertFalse(OneScreen.onUpper(0.85f, bounds))
+    }
+
+    @Test
     fun `a touch on the 3DS's lower screen lands on it in the frame, bars left out`() {
         assertEquals(0.1f, LowerTouch.frameX(0f, 0.1f), 0.0001f)
         assertEquals(0.5f, LowerTouch.frameX(0.5f, 0.1f), 0.0001f)

@@ -132,3 +132,9 @@ object LowerTouch {
     /** A touch [x] across the shown screen (0 to 1) as a share of the frame's width, with [crop] left out each side. */
     fun frameX(x: Float, crop: Float): Float = crop + x.coerceIn(0f, 1f) * (1f - 2f * crop)
 }
+
+/** A DS's two screens drawn whole on one display, upper over lower (CoreDef.onOneScreen). */
+object OneScreen {
+    /** Whether [y] (a fraction of the view's height) is on the upper screen of the picture in [bounds] (left, top, right, bottom). */
+    fun onUpper(y: Float, bounds: FloatArray): Boolean = y < (bounds[1] + bounds[3]) / 2f
+}

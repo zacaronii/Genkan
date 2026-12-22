@@ -66,6 +66,11 @@ data class CoreDef(
     val lowerOnTop: Boolean = false,
     /** How much of the lower screen's half is bars on each side, as a share of its width (a 3DS's 320 of 400). */
     val lowerCrop: Float = 0f,
+    /**
+     * Options that differ when there's no second display and the stacked frame is drawn whole
+     * ([onOneScreen]): a 3DS's screens unswapped, the upper one over the lower.
+     */
+    val oneScreenVariables: Map<String, String> = emptyMap(),
     /** The file types the core plays, lower case, without the dot: the core's own list. */
     val extensions: Set<String> = emptySet(),
     /** The system keeps its words big-endian (a GameCube): its pointers and UTF-16 text. */
@@ -152,6 +157,15 @@ data class CoreDef(
         pins: Map<String, String>,
         test: Boolean,
     ): Map<String, String> = variables + controller + tuning + drawsWith + pins + (if (test) testVariables else emptyMap())
+
+    /**
+     * The core on a device with one screen: a stacked frame isn't split for a second display but
+     * drawn whole, upper screen over lower, where a touch on the lower one is the core's pointer.
+     * A core with one screen is as it was.
+     */
+    fun onOneScreen(): CoreDef =
+        if (!splitScreens) this
+        else copy(splitScreens = false, lowerOnTop = false, lowerCrop = 0f, variables = variables + oneScreenVariables)
 
     /** Whether a file named [name] is one the core plays. */
     fun takes(name: String): Boolean = name.substringAfterLast('.', "").lowercase() in extensions
@@ -434,6 +448,8 @@ object CoreCatalog {
             ),
             splitScreens = true,
             lowerOnTop = true,
+            // On one screen the frame is drawn whole: the upper screen first, as the console has it.
+            oneScreenVariables = mapOf("citra_swap_screen" to "Top"),
             // The lower screen is 320 wide, centred in the 400 of the upper one.
             lowerCrop = 40f / 400f,
             // Its sound comes in lumps too big for the low-latency buffer: in two minutes of a

@@ -54,6 +54,8 @@ class CoreActivity : ComponentActivity() {
 
     private lateinit var retroView: GLRetroView
     private lateinit var core: CoreDef
+    /** A DS's (or 3DS's) two screens drawn whole here, there being no second display (CoreDef.onOneScreen). */
+    private var screensWhole = false
     private lateinit var saveFile: File
     /** The core's own saves folder: the owner's, or a test play's scratch one. */
     private lateinit var savesFolder: File
@@ -263,7 +265,10 @@ class CoreActivity : ComponentActivity() {
         val platform = intent.getStringExtra(EXTRA_PLATFORM).orEmpty()
         stickCycles = BottomCycle.takesStickClicks(platform)
         // The core the launcher chose (a debug build may try another for the console), else the console's.
-        val def = CoreCatalog.byId(intent.getStringExtra(EXTRA_CORE))?.takeIf { platform in it.platforms } ?: CoreCatalog.forPlatform(platform)
+        val chosen = CoreCatalog.byId(intent.getStringExtra(EXTRA_CORE))?.takeIf { platform in it.platforms } ?: CoreCatalog.forPlatform(platform)
+        // A DS's (or 3DS's) two screens: split over two displays where there are two, else drawn whole here.
+        val def = chosen?.let { if (it.splitScreens && LowerScreen.displayFor(this) == null) it.onOneScreen() else it }
+        screensWhole = chosen?.splitScreens == true && def?.splitScreens == false
         if (rom == null || !rom.isFile || def == null) {
             Log.w(TAG, "Nothing to play: $rom on $platform")
             finish()
@@ -463,7 +468,10 @@ class CoreActivity : ComponentActivity() {
         })
         lifecycle.addObserver(retroView)
         // OCR reads the view's own frame (see frame()), so its fractions are the view's.
-        if (!def.splitScreens) overlay = OverlayView(this) { hit -> tapped(hit) }
+        if (!def.splitScreens) overlay = OverlayView(this) { hit -> tapped(hit) }.apply {
+            // A DS drawn whole (one screen): its lower screen takes touches for the game, lookups only above it.
+            if (screensWhole) takesTap = { _, y -> GenkanTap.pictureBounds()?.let { OneScreen.onUpper(y, it) } ?: true }
+        }
         root.addView(retroView, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         if (testSaves) root.addView(testSaveMark(), FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.TOP or android.view.Gravity.START))
         overlay?.let { root.addView(it, 1, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) }
