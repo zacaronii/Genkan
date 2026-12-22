@@ -2854,10 +2854,15 @@ class SaveSyncTest {
         File(context.filesDir, SyncLedger.FILE).apply { writeText(org.json.JSONObject(readText()).also { it.getJSONObject("conflicts").put("8", 3_000) }.toString()) }
         val sync = sync()
         sync.start()
-        withTimeout(5_000) { while (sync.counts.value.conflicts != 1) delay(10) }
+        // The ledger is written after the count changes: wait for what it holds, not the count.
+        fun kept() = runCatching {
+            org.json.JSONObject(File(context.filesDir, SyncLedger.FILE).readText()).getJSONObject("conflicts").keys().asSequence().toSet()
+        }.getOrNull()
+        val expected = setOf("8", "8|${srm.path}")
+        withTimeout(5_000) { while (sync.counts.value.conflicts != 1 || kept() != expected) delay(10) }
         assertNull(sync.conflictAt(7))
         assertNull(sync.status.value[7])
-        assertEquals(setOf("8", "8|${srm.path}"), org.json.JSONObject(File(context.filesDir, SyncLedger.FILE).readText()).getJSONObject("conflicts").keys().asSequence().toSet())
+        assertEquals(expected, kept())
     }
 
     @Test
