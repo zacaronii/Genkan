@@ -155,8 +155,8 @@ class CoreActivity : ComponentActivity() {
         override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: Bundle) = Unit
         override fun onActivityDestroyed(activity: android.app.Activity) = Unit
     }
-    /** Whether a Back closes something on the bottom screen first ([closedOnBottom]). */
-    private val backPress = BackPress(::closedOnBottom)
+    /** What a Back closes before it quits: the popup over the game, or something on the bottom screen ([closedOnBottom]). */
+    private val backPress = BackPress(closedPopup = { menuView == null && popup?.back() == true }, closedOnBottom = ::closedOnBottom)
     /** Whether the stick clicks step the bottom screen: on consoles whose own pad has none. */
     private var stickCycles = false
     private var lowerScreen: LowerScreen? = null
@@ -464,7 +464,7 @@ class CoreActivity : ComponentActivity() {
             if (def.splitScreens) setOnTouchListener(ignoreTouches)
         }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() = quit()
+            override fun handleOnBackPressed() = backPress.onBack(::quit)
         })
         lifecycle.addObserver(retroView)
         // OCR reads the view's own frame (see frame()), so its fractions are the view's.
@@ -2283,19 +2283,26 @@ enum class BottomCycle {
 }
 
 /**
- * What the player does with a system Back: the first press asks [closedOnBottom] (the launcher
- * closes what is open on the bottom screen); when it closed something, that press's repeats and
+ * What the player does with a system Back: the first press closes the popup over the game
+ * ([closedPopup]), else asks [closedOnBottom] (the launcher closes what is open on the bottom
+ * screen); when either closed something, that press's repeats and
  * release are taken too, so the same press doesn't also quit. A held press's repeats and the Back
- * the system makes from an unhandled pad button (fallback) never ask.
+ * the system makes from an unhandled pad button (fallback) never ask. A Back with no key of its own
+ * (the gesture) comes to [onBack].
  */
-internal class BackPress(private val closedOnBottom: () -> Boolean) {
+internal class BackPress(private val closedPopup: () -> Boolean, private val closedOnBottom: () -> Boolean) {
     private var taken = false
+
+    /** A Back that no key brought, or that [onKey] passed on: the popup closes, else the game does. */
+    fun onBack(quit: () -> Unit) {
+        if (!closedPopup()) quit()
+    }
 
     /** Whether the Back event ([action], [repeatCount], [fallback]) is taken here; false passes it on (and Back quits). */
     fun onKey(action: Int, repeatCount: Int, fallback: Boolean): Boolean {
         if (fallback) return false
         if (action == KeyEvent.ACTION_DOWN && repeatCount == 0) {
-            taken = closedOnBottom()
+            taken = closedPopup() || closedOnBottom()
             return taken
         }
         if (action == KeyEvent.ACTION_UP && taken) {

@@ -87,6 +87,9 @@ class PlayerPopupView(
         onClosed()
     }
 
+    /** A Back: closes the popup and takes it, when it shows. */
+    fun back(): Boolean = open.also { close() }
+
     /** Makes the page ahead of the first word, so that lookup doesn't wait for WebView to start. */
     fun warm() {
         if (page == null) page = makePage()

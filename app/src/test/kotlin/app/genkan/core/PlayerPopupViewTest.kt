@@ -61,4 +61,14 @@ class PlayerPopupViewTest {
         assertEquals(0, closed)
         assertEquals(0, card.childCount)
     }
+
+    @Test
+    fun `a Back is the popup's only while it shows`() {
+        assertFalse(popup.back())
+        show()
+        assertTrue(popup.back())
+        assertFalse(popup.open)
+        assertEquals(1, closed)
+        assertFalse(popup.back())
+    }
 }
