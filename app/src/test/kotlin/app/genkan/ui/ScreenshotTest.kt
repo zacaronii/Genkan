@@ -1268,6 +1268,25 @@ class ScreenshotTest {
         SetupContent(FakeData.settings, SettingsGroups.DEFAULT, SettingsFocus(pane = SettingsPane.ROWS, group = 2, row = 0, help = true), onSelectGroup = {}, onRow = { _, _, _ -> })
     }
 
+    /** The built-in player's help on one screen: the tap layer and the Lines button, no bottom screen. */
+    @Test
+    @Config(qualifiers = NOVA_SCREEN)
+    fun novaSettingsHelpOneScreen() = shoot("nova_settings_help_one_screen", NOVA_PIXELS) {
+        val group = SettingsGroups.DEFAULT.indexOfFirst { g -> g.rows.any { it is SettingsRow.Switch && it.key == SwitchKey.BUILT_IN_PLAYER } }
+        val row = SettingsGroups.DEFAULT[group].rows.indexOfFirst { it is SettingsRow.Switch && it.key == SwitchKey.BUILT_IN_PLAYER }
+        SetupContent(oneScreenSettings(), SettingsGroups.DEFAULT, SettingsFocus(pane = SettingsPane.ROWS, group = group, row = row, help = true), onSelectGroup = {}, onRow = { _, _, _ -> })
+    }
+
+    /** Controls on one screen: the pause menu over the game, and no DS stick click. */
+    @Test
+    @Config(qualifiers = NOVA_SCREEN)
+    fun novaSettingsControlsOneScreen() = shoot("nova_settings_controls_one_screen", NOVA_PIXELS) {
+        val group = SettingsGroups.DEFAULT.indexOfFirst { it.title == "Controls" }
+        SetupContent(oneScreenSettings(), SettingsGroups.DEFAULT, SettingsFocus(pane = SettingsPane.GROUPS, group = group), onSelectGroup = {}, onRow = { _, _, _ -> })
+    }
+
+    private fun oneScreenSettings() = FakeData.settings.copy(status = DualScreenStatus(mode = ScreenMode.SINGLE, isDefaultHome = true))
+
     @Test
     @Config(qualifiers = NOVA_SCREEN)
     fun novaConsolePage() = shoot("nova_console_ps2", NOVA_PIXELS) {

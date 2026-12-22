@@ -195,7 +195,8 @@ fun SetupContent(
         // Keyed on the group so each one opens scrolled to its top.
         // A row's help, while it's open (Y), in the place of the rows.
         val helpRow = group.rows.getOrNull(focus.row)?.takeIf { focus.help }
-        val help = helpRow?.let(SettingsHelp::of)
+        val oneScreen = state.status.mode == app.genkan.home.ScreenMode.SINGLE
+        val help = helpRow?.let { SettingsHelp.of(it, oneScreen) }
         if (helpRow != null && help != null) {
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(group.title, style = MaterialTheme.typography.headlineMedium, color = colors.onBackground)
@@ -213,7 +214,7 @@ fun SetupContent(
                     if (info == SettingsInfo.STATUS) {
                         StatusCard(statusLines(state))
                     } else if (info == SettingsInfo.SHORTCUTS) {
-                        ShortcutsTable(SettingsHelp.SHORTCUTS)
+                        ShortcutsTable(SettingsHelp.shortcuts(oneScreen))
                     } else {
                         Text(infoLine(info, state), style = MaterialTheme.typography.bodyLarge, color = colors.onBackground)
                     }

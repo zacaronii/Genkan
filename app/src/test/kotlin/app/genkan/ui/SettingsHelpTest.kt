@@ -35,6 +35,32 @@ class SettingsHelpTest {
         assertTrue("Select + Start" in keys && "Select + R1" in keys && "Select + left" in keys)
     }
 
+    @Test
+    fun `on one screen no help or shortcut speaks of a second screen`() {
+        val twoScreenWords = listOf("bottom screen", "bottom display", "reader on the bottom", "second screen", "companion", "lower screen", "top screen")
+        val texts = rows.mapNotNull { SettingsHelp.of(it, oneScreen = true) } +
+            SettingsHelp.shortcuts(oneScreen = true).map { it.second }
+        texts.forEach { text -> twoScreenWords.forEach { word -> assertFalse("\"$word\" in: $text", text.contains(word, ignoreCase = true)) } }
+    }
+
+    @Test
+    fun `on one screen the pause menu is over the game and the DS stick click is gone`() {
+        val shortcuts = SettingsHelp.shortcuts(oneScreen = true)
+        assertEquals(PadChords.DEFAULTS.size, shortcuts.size)
+        assertTrue(shortcuts.none { it.first == "Stick click" })
+        assertTrue("Pause menu, over the game" in shortcuts.map { it.second })
+    }
+
+    @Test
+    fun `with two screens the help and shortcuts read as they always have`() {
+        val switches = rows.filterIsInstance<SettingsRow.Switch>().associateBy { it.key }
+        assertTrue(SettingsHelp.of(switches.getValue(SwitchKey.BUILT_IN_PLAYER))!!.startsWith("Games of the consoles listed under Consoles run inside Genkan, on the top screen, with the reader on the bottom one."))
+        assertTrue(SettingsHelp.of(switches.getValue(SwitchKey.HOME))!!.startsWith("Genkan answers the Home button, with the companion on the second screen."))
+        assertEquals(SettingsHelp.SHORTCUTS, SettingsHelp.shortcuts(oneScreen = false))
+        assertTrue("Pause menu, on the bottom screen" in SettingsHelp.SHORTCUTS.map { it.second })
+        rows.forEach { assertEquals(SettingsHelp.of(it), SettingsHelp.of(it, oneScreen = false)) }
+    }
+
     private fun focusOn(action: SetupAction): SettingsFocus {
         val group = groups.indexOfFirst { g -> g.rows.any { action in it.actions } }
         return SettingsFocus(pane = SettingsPane.ROWS, group = group, row = groups[group].rows.indexOfFirst { action in it.actions })
