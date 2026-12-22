@@ -104,13 +104,13 @@ class OverlayView(context: Context, private val onTap: (ScreenText.Hit) -> Unit)
         }
     }
 
-    @SuppressLint("ClickableViewAccessibility")
     /**
      * Whether a tap at this point (fractions of the view) may be a lookup: everywhere, but on a
      * DS drawn whole on one screen only its upper screen, the lower one's touches being the game's.
      */
     var takesTap: (x: Float, y: Float) -> Boolean = { _, _ -> true }
 
+    @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (width == 0 || height == 0) return false
         when (event.actionMasked) {

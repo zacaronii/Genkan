@@ -4,9 +4,11 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.util.Log
 import android.view.MotionEvent
 import android.view.View
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -104,6 +106,17 @@ class PlayerPopupView(
         loaded = false
     }
 
+    /**
+     * Android ended the page's own process (memory ran short), or it crashed: without an answer the
+     * game would go with it. The page is let go and the popup closes; the next word makes a new one.
+     */
+    private fun pageGone(view: WebView, crashed: Boolean) {
+        Log.w(TAG, "The popup's page is gone (${if (crashed) "crashed" else "ended by Android"})")
+        if (view !== page) return
+        destroy()
+        close()
+    }
+
     private fun place(left: Float, top: Float, right: Float, bottom: Float) {
         val w = width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
         val h = height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
@@ -137,6 +150,11 @@ class PlayerPopupView(
                 override fun onPageFinished(view: WebView, url: String) {
                     loaded = true
                     pending?.let { view.evaluateJavascript(it, null) }
+                }
+
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    pageGone(view, detail.didCrash())
+                    return true
                 }
             }
             loadUrl("https://${WebViewAssetLoader.DEFAULT_DOMAIN}/popup/popup.html")
@@ -197,6 +215,10 @@ class PlayerPopupView(
             "avif" -> "image/avif"
             else -> "application/octet-stream"
         }
+    }
+
+    private companion object {
+        const val TAG = "PlayerPopup"
     }
 }
 

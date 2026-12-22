@@ -2,14 +2,20 @@ package app.genkan.ui
 
 import android.annotation.SuppressLint
 import android.graphics.Color
+import android.util.Log
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -63,9 +69,20 @@ interface PopupActions {
  * HTML-shaped structured content with their own CSS and images. Pages and images come from
  * inside the app through [WebViewAssetLoader]; nothing is fetched from the network.
  */
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun DictionaryPopup(content: PopupContent?, dictionaries: Dictionaries, actions: PopupActions, modifier: Modifier = Modifier) {
+    // Android may end the page's own process (memory runs short), which would take the app with it
+    // unanswered: a new page is made instead, a few times at most, should it be the content's doing.
+    var pages by remember { mutableIntStateOf(0) }
+    if (pages <= MAX_PAGES_AGAIN) key(pages) { PopupPage(content, dictionaries, actions, modifier, onGone = { pages++ }) }
+}
+
+/** How many times one popup's page is made again after its process ended. */
+private const val MAX_PAGES_AGAIN = 2
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun PopupPage(content: PopupContent?, dictionaries: Dictionaries, actions: PopupActions, modifier: Modifier, onGone: () -> Unit) {
     val context = LocalContext.current
     val state = remember { PopupState() }
     val webView = remember {
@@ -91,6 +108,12 @@ fun DictionaryPopup(content: PopupContent?, dictionaries: Dictionaries, actions:
                 override fun onPageFinished(view: WebView, url: String) {
                     state.loaded = true
                     state.pending?.let { view.evaluateJavascript(it.script(), null) }
+                }
+
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    Log.w("DictionaryPopup", "The popup's page is gone (${if (detail.didCrash()) "crashed" else "ended by Android"})")
+                    onGone()
+                    return true
                 }
             }
             loadUrl("https://${WebViewAssetLoader.DEFAULT_DOMAIN}/popup/popup.html")

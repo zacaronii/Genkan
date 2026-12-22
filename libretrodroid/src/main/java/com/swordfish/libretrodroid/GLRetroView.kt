@@ -148,17 +148,14 @@ class GLRetroView(
         queueEvent { LibretroDroid.onMotionEvent(port, source, xAxis, yAxis) }
     }
 
+    private val touchFinger = TouchFinger()
+
     override fun onTouchEvent(event: MotionEvent?): Boolean {
-        val position = when (event?.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                normalizeTouchCoordinates(event.x, event.y)
-            }
-
-            MotionEvent.ACTION_UP -> {
-                TOUCH_EVENT_OUTSIDE
-            }
-
-            else -> null
+        // Genkan: one finger is the core's pointer, until it lifts or Android cancels the touch.
+        val position = when (val touch = event?.let(touchFinger::next)) {
+            is TouchFinger.Touch.At -> normalizeTouchCoordinates(touch.x, touch.y)
+            TouchFinger.Touch.Lifted -> TOUCH_EVENT_OUTSIDE
+            null -> null
         }
 
         if (position != null) {
