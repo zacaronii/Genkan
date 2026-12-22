@@ -58,10 +58,23 @@ data class Reading(val romId: Long, val emulatorPackage: String, val title: Stri
 
 /** The Reading page: what's playing, the reader ([reader]) and the two ways off. */
 @Composable
-fun ReadingPage(reading: Reading, reader: @Composable () -> Unit) {
+fun ReadingPage(reading: Reading, reader: @Composable () -> Unit) =
+    ReaderPage("Playing ${reading.title} in ${reading.emulator}", ReadingPlace.hints, reader)
+
+/** A game's lines from the library, on one screen, where the reader has no screen of its own. */
+object LinesPlace {
+    /** The page's one way off: back to where it was opened from (the library, or the game's details). */
+    val hints = listOf(ButtonHint(PadButton.B, "Back"))
+
+    fun header(title: String) = "Lines: $title"
+}
+
+/** The reader as a page of its own: [header] above it, [hints] below. */
+@Composable
+fun ReaderPage(header: String, hints: List<ButtonHint>, reader: @Composable () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Text(
-            "Playing ${reading.title} in ${reading.emulator}",
+            header,
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -69,6 +82,6 @@ fun ReadingPage(reading: Reading, reader: @Composable () -> Unit) {
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
         Box(Modifier.weight(1f).fillMaxWidth()) { reader() }
-        HintRow(ReadingPlace.hints, Modifier.align(Alignment.End).padding(horizontal = 16.dp, vertical = 8.dp))
+        HintRow(hints, Modifier.align(Alignment.End).padding(horizontal = 16.dp, vertical = 8.dp))
     }
 }

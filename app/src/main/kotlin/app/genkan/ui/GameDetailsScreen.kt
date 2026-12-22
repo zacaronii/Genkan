@@ -231,7 +231,7 @@ fun GameDetailsContent(
                 Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                ArtAndActions(current, notice, manualFetch, onPlay, onOpenManual, onDelete, onToggleFavourite, onLook, onResetTuning, onResolveSave, achievements, onAchievements, onSettings, actionsScroll, Modifier.width(176.dp).fillMaxHeight(), padFocus)
+                ArtAndActions(current, notice, manualFetch, onPlay, onOpenManual, onDelete, onToggleFavourite, onLook, onResetTuning, onResolveSave, achievements, onAchievements, onSettings, actionsScroll, Modifier.width(176.dp).fillMaxHeight(), padFocus, onLines = onShowReader.takeIf { !chips })
                 Facts(current, factsScroll, onScreenshot = { viewing = it }, Modifier.weight(1f).fillMaxHeight())
             }
         }
@@ -287,6 +287,8 @@ private fun ArtAndActions(
     scroll: ScrollState,
     modifier: Modifier,
     padFocus: Boolean = false,
+    /** The game's lines in the reader, as a page of their own (one screen's: chips have the Backlog elsewhere); null: no button. */
+    onLines: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val game = details.focus.game
@@ -367,6 +369,7 @@ private fun ArtAndActions(
                     null -> DetailsButton("Open manual", ButtonStyle.PLAIN, onOpenManual)
                 }
             }
+            onLines?.let { DetailsButton("Lines", ButtonStyle.PLAIN, it) }
             if (Favourites.canMark(game)) {
                 DetailsButton(if (details.favourite) "Remove from favourites" else "Add to favourites", ButtonStyle.PLAIN, onToggleFavourite)
             }

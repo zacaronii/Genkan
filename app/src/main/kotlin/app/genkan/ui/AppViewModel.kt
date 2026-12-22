@@ -21,7 +21,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-enum class Screen { LOADING, LOGIN, HOME_OFFER, LIBRARY, SETTINGS, DICTIONARIES, ANKI, READING_LOG, RETROACHIEVEMENTS, YOMIKATA, YOMIKATA_SERVERS, ANKI_SERVER, WORDS, CONSOLE, HEADPHONES, NOTICE, TUNING_STEPS, DETAILS, READING }
+enum class Screen { LOADING, LOGIN, HOME_OFFER, LIBRARY, SETTINGS, DICTIONARIES, ANKI, READING_LOG, RETROACHIEVEMENTS, YOMIKATA, YOMIKATA_SERVERS, ANKI_SERVER, WORDS, CONSOLE, HEADPHONES, NOTICE, TUNING_STEPS, DETAILS, READING, LINES }
 
 /** Top-screen navigation: the library when signed in, the login otherwise, settings on Start. */
 @HiltViewModel
@@ -47,9 +47,15 @@ class AppViewModel @Inject constructor(
     /** A play in an emulator app kept going while its reading is on the page (a single screen's; ReadingKeeper). */
     val reading: StateFlow<Reading?> = readingKeeper.reading
 
-    private val over = combine(detailsOpen, readingKeeper.reading) { details, reading -> details to (reading != null) }
+    /** A game's lines in the reader, as a page (one screen's; LinesPlace): its title while open. */
+    private val _lines = MutableStateFlow<String?>(null)
+    val lines: StateFlow<String?> = _lines
 
-    val screen: StateFlow<Screen> = combine(session.state, settingsOpen, page, homeOffer, over) { state, settings, page, offer, (details, reading) ->
+    private val over = combine(detailsOpen, readingKeeper.reading, _lines) { details, reading, lines -> Over(details, reading != null, lines != null) }
+
+    private data class Over(val details: Boolean, val reading: Boolean, val lines: Boolean)
+
+    val screen: StateFlow<Screen> = combine(session.state, settingsOpen, page, homeOffer, over) { state, settings, page, offer, (details, reading, lines) ->
         when {
             settings && page != null -> page
             settings -> Screen.SETTINGS
@@ -57,6 +63,7 @@ class AppViewModel @Inject constructor(
             state is RomMState.SignedIn -> when {
                 offer -> Screen.HOME_OFFER
                 reading -> Screen.READING
+                lines -> Screen.LINES
                 details -> Screen.DETAILS
                 else -> Screen.LIBRARY
             }
@@ -141,6 +148,15 @@ class AppViewModel @Inject constructor(
 
     fun closeDetails() {
         detailsOpen.value = false
+    }
+
+    /** [title]'s lines, on their page over the library or the details it was opened from. */
+    fun openLines(title: String) {
+        _lines.value = title
+    }
+
+    fun closeLines() {
+        _lines.value = null
     }
 
 }

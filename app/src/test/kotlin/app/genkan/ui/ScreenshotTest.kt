@@ -149,6 +149,17 @@ class ScreenshotTest {
         }
     }
 
+    /** A game's lines from the library on the Nova: the reader on a page, B back. */
+    @Test
+    @Config(qualifiers = NOVA_SCREEN)
+    fun novaLinesPage() = shoot("nova_lines_page", NOVA_PIXELS) {
+        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.tv.material3.MaterialTheme.colorScheme.background)) {
+            ReaderPage(LinesPlace.header("Test Quest"), LinesPlace.hints) {
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.tv.material3.MaterialTheme.colorScheme.surfaceVariant))
+            }
+        }
+    }
+
     /** The shelf on a single 4:3 screen: Y opens the details there, and the hints say so. */
     @Test
     @Config(qualifiers = SQUARE_SCREEN)
@@ -239,7 +250,7 @@ class ScreenshotTest {
     fun shelfQuickMenu() = shoot("shelf_quick_menu", TOP_PIXELS) {
         library(
             LibraryView.SHELF, platformIndex = 1, FakeData.psxGames, gameIndex = 3, staticMedia = true,
-            quickMenu = app.genkan.library.QuickMenuState(app.genkan.library.QuickMenu.Item.entries - app.genkan.library.QuickMenu.Item.SYNC),
+            quickMenu = app.genkan.library.QuickMenuState(app.genkan.library.QuickMenu.Item.entries - app.genkan.library.QuickMenu.Item.SYNC - app.genkan.library.QuickMenu.Item.LINES),
         )
     }
 
@@ -250,7 +261,7 @@ class ScreenshotTest {
         library(
             LibraryView.SHELF, platformIndex = 1, FakeData.psxGames, gameIndex = 3, staticMedia = true,
             quickMenu = app.genkan.library.QuickMenuState(
-                app.genkan.library.QuickMenu.Item.entries - app.genkan.library.QuickMenu.Item.SYNC,
+                app.genkan.library.QuickMenu.Item.entries - app.genkan.library.QuickMenu.Item.SYNC - app.genkan.library.QuickMenu.Item.LINES,
                 row = 1,
                 page = app.genkan.library.QuickMenu.Page.MOST_PLAYED,
                 mostPlayed = FakeData.psxGames.take(4).mapIndexed { i, g -> g to (300 - i * 70) * 60_000L },

@@ -101,6 +101,8 @@ sealed class LibraryEvent {
     data object OpenAndroidSettings : LibraryEvent()
     /** Y on one screen: the focused game's details, as a page of their own. */
     data object OpenDetails : LibraryEvent()
+    /** The quick menu's "Lines" (one screen): [game]'s lines in the reader, on a page. */
+    data class OpenLines(val game: GameEntity) : LibraryEvent()
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -796,6 +798,7 @@ class LibraryViewModel @Inject constructor(
             hasPlayed = mostPlayed.value.isNotEmpty(),
             focusedInstalled = focused?.id in here,
             sync = detailsOnPage.value,
+            lines = detailsOnPage.value && focused != null,
         )
         if (items.isEmpty()) return
         feedback.play(Cue.OPEN)
@@ -881,6 +884,14 @@ class LibraryViewModel @Inject constructor(
                 feedback.play(Cue.SELECT)
                 closeQuickMenu()
                 sync()
+            }
+            QuickMenu.Item.LINES -> {
+                val game = games.value.getOrNull(_focus.value.gameIndex)
+                closeQuickMenu()
+                if (game != null) {
+                    feedback.play(Cue.SELECT)
+                    _events.tryEmit(LibraryEvent.OpenLines(game))
+                }
             }
             null -> Unit
         }
