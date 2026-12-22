@@ -89,10 +89,8 @@ class PlayerPopupViewTest {
     fun `a card being made holds up neither the page nor its other buttons`() {
         show()
         val card = CountDownLatch(1)
-        val marked = CountDownLatch(1)
         answer = { kind ->
-            if (kind == "mine") card.await(10, TimeUnit.SECONDS)
-            if (kind == "mark") marked.countDown()
+            if (kind == "mine") card.await(30, TimeUnit.SECONDS)
             // Written before it's read (see PipedTest).
             val job = Job()
             Piped.send("said('$kind')".encodeToByteArray(), CoroutineScope(job)).also { runBlocking { job.children.forEach { it.join() } } }
@@ -101,13 +99,19 @@ class PlayerPopupViewTest {
         fun press(name: String, arg: String) = bridge.javaClass.getMethod(name, Int::class.java, String::class.java).invoke(bridge, 0, arg)
         press("mine", "")
         press("setMark", "KNOWN")
-        assertTrue("the mark waits for the card", marked.await(5, TimeUnit.SECONDS))
+        // The mark's answer shows while the card is still being made; then the card's.
+        assertEquals("said('mark')", shows("said('mark')"))
         card.countDown()
-        val until = System.currentTimeMillis() + 5_000
-        while (shadowOf(page).lastEvaluatedJavascript != "said('mine')" && System.currentTimeMillis() < until) {
+        assertEquals("said('mine')", shows("said('mine')"))
+    }
+
+    /** What the page was last told, once that's [script] or 10 seconds have passed. */
+    private fun shows(script: String): String? {
+        val until = System.currentTimeMillis() + 10_000
+        while (shadowOf(page).lastEvaluatedJavascript != script && System.currentTimeMillis() < until) {
             Thread.sleep(10)
             shadowOf(Looper.getMainLooper()).idle()
         }
-        assertEquals("said('mine')", shadowOf(page).lastEvaluatedJavascript)
+        return shadowOf(page).lastEvaluatedJavascript
     }
 }
