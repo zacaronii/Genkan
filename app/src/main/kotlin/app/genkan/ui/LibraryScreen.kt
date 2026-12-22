@@ -41,6 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
@@ -305,6 +307,7 @@ private fun LibraryBody(
             HintRow(
                 Hints.library(gridGame, gridGame?.let { downloads[it.id] }, emulatorFor, favourite = gridGame?.id in favourites, grid = true),
                 Modifier.padding(top = 12.dp),
+                wrap = true,
             )
         }
     }
@@ -582,8 +585,8 @@ private fun CalmFooter(
     favourite: Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().padding(top = 6.dp).testTag(CALM_FOOTER_TAG), verticalAlignment = Alignment.Bottom) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    FooterLayout(Modifier.fillMaxWidth().padding(top = 6.dp).testTag(CALM_FOOTER_TAG)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             var logoFailed by remember(logo) { mutableStateOf(false) }
             // The logo's height whether or not there is one, so the shelf above never moves between
             // a game with a logo and one with only its title.
@@ -629,6 +632,45 @@ private fun CalmFooter(
         HintRow(Hints.library(game, download, emulatorFor, favourite = favourite), Modifier.padding(start = 16.dp, bottom = 2.dp))
     }
 }
+
+/**
+ * The footer's two parts: the game's text and the hints. Side by side, bottoms lined up, the
+ * hints at the end and the text taking the rest, while that leaves the text [FOOTER_TEXT_MIN];
+ * on a narrower screen (a 4:3 one) the hints go under the text instead, at the end, so the
+ * title and the stats line aren't squeezed to a word.
+ */
+@Composable
+private fun FooterLayout(modifier: Modifier, content: @Composable () -> Unit) {
+    Layout(content, modifier) { measurables, constraints ->
+        val (text, hints) = measurables
+        val width = constraints.maxWidth
+        val loose = Constraints(maxWidth = width, maxHeight = constraints.maxHeight)
+        val hintsWidth = hints.maxIntrinsicWidth(constraints.maxHeight).coerceAtMost(width)
+        if (width - hintsWidth >= FOOTER_TEXT_MIN.roundToPx()) {
+            val hintsPlaced = hints.measure(loose)
+            val textPlaced = text.measure(loose.copy(minWidth = width - hintsPlaced.width, maxWidth = width - hintsPlaced.width))
+            val height = maxOf(textPlaced.height, hintsPlaced.height)
+            layout(width, height) {
+                textPlaced.place(0, height - textPlaced.height)
+                hintsPlaced.place(width - hintsPlaced.width, height - hintsPlaced.height)
+            }
+        } else {
+            val textPlaced = text.measure(loose.copy(minWidth = width))
+            val hintsPlaced = hints.measure(loose)
+            val gap = FOOTER_STACK_GAP.roundToPx()
+            layout(width, textPlaced.height + gap + hintsPlaced.height) {
+                textPlaced.place(0, 0)
+                hintsPlaced.place(width - hintsPlaced.width, textPlaced.height + gap)
+            }
+        }
+    }
+}
+
+/** The least the footer's text keeps beside the hints before they go under it. */
+private val FOOTER_TEXT_MIN = 240.dp
+
+/** Between the footer's text and the hints under it. */
+private val FOOTER_STACK_GAP = 8.dp
 
 /** A game on this device that nothing here can play: no emulator for its console. */
 private fun noEmulator(game: GameEntity, download: DownloadEntity?, emulatorFor: (String) -> String?): Boolean =

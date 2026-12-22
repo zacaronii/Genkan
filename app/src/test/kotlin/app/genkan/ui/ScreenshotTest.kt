@@ -1145,10 +1145,142 @@ class ScreenshotTest {
         )
     }
 
+    // A single 4:3 screen (the Retroid Pocket Nova: 1280x960 px at 320 dpi, so 640x480 dp): the
+    // top screen's pages, drawn there.
+
+    @Test
+    @Config(qualifiers = NOVA_SCREEN)
+    fun novaShelfCalmFooter() = shoot("nova_shelf_calm_footer", NOVA_PIXELS) {
+        val games = FakeData.psxGames.mapIndexed { i, g -> if (i == 3) g.copy(developer = "Example Soft", userRating = 8) else g }
+        library(
+            LibraryView.SHELF, platformIndex = 1, games, gameIndex = 3, staticMedia = true,
+            footer = FooterFacts(games[3].id, app.genkan.play.PlayTotals(4, (5 * 60 + 42) * 60_000L, null), 12 to 40),
+        )
+    }
+
+    @Test
+    @Config(qualifiers = NOVA_SCREEN)
+    fun novaShelfNoLogo() = shoot("nova_shelf_no_logo", NOVA_PIXELS) {
+        library(LibraryView.SHELF, platformIndex = 1, FakeData.psxGames, gameIndex = 3, staticMedia = false)
+    }
+
+    @Test
+    @Config(qualifiers = NOVA_SCREEN)
+    fun novaShelfQuickMenu() = shoot("nova_shelf_quick_menu", NOVA_PIXELS) {
+        library(
+            LibraryView.SHELF, platformIndex = 1, FakeData.psxGames, gameIndex = 3, staticMedia = true,
+            quickMenu = app.genkan.library.QuickMenuState(app.genkan.library.QuickMenu.Item.entries),
+        )
+    }
+
+    @Test
+    @Config(qualifiers = NOVA_SCREEN)
+    fun novaShelfQuickSettings() = shoot("nova_shelf_quick_settings", NOVA_PIXELS) {
+        library(
+            LibraryView.SHELF, platformIndex = 1, FakeData.psxGames, gameIndex = 3, staticMedia = true,
+            quickSettings = app.genkan.library.QuickSettingsState(brightness = 115),
+        )
+    }
+
+    @Test
+    @Config(qualifiers = NOVA_SCREEN)
+    fun novaShelfOrderPanel() = shoot("nova_shelf_order_panel", NOVA_PIXELS) {
+        library(
+            LibraryView.SHELF, platformIndex = 1, FakeData.psxGames, gameIndex = 3, staticMedia = false,
+            order = LibraryOrder(LibrarySort.LAST_PLAYED, downloadedOnly = true), orderPanel = 0,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = NOVA_SCREEN)
+    fun novaLibraryGrid() = shoot("nova_library_grid", NOVA_PIXELS) {
+        library(LibraryView.GRID, platformIndex = 2, FakeData.games, gameIndex = 2)
+    }
+
+    @Test
+    @Config(qualifiers = NOVA_SCREEN)
+    fun novaAppDrawer() = shoot("nova_app_drawer", NOVA_PIXELS) {
+        AppDrawerScreen(drawerState(listOf("com.example.reader", "org.azahar_emu.azahar"), app.genkan.launch.AppDrawer.Focus(0, 1)), iconOf = { null }, onTap = { _, _ -> }, onLongPress = {}, onClose = {})
+    }
+
+    @Test
+    @Config(qualifiers = NOVA_SCREEN)
+    fun novaHomeOffer() = shoot("nova_home_offer", NOVA_PIXELS) {
+        HomeOfferScreen(secondScreen = false, row = HomeOffer.Answer.YES, onAnswer = {})
+    }
+
+    @Test
+    @Config(qualifiers = NOVA_SCREEN)
+    fun novaSettingsStatus() = shootSettings(0, SettingsFocus(pane = SettingsPane.GROUPS, group = 0), "nova_", NOVA_PIXELS)
+
+    @Test
+    @Config(qualifiers = NOVA_SCREEN)
+    fun novaSettingsLibrary() = shootSettings(1, SettingsFocus(pane = SettingsPane.ROWS, group = 1, row = 0), "nova_", NOVA_PIXELS)
+
+    @Test
+    @Config(qualifiers = NOVA_SCREEN)
+    fun novaSettingsConsoles() = shootSettings(2, SettingsFocus(pane = SettingsPane.ROWS, group = 2, row = 3), "nova_", NOVA_PIXELS)
+
+    @Test
+    @Config(qualifiers = NOVA_SCREEN)
+    fun novaSettingsReading() = shootSettings(4, SettingsFocus(pane = SettingsPane.ROWS, group = 4, row = 0), "nova_", NOVA_PIXELS)
+
+    @Test
+    @Config(qualifiers = NOVA_SCREEN)
+    fun novaSettingsDevice() = shootSettings(7, SettingsFocus(pane = SettingsPane.ROWS, group = 7, row = 1), "nova_", NOVA_PIXELS)
+
+    @Test
+    @Config(qualifiers = NOVA_SCREEN)
+    fun novaSettingsHelp() = shoot("nova_settings_help", NOVA_PIXELS) {
+        SetupContent(FakeData.settings, SettingsGroups.DEFAULT, SettingsFocus(pane = SettingsPane.ROWS, group = 2, row = 0, help = true), onSelectGroup = {}, onRow = { _, _, _ -> })
+    }
+
+    @Test
+    @Config(qualifiers = NOVA_SCREEN)
+    fun novaConsolePage() = shoot("nova_console_ps2", NOVA_PIXELS) {
+        ConsoleContent(
+            platform = "ps2",
+            look = app.genkan.core.ScreenLook.SHARP,
+            faceSwapped = true,
+            playsWith = app.genkan.core.PlayerChoice.Option(app.genkan.core.CoreCatalog.EXTERNAL, "ARMSX2"),
+            text = ConsoleText(on = true, from = "ARMSX2's memory (PINE, switched on in its Advanced settings)", action = SetupAction.ARMSX2_PINE),
+        )
+    }
+
+    @Test
+    @Config(qualifiers = NOVA_SCREEN)
+    fun novaScreenLookPicker() = shoot("nova_screen_look_picker", NOVA_PIXELS) {
+        ConsoleContent(platform = "psx", look = app.genkan.core.ScreenLook.CRT_LOTTES, picking = true)
+    }
+
+    @Test
+    @Config(qualifiers = NOVA_SCREEN)
+    fun novaTuningSteps() = shoot("nova_settings_tuning_steps", NOVA_PIXELS) {
+        TuningStepsContent(
+            listOf(
+                TuningEntry(1, "The Clockmaker's Apprentice", "GL", "the device ran hot"),
+                TuningEntry(2, "Lantern Street", "2×", "chosen on its details"),
+            ),
+            clearAllArmed = false, onClear = {}, onClearAll = {},
+        )
+    }
+
+    @Test
+    @Config(qualifiers = NOVA_SCREEN)
+    fun novaGameDetails() = shoot("nova_game_details", NOVA_PIXELS) {
+        GameDetailsContent(details = FakeData.fullDetails, onShowReader = {})
+    }
+
+    @Test
+    @Config(qualifiers = NOVA_SCREEN)
+    fun novaManualViewer() = shoot("nova_manual_viewer", NOVA_PIXELS) {
+        ManualViewer(FakeManual(pages = 12), onClose = {})
+    }
+
     /** Records group [index] of the settings page as settings_<id>.png. */
-    private fun shootSettings(index: Int, focus: SettingsFocus) {
+    private fun shootSettings(index: Int, focus: SettingsFocus, prefix: String = "", pixels: Pair<Int, Int> = TOP_PIXELS) {
         val groups = SettingsGroups.DEFAULT
-        shoot("settings_${groups[index].id}", TOP_PIXELS) {
+        shoot("${prefix}settings_${groups[index].id}", pixels) {
             SetupContent(FakeData.settings, groups, focus, onSelectGroup = {}, onRow = { _, _, _ -> })
         }
     }
@@ -1186,6 +1318,10 @@ class ScreenshotTest {
         /** A 4:3 second screen. */
         const val SQUARE_SCREEN = "w640dp-h480dp-land-320dpi"
         val SQUARE_PIXELS = 1280 to 960
+
+        /** The Retroid Pocket Nova's one screen: the same 4:3 size. */
+        const val NOVA_SCREEN = SQUARE_SCREEN
+        val NOVA_PIXELS = SQUARE_PIXELS
     }
 }
 
