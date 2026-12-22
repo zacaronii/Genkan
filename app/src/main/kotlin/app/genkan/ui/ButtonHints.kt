@@ -111,7 +111,7 @@ object Hints {
     /**
      * The library's few essentials, all there is in its hint row: how to change console (up and
      * down on the shelf, L1 and R1 on the [grid]) and game, the favourite (on a RomM game), the
-     * "Sort & view" panel, and what A does on [game], in a word. Everything else is in the quick
+     * [details] page (one screen only), the "Sort & view" panel, and what A does on [game], in a word. Everything else is in the quick
      * menus, Settings and the bottom screen.
      */
     fun library(
@@ -120,14 +120,22 @@ object Hints {
         emulatorFor: (String) -> String?,
         favourite: Boolean = false,
         grid: Boolean = false,
+        details: Boolean = false,
     ): List<ButtonHint> =
         buildList {
             add(if (grid) ButtonHint(listOf(PadButton.L1, PadButton.R1), "Console") else ButtonHint(PadButton.UP_DOWN, "Console"))
             if (!grid) add(ButtonHint(PadButton.LEFT_RIGHT, "Game"))
             if (game != null && Favourites.canMark(game)) add(ButtonHint(PadButton.X, if (favourite) "Unfavourite" else "Favourite"))
+            if (game != null && details) add(ButtonHint(PadButton.Y, "Details"))
             add(ButtonHint(PadButton.SELECT, "Sort & view"))
             game?.let { primary(it, download, emulatorFor) }?.let { add(ButtonHint(PadButton.A, it.substringBefore(" in "))) }
         }
+
+    /**
+     * Whether Y opens the focused game's details as a page (a device with one screen: they have no
+     * screen of their own), so the library's hints say so.
+     */
+    val LocalDetailsOnPage = androidx.compose.runtime.staticCompositionLocalOf { false }
 
     /** The "Sort & view" panel: A and right step the focused row, left steps back, B or Select closes. */
     val orderPanel: List<ButtonHint> = listOf(

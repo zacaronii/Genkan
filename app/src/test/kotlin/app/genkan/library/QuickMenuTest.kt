@@ -14,7 +14,7 @@ class QuickMenuTest {
     @Test
     fun `the menu offers only what can be done now`() {
         assertEquals(
-            QuickMenu.Item.entries,
+            QuickMenu.Item.entries - QuickMenu.Item.SYNC,
             QuickMenu.items(games = 6, installed = 2, hasRecent = true, hasFavourites = true, hasPlayed = true, focusedInstalled = true),
         )
         assertEquals(
@@ -31,6 +31,18 @@ class QuickMenuTest {
         assertEquals(
             listOf(QuickMenu.Item.DELETE),
             QuickMenu.items(games = 1, installed = 1, hasRecent = false, hasFavourites = false, hasPlayed = false, focusedInstalled = true),
+        )
+    }
+
+    @Test
+    fun `on one screen the menu ends with a sync, so it opens even with nothing else to offer`() {
+        assertEquals(
+            QuickMenu.Item.entries,
+            QuickMenu.items(games = 6, installed = 2, hasRecent = true, hasFavourites = true, hasPlayed = true, focusedInstalled = true, sync = true),
+        )
+        assertEquals(
+            listOf(QuickMenu.Item.SYNC),
+            QuickMenu.items(games = 1, installed = 0, hasRecent = false, hasFavourites = false, hasPlayed = false, focusedInstalled = false, sync = true),
         )
     }
 

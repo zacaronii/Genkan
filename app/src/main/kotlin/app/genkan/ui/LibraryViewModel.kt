@@ -99,6 +99,8 @@ sealed class LibraryEvent {
     /** The quick settings' "AYN quick settings": the system's own Quick Settings panel. */
     data object OpenSystemQuickSettings : LibraryEvent()
     data object OpenAndroidSettings : LibraryEvent()
+    /** Y on one screen: the focused game's details, as a page of their own. */
+    data object OpenDetails : LibraryEvent()
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -129,7 +131,13 @@ class LibraryViewModel @Inject constructor(
     private val appFavorites: AppFavorites,
     /** The home screen's sounds and haptics. */
     private val feedback: UiFeedback,
+    dualScreen: app.genkan.home.DualScreenState,
 ) : ViewModel() {
+
+    /** Whether the details open as a page here (DetailsPlace): no second screen to show them. */
+    val detailsOnPage: StateFlow<Boolean> = dualScreen.status
+        .map { DetailsPlace.onPage(it.mode) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, DetailsPlace.onPage(dualScreen.status.value.mode))
 
     private val local = MutableStateFlow(LocalShelves.Shelves(emptyList(), emptyMap()))
 
@@ -603,8 +611,14 @@ class LibraryViewModel @Inject constructor(
             openDrawer()
             return true
         }
+        // Y: the focused game's details on one screen (sync is in the quick menu there); a sync otherwise.
         if (key == PadKey.Y) {
-            sync(); return true
+            if (!detailsOnPage.value) sync()
+            else if (repeatCount == 0 && games.value.getOrNull(_focus.value.gameIndex) != null) {
+                feedback.play(Cue.OPEN)
+                _events.tryEmit(LibraryEvent.OpenDetails)
+            }
+            return true
         }
         if (key == PadKey.SELECT) {
             // Select closes a lingering emulator when one is offered; otherwise it opens "Sort & view".
@@ -781,6 +795,7 @@ class LibraryViewModel @Inject constructor(
             hasFavourites = Favourites.ID in ids,
             hasPlayed = mostPlayed.value.isNotEmpty(),
             focusedInstalled = focused?.id in here,
+            sync = detailsOnPage.value,
         )
         if (items.isEmpty()) return
         feedback.play(Cue.OPEN)
@@ -861,6 +876,11 @@ class LibraryViewModel @Inject constructor(
                     feedback.play(Cue.ERROR)
                     _quickMenu.value = menu.copy(deleteArmed = true)
                 }
+            }
+            QuickMenu.Item.SYNC -> {
+                feedback.play(Cue.SELECT)
+                closeQuickMenu()
+                sync()
             }
             null -> Unit
         }
