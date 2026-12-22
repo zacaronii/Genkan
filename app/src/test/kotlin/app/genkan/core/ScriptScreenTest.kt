@@ -120,6 +120,29 @@ class ScriptScreenTest {
     }
 
     @Test
+    fun `a 3DS script's whole picture has the upper screen first, though the split frame has it second`() {
+        val azahar = CoreCatalog.byId("azahar_libretro")!!
+        // A message window near the upper screen's foot, as a script gives it: two rows from (48, 188),
+        // 27 apart, in 17 by 18 cells, on 400 by 480; and a row on the lower screen.
+        fun lines(core: CoreDef, bounds: FloatArray) = ScriptScreen.of(
+            listOf(188f, 215f, 300f).map { y ->
+                ScriptReader.WindowLayout("w", "あ", "dialogue", 400f, 480f, listOf(floatArrayOf(48f, y, 17f, 18f)), 0)
+            },
+            bounds, core,
+        ).lines
+        // Split: the upper screen fills its display, bars at its sides.
+        val split = lines(azahar, SplitPicture.whole(floatArrayOf(0.1f, 0f, 0.9f, 1f), azahar.lowerOnTop))
+        assertEquals(188f / 240f, split[0].top, 1e-6f)
+        assertEquals(206f / 240f, split[0].bottom, 1e-6f)
+        assertEquals(215f / 240f, split[1].top, 1e-6f)
+        assertEquals(0.1f + 48f / 400f * 0.8f, split[0].left, 1e-6f)
+        assertTrue("the lower screen's row is off this display", split[2].top >= 1f)
+        // Both on one display, drawn upper first.
+        val alone = lines(azahar.asPlayed(split = false), floatArrayOf(0.1f, 0f, 0.9f, 1f))
+        assertEquals(listOf(188f / 480f, 215f / 480f, 300f / 480f), alone.map { it.top })
+    }
+
+    @Test
     fun `a console with one screen has the whole picture, wide as its space is`() {
         val snes = CoreCatalog.byId("snes9x")!!
         assertEquals(112f / 224f, ScriptScreen.of(listOf(onDs(256f, 224f, 0f, 112f)), floatArrayOf(0f, 0f, 1f, 1f), snes).lines.single().top, 1e-6f)

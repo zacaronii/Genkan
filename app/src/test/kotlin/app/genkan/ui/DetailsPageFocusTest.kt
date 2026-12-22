@@ -98,6 +98,7 @@ class DetailsPageFocusTest {
 
     private var plays = 0
     private var deletes = 0
+    private var installed by mutableStateOf(true)
     private var opened by mutableStateOf<String?>(null)
     private var rows by mutableStateOf(
         listOf(
@@ -110,10 +111,10 @@ class DetailsPageFocusTest {
     private fun page() {
         compose.setContent {
             GameDetailsContent(
-                details = FakeData.fullDetails.copy(look = GameLook(null, ScreenLook.SHARP)),
+                details = FakeData.fullDetails.copy(look = GameLook(null, ScreenLook.SHARP), download = FakeData.fullDetails.download.takeIf { installed }),
                 onShowReader = {},
                 onPlay = { plays++ },
-                onDelete = { deletes++ },
+                onDelete = { deletes++; installed = false },
                 onOpenManual = { opened = "manual" },
                 onLook = { opened = "look" },
                 chips = false,
@@ -158,6 +159,21 @@ class DetailsPageFocusTest {
         compose.waitForIdle()
         assertEquals("Look: console's (Sharp)", focusedLabel())
         assertEquals(0 to 0, plays to deletes)
+    }
+
+    @Test
+    fun `once the download is deleted its button goes, and the pad is on the first button`() {
+        page()
+        repeat(5) { press(Key.DirectionDown) }
+        assertEquals("Delete download", focusedLabel())
+        press(Key.DirectionCenter)
+        assertEquals("Tap again to delete" to 0, focusedLabel() to deletes)
+        press(Key.DirectionCenter)
+        assertEquals(1, deletes)
+        compose.onNodeWithText("Delete download").assertDoesNotExist()
+        // The same first button, which now fetches it again.
+        assertEquals("Download", focusedLabel())
+        assertEquals(0, plays)
     }
 
     @Test

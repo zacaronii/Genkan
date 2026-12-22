@@ -18,6 +18,7 @@ import androidx.lifecycle.lifecycleScope
 import app.genkan.capture.CaptureConsentActivity
 import app.genkan.core.BuiltInPlayer
 import app.genkan.core.ReaderPlace
+import app.genkan.home.DualScreenState
 import app.genkan.manual.ManualFetch
 import app.genkan.ui.GenkanTheme
 import app.genkan.ui.HeadphonesViewModel
@@ -45,6 +46,7 @@ import javax.inject.Inject
 class ReaderPanelActivity : ComponentActivity() {
 
     @Inject lateinit var player: BuiltInPlayer
+    @Inject lateinit var dualScreen: DualScreenState
 
     private val reader: ReaderViewModel by viewModels()
     private val headphones: HeadphonesViewModel by viewModels()
@@ -105,9 +107,13 @@ class ReaderPanelActivity : ComponentActivity() {
         window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, height)
     }
 
-    /** However it closes, the manual closes with it: left open, the next Reader would show it instead. */
+    /**
+     * However it closes, the manual closes with it: left open, the next Reader would show it instead.
+     * Not where the bottom screen came back under the panel: the manual is one for both, and that
+     * screen has it open now.
+     */
     override fun finish() {
-        reader.manual.hide()
+        if (ReaderPlace.onPlayer(dualScreen.status.value.mode)) reader.manual.hide()
         super.finish()
     }
 
