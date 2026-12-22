@@ -4,6 +4,8 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
@@ -288,9 +290,16 @@ private fun ArtAndActions(
 ) {
     val colors = MaterialTheme.colorScheme
     val game = details.focus.game
-    // On a page the pad drives, Play has the focus as each game's details open.
+    // On a page the pad drives, Play has the focus as each game's details open. Compose won't
+    // focus a button in touch mode, which the page may open in (the library was tapped), so it
+    // goes to keyboard mode first, as a D-pad press would: the ring shows where the pad is.
     val playFocus = remember { FocusRequester() }
-    if (padFocus) LaunchedEffect(game.id) { withFrameNanos {}; runCatching { playFocus.requestFocus() } }
+    val inputMode = LocalInputModeManager.current
+    if (padFocus) LaunchedEffect(game.id) {
+        inputMode.requestInputMode(InputMode.Keyboard)
+        withFrameNanos {}
+        runCatching { playFocus.requestFocus() }
+    }
     val installed = details.download?.state == DownloadState.INSTALLED
     var deleteArmed by remember(game.id) { mutableStateOf(false) }
     LaunchedEffect(deleteArmed) {
