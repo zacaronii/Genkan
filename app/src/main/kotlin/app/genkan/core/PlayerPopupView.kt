@@ -85,10 +85,23 @@ class PlayerPopupView(
         onClosed()
     }
 
+    /** Makes the page ahead of the first word, so that lookup doesn't wait for WebView to start. */
+    fun warm() {
+        if (page == null) page = makePage()
+    }
+
+    /** Lets the page go while memory is short, unless it shows; the next word makes it again. True when one went. */
+    fun dropIfIdle(): Boolean {
+        if (open || page == null) return false
+        destroy()
+        return true
+    }
+
     /** Ends the page with the player. */
     fun destroy() {
-        page?.destroy()
+        page?.let { card.removeView(it); it.destroy() }
         page = null
+        loaded = false
     }
 
     private fun place(left: Float, top: Float, right: Float, bottom: Float) {
@@ -213,4 +226,16 @@ data class PopupPlace(val left: Float, val top: Float, val width: Float, val hei
             return PopupPlace(left, top, w, h)
         }
     }
+}
+
+/** The popup's page made ahead of the first word (PlayerPopupView.warm), and let go when memory is short. */
+object PopupWarm {
+    /** How long after the game's first frame: past its start's own work (a resume offer, achievements). */
+    const val AFTER_FIRST_FRAME_MS = 3_000L
+
+    /** Whether the page is worth making: there is a popup, and words go to it (the reader is over the game, or a split DS covers it). */
+    fun wanted(hasPopup: Boolean, readerHere: Boolean, splitScreens: Boolean): Boolean = hasPopup && (readerHere || splitScreens)
+
+    /** Whether [level] (onTrimMemory's) lets the idle page go: memory running low, or the game off the screen. */
+    fun drops(level: Int): Boolean = level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
 }
