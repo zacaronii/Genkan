@@ -24,6 +24,8 @@ object PauseMenu {
         data object PlaysWith : Action
         /** Opens the reader over the game ([Info.readerHere]). */
         data object Reader : Action
+        /** Opens the game's manual over the game ([Info.manual]). */
+        data object Manual : Action
         data object Quit : Action
     }
 
@@ -58,12 +60,15 @@ object PauseMenu {
         val held: Set<Int> = emptySet(),
         /** Whether the reader opens over the game ([ReaderPlace]): it has no screen of its own. */
         val readerHere: Boolean = false,
+        /** Whether the game has a manual to open over it: only where the reader opens over the game too. */
+        val manual: Boolean = false,
     )
 
     fun rows(page: Page, info: Info, clock: (Long) -> String): List<Row> = when (page) {
         Page.MAIN -> buildList {
             add(Row("Continue", action = Action.Continue))
             if (info.readerHere) add(Row("Reader", "Lines, lookups and the manual, over the game", Action.Reader))
+            if (info.readerHere && info.manual) add(Row("Manual", "The game's manual, over the game", Action.Manual))
             add(Row("Save a state", action = Action.OpenSave))
             add(Row("Load a state", if (info.hardcoreRules) OFF_IN_HARDCORE else null, Action.OpenLoad, enabled = !info.hardcoreRules))
             info.achievements?.takeIf { it.isNotEmpty() }?.let { list ->
@@ -133,5 +138,5 @@ object PauseMenu {
 
     /** Whether [action] closes the menu (the game goes on, or ends). */
     fun closes(action: Action): Boolean =
-        action == Action.Continue || action == Action.Quit || action == Action.Reader || action is Action.Load
+        action == Action.Continue || action == Action.Quit || action == Action.Reader || action == Action.Manual || action is Action.Load
 }

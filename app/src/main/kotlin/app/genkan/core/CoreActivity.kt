@@ -1683,6 +1683,7 @@ class CoreActivity : ComponentActivity() {
             hardcoreRules = hardcoreRules(),
             held = heldStates(),
             readerHere = readerHere,
+            manual = readerHere && host?.let { runCatching { it.hasManual() }.getOrDefault(false) } == true,
         )
     }
 
@@ -1693,9 +1694,10 @@ class CoreActivity : ComponentActivity() {
      * The reader over the game, in the launcher's process. It covers part of the player, which
      * Android pauses for it: the game holds, and goes on when the reader closes.
      */
-    private fun openReader(hit: app.genkan.ocr.ScreenText.Hit? = null) {
+    private fun openReader(hit: app.genkan.ocr.ScreenText.Hit? = null, manual: Boolean = false) {
         popup?.close()
         val intent = Intent(this, app.genkan.ReaderPanelActivity::class.java)
+        if (manual) intent.putExtra(app.genkan.ReaderPanelActivity.EXTRA_MANUAL, true)
         hit?.let { intent.putExtra(app.genkan.ReaderPanelActivity.EXTRA_TEXT, it.text).putExtra(app.genkan.ReaderPanelActivity.EXTRA_OFFSET, it.offset) }
         runCatching { startActivity(intent) }
             .onFailure { Log.w(TAG, "No reader over the game: $it") }
@@ -1840,6 +1842,10 @@ class CoreActivity : ComponentActivity() {
             PauseMenu.Action.Reader -> {
                 closeMenu()
                 openReader()
+            }
+            PauseMenu.Action.Manual -> {
+                closeMenu()
+                openReader(manual = true)
             }
             PauseMenu.Action.OpenSave, PauseMenu.Action.OpenLoad, PauseMenu.Action.OpenAchievements, PauseMenu.Action.Nothing -> Unit
         }
