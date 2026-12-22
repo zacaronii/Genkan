@@ -45,6 +45,12 @@ object DisplayFilter {
         }
     }
 
+    /**
+     * Whether the device has a second real screen at all, on or off, the companion on it or not:
+     * the hardware, which a lower screen asleep or not placed yet doesn't change.
+     */
+    fun hasSecondScreen(screens: List<DisplayInfo>): Boolean = screens.any { it.displayId != Display.DEFAULT_DISPLAY }
+
     /** The screen the companion belongs on: the first real screen that is not the default one. */
     fun secondaryDisplayId(screens: List<DisplayInfo>): Int? =
         screens.firstOrNull { it.displayId != Display.DEFAULT_DISPLAY && it.isOn }?.displayId

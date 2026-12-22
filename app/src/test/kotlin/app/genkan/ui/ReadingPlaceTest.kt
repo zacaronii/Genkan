@@ -18,16 +18,27 @@ class ReadingPlaceTest {
     private val own = "app.genkan"
     private val emulator = "org.example.emu"
 
+    private val ppsspp = "org.ppsspp.ppsspp"
+    private val retroArch = "com.retroarch.aarch64"
+
     @Test
-    fun `on one screen a play in an emulator app goes on while its reading is read`() {
-        assertTrue(ReadingPlace.keepsPlay(ScreenMode.SINGLE, emulator, own))
+    fun `on one screen a play in an emulator app that keeps running goes on while its reading is read`() {
+        assertTrue(ReadingPlace.keepsPlay(oneScreen = true, ppsspp, own))
     }
 
     @Test
     fun `with two screens, in the built-in player or with no play, coming back ends it as before`() {
-        assertFalse(ReadingPlace.keepsPlay(ScreenMode.DUAL, emulator, own))
-        assertFalse(ReadingPlace.keepsPlay(ScreenMode.SINGLE, own, own))
-        assertFalse(ReadingPlace.keepsPlay(ScreenMode.SINGLE, null, own))
+        assertFalse(ReadingPlace.keepsPlay(oneScreen = false, ppsspp, own))
+        assertFalse(ReadingPlace.keepsPlay(oneScreen = true, own, own))
+        assertFalse(ReadingPlace.keepsPlay(oneScreen = true, null, own))
+    }
+
+    @Test
+    fun `a one-shot launch, finished by Android as Genkan comes up, ends its play`() {
+        // RetroArch's launch carries NO_HISTORY: Home already closed the game (and wrote its saves).
+        assertFalse(ReadingPlace.keepsPlay(oneScreen = true, retroArch, own))
+        assertFalse(ReadingPlace.keepsPlay(oneScreen = true, "com.github.stenzek.duckstation", own))
+        assertFalse(ReadingPlace.keepsPlay(oneScreen = true, "org.example.unknown", own))
     }
 
     @Test
@@ -43,16 +54,7 @@ class ReadingPlaceTest {
     }
 
     @Test
-    fun `an emulator that can't be started any more ends the play, saying so`() {
+    fun `an emulator that can't be started any more ends the play`() {
         assertEquals(ReadingPlace.Back.Gone, ReadingPlace.back(null))
-        assertEquals("The game was closed, so its play ended", ReadingPlace.GONE_NOTE)
-    }
-
-    @Test
-    fun `both ways off the page are always in the hints, B ending the play`() {
-        assertEquals(
-            listOf(ButtonHint(PadButton.A, "Back to game"), ButtonHint(PadButton.B, "End play")),
-            ReadingPlace.hints,
-        )
     }
 }

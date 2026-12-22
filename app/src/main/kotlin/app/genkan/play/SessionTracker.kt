@@ -34,7 +34,7 @@ class SessionTracker @Inject constructor(
     @ApplicationContext private val context: Context,
     private val dao: PlaySessionDao,
     private val session: RomMSession,
-) {
+) : OpenPlays {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val uploadLock = Mutex()
 
@@ -48,18 +48,43 @@ class SessionTracker @Inject constructor(
             Log.i(TAG, "A test play of rom $romId: not recorded")
             return
         }
-        dao.insert(PlaySessionEntity(romId = romId, emulatorPackage = emulatorPackage, startedAt = System.currentTimeMillis()))
+        val startedAt = System.currentTimeMillis()
+        dao.insert(PlaySessionEntity(romId = romId, emulatorPackage = emulatorPackage, startedAt = startedAt))
+        // The boot it started in: a reboot is then told by the count, which no clock change moves.
+        bootCount()?.let { boots.edit().putLong(BOOT_STARTED_AT, startedAt).putInt(BOOT_COUNT, it).apply() }
     }
 
-    /** The play still open, if any: a test play opens none. */
-    suspend fun openPlay(): PlaySessionEntity? = dao.open()
+    private val boots get() = context.getSharedPreferences(BOOTS_FILE, Context.MODE_PRIVATE)
 
-    /** Closes the running session, if any, and starts its upload. True when one was closed. */
-    suspend fun onLauncherResumed(): Boolean {
-        val closed = endOpenSession()
+    private fun bootCount(): Int? =
+        runCatching { android.provider.Settings.Global.getInt(context.contentResolver, android.provider.Settings.Global.BOOT_COUNT) }.getOrNull()
+
+    /** The play still open, if any: a test play opens none. */
+    override suspend fun openPlay(): PlaySessionEntity? = dao.open()
+
+    override suspend fun staleEnd(open: PlaySessionEntity): Long? {
+        val now = System.currentTimeMillis()
+        val rebootedAt = PlayKeep.rebootedAt(
+            open.startedAt,
+            startedBoot = boots.getInt(BOOT_COUNT, -1).takeIf { boots.getLong(BOOT_STARTED_AT, -1) == open.startedAt },
+            bootNow = bootCount(),
+            now = now,
+            sinceBootMs = android.os.SystemClock.elapsedRealtime(),
+        )
+        // Without usage access there are no events, and nothing to say when the game was last in front.
+        val lastSeen = PlayKeep.lastSeen(usageEvents(open.startedAt - LOOK_BACK_MS, now)
+            ?.let { PlayTime.measure(open.startedAt, now, open.emulatorPackage, it) })
+        return PlayKeep.staleEnd(open.startedAt, now, rebootedAt, lastSeen)
+    }
+
+    override suspend fun endOpen(endBy: Long?): Boolean {
+        val closed = endOpenSession(endBy ?: System.currentTimeMillis())
         if (closed) scope.launch { upload() }
         return closed
     }
+
+    /** Closes the running session, if any, and starts its upload. True when one was closed. */
+    suspend fun onLauncherResumed(): Boolean = endOpen(null)
 
     fun hasUsageAccess(): Boolean {
         val appOps = context.getSystemService(AppOpsManager::class.java)
@@ -78,9 +103,9 @@ class SessionTracker @Inject constructor(
     /** The game of each session too short to be a play. */
     val dropped: SharedFlow<Long> = _dropped.asSharedFlow()
 
-    private suspend fun endOpenSession(): Boolean {
+    /** Closes the open session as of [now] (a reboot's time, for one the reboot ended). */
+    private suspend fun endOpenSession(now: Long = System.currentTimeMillis()): Boolean {
         val open = dao.open() ?: return false
-        val now = System.currentTimeMillis()
         // The game is often in front before the session opens: look back for its RESUMED. The
         // built-in player shares Genkan's package, so only its own activity is the game.
         val classes = if (open.emulatorPackage == context.packageName) setOf(CoreActivity::class.java.name) else null
@@ -158,6 +183,10 @@ class SessionTracker @Inject constructor(
     private companion object {
         const val TAG = "SessionTracker"
         const val MIN_SESSION_MS = 10_000L
+        /** The boot the open play started in (Settings.Global.BOOT_COUNT) and that play's start, to match it. */
+        const val BOOTS_FILE = "play_boot"
+        const val BOOT_COUNT = "boot"
+        const val BOOT_STARTED_AT = "startedAt"
         /** How far before a session's start to read what was already in front (the launch takes seconds). */
         const val LOOK_BACK_MS = 60_000L
         /** RomM's ingest limit per request. */

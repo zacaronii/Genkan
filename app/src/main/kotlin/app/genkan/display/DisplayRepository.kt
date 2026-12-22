@@ -30,6 +30,9 @@ class DisplayRepository @Inject constructor(
 
     fun secondaryDisplayId(): Int? = DisplayFilter.secondaryDisplayId(screens())
 
+    /** Whether there's a second real screen, on or off (DisplayFilter.hasSecondScreen). */
+    fun hasSecondScreen(): Boolean = DisplayFilter.hasSecondScreen(screens())
+
     /**
      * Panel size read through a window context for that display (T7). Other routes report the
      * calling context's metrics, which on the Thor turns 1920x1080 into 1240x1080.
