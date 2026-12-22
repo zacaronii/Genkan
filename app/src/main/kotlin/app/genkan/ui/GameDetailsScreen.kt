@@ -4,6 +4,16 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -87,6 +97,13 @@ fun GameDetailsScreen(
     onOpenSortView: () -> Unit = viewModel::openSortView,
     /** How the game's manual shows once opened: plainly, unless the screen's host looks its words up. */
     manualView: @Composable (file: File, onClose: (File, String?) -> Unit) -> Unit = { file, close -> ManualFile(file, onClose = close) },
+    /**
+     * Whether the top row's chips show (Sort & view, Apps, Backlog): the bottom screen's ways to
+     * the top one. A page of its own on a single screen leaves them out.
+     */
+    chips: Boolean = true,
+    /** Driven by the pad (a page of its own on a single screen): Play takes focus as it opens. */
+    padFocus: Boolean = false,
 ) {
     val details by viewModel.details.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
@@ -111,6 +128,8 @@ fun GameDetailsScreen(
         notice = notice,
         manualFetch = manualFetch,
         factsScroll = scroll,
+        chips = chips,
+        padFocus = padFocus,
     )
     val pickingLook by viewModel.pickingLook.collectAsStateWithLifecycle()
     details?.look?.takeIf { pickingLook }?.let { look ->
@@ -177,6 +196,10 @@ fun GameDetailsContent(
     factsScroll: ScrollState = rememberScrollState(),
     /** The art and buttons column's scroll, for a test to start it scrolled. */
     actionsScroll: ScrollState = rememberScrollState(),
+    /** The top row's chips (Sort & view, Apps, Backlog); left out on a single screen's page. */
+    chips: Boolean = true,
+    /** Play takes the pad's focus once the game's details are in. */
+    padFocus: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val current = details ?: return Box(Modifier.fillMaxSize().backgroundToEdge(colors.background))
@@ -198,15 +221,17 @@ fun GameDetailsContent(
                     maxLines = 1,
                     modifier = Modifier.weight(1f),
                 )
-                Chip("Sort & view", onOpenSortView)
-                Chip("Apps", onOpenApps)
-                Chip("Backlog", onShowReader)
+                if (chips) {
+                    Chip("Sort & view", onOpenSortView)
+                    Chip("Apps", onOpenApps)
+                    Chip("Backlog", onShowReader)
+                }
             }
             Row(
                 Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                ArtAndActions(current, notice, manualFetch, onPlay, onOpenManual, onDelete, onToggleFavourite, onLook, onResetTuning, onResolveSave, achievements, onAchievements, onSettings, actionsScroll, Modifier.width(176.dp).fillMaxHeight())
+                ArtAndActions(current, notice, manualFetch, onPlay, onOpenManual, onDelete, onToggleFavourite, onLook, onResetTuning, onResolveSave, achievements, onAchievements, onSettings, actionsScroll, Modifier.width(176.dp).fillMaxHeight(), padFocus)
                 Facts(current, factsScroll, onScreenshot = { viewing = it }, Modifier.weight(1f).fillMaxHeight())
             }
         }
@@ -261,9 +286,20 @@ private fun ArtAndActions(
     onSettings: () -> Unit,
     scroll: ScrollState,
     modifier: Modifier,
+    padFocus: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val game = details.focus.game
+    // On a page the pad drives, Play has the focus as each game's details open. Compose won't
+    // focus a button in touch mode, which the page may open in (the library was tapped), so it
+    // goes to keyboard mode first, as a D-pad press would: the ring shows where the pad is.
+    val playFocus = remember { FocusRequester() }
+    val inputMode = LocalInputModeManager.current
+    if (padFocus) LaunchedEffect(game.id) {
+        inputMode.requestInputMode(InputMode.Keyboard)
+        withFrameNanos {}
+        runCatching { playFocus.requestFocus() }
+    }
     val installed = details.download?.state == DownloadState.INSTALLED
     var deleteArmed by remember(game.id) { mutableStateOf(false) }
     LaunchedEffect(deleteArmed) {
@@ -319,7 +355,7 @@ private fun ArtAndActions(
                 }
             }
             Spacer(Modifier.height(4.dp))
-            DetailsButton(GameDetailsFormat.primaryLabel(game, details.download), ButtonStyle.PRIMARY, onPlay)
+            BusyDetailsButton(GameDetailsFormat.primaryLabel(game, details.download), ButtonStyle.PRIMARY, null, false, onPlay, Modifier.focusRequester(playFocus))
             if (details.art.hasManual) {
                 // A fetch shows on the button itself, in view without scrolling (it's one of the first three).
                 when (manualFetch) {
@@ -397,23 +433,32 @@ private fun DetailsButton(label: String, style: ButtonStyle, onClick: () -> Unit
 
 /** A details button that, while [isBusy], shows a ring filled to [progress] (or turning, unknown) and takes no presses. */
 @Composable
-private fun BusyDetailsButton(label: String, style: ButtonStyle, progress: Float?, isBusy: Boolean, onClick: () -> Unit) {
+private fun BusyDetailsButton(label: String, style: ButtonStyle, progress: Float?, isBusy: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(10.dp)
+    // Marked as the look list's rows are, so the pad shows where it is; touch never focuses it.
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val bringIntoView = remember { BringIntoViewRequester() }
+    LaunchedEffect(focused) { if (focused) bringIntoView.bringIntoView() }
     val (fill, text) = when (style) {
         ButtonStyle.PRIMARY -> colors.primary to colors.onPrimary
         ButtonStyle.PLAIN -> colors.surface.copy(alpha = 0.85f) to colors.onSurface
         ButtonStyle.DANGER -> colors.surface.copy(alpha = 0.85f) to colors.error
     }
     Box(
-        Modifier
+        modifier
             .fillMaxWidth()
             .height(BUTTON_HEIGHT)
+            .bringIntoViewRequester(bringIntoView)
             .clip(shape)
             .background(fill)
-            .border(1.dp, if (style == ButtonStyle.DANGER) colors.error.copy(alpha = 0.5f) else Color.Transparent, shape)
+            .then(
+                if (focused) Modifier.border(2.dp, if (style == ButtonStyle.PRIMARY) colors.onSurface else colors.primary, shape)
+                else Modifier.border(1.dp, if (style == ButtonStyle.DANGER) colors.error.copy(alpha = 0.5f) else Color.Transparent, shape),
+            )
             // Busy, it takes no presses: one fetch at a time.
-            .clickable(enabled = !isBusy, onClick = onClick),
+            .clickable(interactionSource = interaction, indication = LocalIndication.current, enabled = !isBusy, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

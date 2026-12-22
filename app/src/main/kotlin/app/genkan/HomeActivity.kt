@@ -33,6 +33,7 @@ import app.genkan.play.SessionTracker
 import app.genkan.home.HomeAppComponent
 import app.genkan.home.SecondaryHomeComponent
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.genkan.input.HomeKeys
@@ -80,7 +81,7 @@ private const val TAG = "HomeActivity"
 private const val REFOCUS_DELAY_MS = 600L
 
 /** Screens that are forms, driven by Compose focus rather than a ViewModel. */
-private val FORMS = setOf(Screen.LOGIN, Screen.ANKI, Screen.READING_LOG, Screen.RETROACHIEVEMENTS, Screen.YOMIKATA, Screen.YOMIKATA_SERVERS, Screen.ANKI_SERVER, Screen.WORDS, Screen.CONSOLE, Screen.HEADPHONES, Screen.NOTICE, Screen.TUNING_STEPS)
+private val FORMS = setOf(Screen.LOGIN, Screen.ANKI, Screen.READING_LOG, Screen.RETROACHIEVEMENTS, Screen.YOMIKATA, Screen.YOMIKATA_SERVERS, Screen.ANKI_SERVER, Screen.WORDS, Screen.CONSOLE, Screen.HEADPHONES, Screen.NOTICE, Screen.TUNING_STEPS, Screen.DETAILS)
 
 /** Top screen (display 0): the launcher. In Phase 0 it only hosts the setup screen. */
 @AndroidEntryPoint
@@ -106,6 +107,8 @@ class HomeActivity : ComponentActivity() {
     private val consoleViewModel: ConsoleViewModel by viewModels()
     private val tuningStepsViewModel: TuningStepsViewModel by viewModels()
     private val headphonesViewModel: app.genkan.ui.HeadphonesViewModel by viewModels()
+    /** The focused game's details, as a page on a device with one screen (Y in the library). */
+    private val gameDetailsViewModel: app.genkan.ui.GameDetailsViewModel by viewModels()
 
     private val roleRequest = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         Log.d(TAG, "ROLE_HOME request returned ${it.resultCode}")
@@ -141,6 +144,7 @@ class HomeActivity : ComponentActivity() {
                     )
                     LibraryEvent.OpenSystemQuickSettings -> openSystemQuickSettings()
                     LibraryEvent.OpenAndroidSettings -> openAndroidSettings()
+                    LibraryEvent.OpenDetails -> appViewModel.openDetails()
                     LibraryEvent.NeedNotifications -> if (!askedForNotifications &&
                         checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                     ) {
@@ -180,6 +184,14 @@ class HomeActivity : ComponentActivity() {
                     Screen.HEADPHONES -> HeadphonesScreen(headphonesViewModel)
                     Screen.NOTICE -> NoticeScreen()
                     Screen.TUNING_STEPS -> TuningStepsScreen(tuningStepsViewModel)
+                    // The library's own ways from the details (Sort & view, Apps, the backlog)
+                    // are the bottom screen's; here B goes back to the library for them.
+                    Screen.DETAILS -> {
+                        val onPage by libraryViewModel.detailsOnPage.collectAsStateWithLifecycle()
+                        // A second screen came (or came back): the details are its again.
+                        LaunchedEffect(onPage) { if (!onPage) appViewModel.closeDetails() }
+                        app.genkan.ui.GameDetailsScreen(gameDetailsViewModel, onShowReader = {}, chips = false, padFocus = true)
+                    }
                 }
             } }
         }
@@ -374,6 +386,16 @@ class HomeActivity : ComponentActivity() {
                 pad == PadKey.B -> appViewModel.closePage()
                 pad == PadKey.START -> appViewModel.closeSettings()
                 pad == null || !dictionariesViewModel.onKey(pad) -> return super.dispatchKeyEvent(event)
+            }
+            // The details page: the D-pad moves Compose focus between its buttons, A presses (FORMS);
+            // B closes what's open over it (a sheet, the manual, a screenshot), then the page.
+            Screen.DETAILS -> when (pad) {
+                PadKey.B -> if (!BottomBack.handle()) appViewModel.closeDetails()
+                PadKey.START -> {
+                    viewModel.checkServers()
+                    appViewModel.openSettings()
+                }
+                else -> return super.dispatchKeyEvent(event)
             }
             Screen.LOGIN -> appViewModel.openSettings()
             Screen.HOME_OFFER -> {

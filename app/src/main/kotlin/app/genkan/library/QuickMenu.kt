@@ -15,6 +15,8 @@ object QuickMenu {
         FAVOURITES("Favourites"),
         MOST_PLAYED("Most played"),
         DELETE("Delete download"),
+        /** On one screen, where Y opens the details instead. */
+        SYNC("Sync now"),
     }
 
     /** Which page is up: the list of [Item]s, or the most played games. */
@@ -27,9 +29,10 @@ object QuickMenu {
      * What the menu offers now: a random game when the console has more than one ([games]), one on
      * this device when more than one is ([installed]): a roll of one could only land where it is; the two shelves when they're there ([hasRecent],
      * [hasFavourites]), "Most played" when anything has been played ([hasPlayed]), and deleting
-     * the focused game's download when it's on this device ([focusedInstalled]).
+     * the focused game's download when it's on this device ([focusedInstalled]), and a sync when
+     * Y doesn't start one ([sync]: on one screen, Y opens the details).
      */
-    fun items(games: Int, installed: Int, hasRecent: Boolean, hasFavourites: Boolean, hasPlayed: Boolean, focusedInstalled: Boolean): List<Item> =
+    fun items(games: Int, installed: Int, hasRecent: Boolean, hasFavourites: Boolean, hasPlayed: Boolean, focusedInstalled: Boolean, sync: Boolean = false): List<Item> =
         buildList {
             if (games > 1) add(Item.RANDOM)
             if (installed > 1) add(Item.RANDOM_HERE)
@@ -37,6 +40,7 @@ object QuickMenu {
             if (hasFavourites) add(Item.FAVOURITES)
             if (hasPlayed) add(Item.MOST_PLAYED)
             if (focusedInstalled) add(Item.DELETE)
+            if (sync) add(Item.SYNC)
         }
 
     /**

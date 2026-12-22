@@ -108,50 +108,53 @@ fun LibraryScreen(viewModel: LibraryViewModel) {
     val section by viewModel.section.collectAsStateWithLifecycle()
     val quickMenu by viewModel.quickMenu.collectAsStateWithLifecycle()
     val quickSettings by viewModel.quickSettings.collectAsStateWithLifecycle()
-    LibraryContent(
-        drawer = DrawerState(drawerRows, drawerFocus, drawerChoices.pinned.toSet(), notice, drawerShowHidden, drawerMenu).takeIf { drawerOpen },
-        drawerIcon = viewModel::drawerIcon,
-        onDrawerTap = viewModel::tapDrawerApp,
-        onDrawerLongPress = viewModel::openDrawerMenu,
-        onDrawerPin = viewModel::togglePin,
-        onDrawerHide = viewModel::toggleHidden,
-        onDrawerShowHidden = viewModel::toggleShowHidden,
-        onCloseDrawerMenu = viewModel::closeDrawerMenu,
-        onCloseDrawer = viewModel::closeDrawer,
-        footer = footer,
-        section = section,
-        quickMenu = quickMenu,
-        onQuickMenuTap = viewModel::chooseQuickMenu,
-        onCloseQuickMenu = viewModel::closeQuickMenu,
-        quickSettings = quickSettings,
-        onQuickSettingTap = viewModel::chooseQuickSetting,
-        onBrightnessStep = viewModel::stepBrightness,
-        onCloseQuickSettings = viewModel::closeQuickSettings,
-        favourites = favourites,
-        turn = ShelfTurn(turnedId) { BoxTurn.canTurn(it, fullBox) },
-        order = order,
-        orderPanel = orderPanel,
-        onToggleOrderPanel = viewModel::toggleOrderPanel,
-        onOrder = viewModel::setOrder,
-        view = view,
-        platforms = platforms,
-        games = shelf.games,
-        gamesFor = shelf.platformId,
-        focus = focus,
-        sync = sync,
-        downloads = downloads,
-        notice = notice,
-        // New when a file was found replaced on the server, so the shelf makes its art again.
-        coverModel = remember(artVersions) { { game: GameEntity -> viewModel.coverModel(game) } },
-        artModel = remember(artVersions) { { path: String? -> viewModel.artModel(path) } },
-        emulatorFor = viewModel::emulatorFor,
-        onSelectPlatform = viewModel::selectPlatform,
-        onColumns = { viewModel.columns = it },
-        onSelectGame = viewModel::selectGame,
-        onToggleView = viewModel::toggleView,
-        insert = insert,
-        onSkipInsert = { viewModel.skipInsert() },
-    )
+    val detailsOnPage by viewModel.detailsOnPage.collectAsStateWithLifecycle()
+    androidx.compose.runtime.CompositionLocalProvider(Hints.LocalDetailsOnPage provides detailsOnPage) {
+        LibraryContent(
+            drawer = DrawerState(drawerRows, drawerFocus, drawerChoices.pinned.toSet(), notice, drawerShowHidden, drawerMenu).takeIf { drawerOpen },
+            drawerIcon = viewModel::drawerIcon,
+            onDrawerTap = viewModel::tapDrawerApp,
+            onDrawerLongPress = viewModel::openDrawerMenu,
+            onDrawerPin = viewModel::togglePin,
+            onDrawerHide = viewModel::toggleHidden,
+            onDrawerShowHidden = viewModel::toggleShowHidden,
+            onCloseDrawerMenu = viewModel::closeDrawerMenu,
+            onCloseDrawer = viewModel::closeDrawer,
+            footer = footer,
+            section = section,
+            quickMenu = quickMenu,
+            onQuickMenuTap = viewModel::chooseQuickMenu,
+            onCloseQuickMenu = viewModel::closeQuickMenu,
+            quickSettings = quickSettings,
+            onQuickSettingTap = viewModel::chooseQuickSetting,
+            onBrightnessStep = viewModel::stepBrightness,
+            onCloseQuickSettings = viewModel::closeQuickSettings,
+            favourites = favourites,
+            turn = ShelfTurn(turnedId) { BoxTurn.canTurn(it, fullBox) },
+            order = order,
+            orderPanel = orderPanel,
+            onToggleOrderPanel = viewModel::toggleOrderPanel,
+            onOrder = viewModel::setOrder,
+            view = view,
+            platforms = platforms,
+            games = shelf.games,
+            gamesFor = shelf.platformId,
+            focus = focus,
+            sync = sync,
+            downloads = downloads,
+            notice = notice,
+            // New when a file was found replaced on the server, so the shelf makes its art again.
+            coverModel = remember(artVersions) { { game: GameEntity -> viewModel.coverModel(game) } },
+            artModel = remember(artVersions) { { path: String? -> viewModel.artModel(path) } },
+            emulatorFor = viewModel::emulatorFor,
+            onSelectPlatform = viewModel::selectPlatform,
+            onColumns = { viewModel.columns = it },
+            onSelectGame = viewModel::selectGame,
+            onToggleView = viewModel::toggleView,
+            insert = insert,
+            onSkipInsert = { viewModel.skipInsert() },
+        )
+    }
 }
 
 /**
@@ -305,7 +308,7 @@ private fun LibraryBody(
             }
             val gridGame = games.getOrNull(focus.gameIndex)
             HintRow(
-                Hints.library(gridGame, gridGame?.let { downloads[it.id] }, emulatorFor, favourite = gridGame?.id in favourites, grid = true),
+                Hints.library(gridGame, gridGame?.let { downloads[it.id] }, emulatorFor, favourite = gridGame?.id in favourites, grid = true, details = Hints.LocalDetailsOnPage.current),
                 Modifier.padding(top = 12.dp),
                 wrap = true,
             )
@@ -629,7 +632,7 @@ private fun CalmFooter(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        HintRow(Hints.library(game, download, emulatorFor, favourite = favourite), Modifier.padding(start = 16.dp, bottom = 2.dp))
+        HintRow(Hints.library(game, download, emulatorFor, favourite = favourite, details = Hints.LocalDetailsOnPage.current), Modifier.padding(start = 16.dp, bottom = 2.dp))
     }
 }
 

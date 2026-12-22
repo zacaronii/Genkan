@@ -21,7 +21,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-enum class Screen { LOADING, LOGIN, HOME_OFFER, LIBRARY, SETTINGS, DICTIONARIES, ANKI, READING_LOG, RETROACHIEVEMENTS, YOMIKATA, YOMIKATA_SERVERS, ANKI_SERVER, WORDS, CONSOLE, HEADPHONES, NOTICE, TUNING_STEPS }
+enum class Screen { LOADING, LOGIN, HOME_OFFER, LIBRARY, SETTINGS, DICTIONARIES, ANKI, READING_LOG, RETROACHIEVEMENTS, YOMIKATA, YOMIKATA_SERVERS, ANKI_SERVER, WORDS, CONSOLE, HEADPHONES, NOTICE, TUNING_STEPS, DETAILS }
 
 /** Top-screen navigation: the library when signed in, the login otherwise, settings on Start. */
 @HiltViewModel
@@ -40,12 +40,19 @@ class AppViewModel @Inject constructor(
     /** The offer to make Genkan the Home screen is up (HomeOffer). */
     private val homeOffer = MutableStateFlow(false)
 
-    val screen: StateFlow<Screen> = combine(session.state, settingsOpen, page, homeOffer) { state, settings, page, offer ->
+    /** The focused game's details, as a page over the library (a single screen's; Y opens it). */
+    private val detailsOpen = MutableStateFlow(false)
+
+    val screen: StateFlow<Screen> = combine(session.state, settingsOpen, page, homeOffer, detailsOpen) { state, settings, page, offer, details ->
         when {
             settings && page != null -> page
             settings -> Screen.SETTINGS
             state is RomMState.Loading -> Screen.LOADING
-            state is RomMState.SignedIn -> if (offer) Screen.HOME_OFFER else Screen.LIBRARY
+            state is RomMState.SignedIn -> when {
+                offer -> Screen.HOME_OFFER
+                details -> Screen.DETAILS
+                else -> Screen.LIBRARY
+            }
             else -> Screen.LOGIN
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, Screen.LOADING)
@@ -118,5 +125,14 @@ class AppViewModel @Inject constructor(
 
     fun closePage() {
         page.value = null
+    }
+
+    /** The focused game's details as a page of their own, for a device with one screen. */
+    fun openDetails() {
+        detailsOpen.value = true
+    }
+
+    fun closeDetails() {
+        detailsOpen.value = false
     }
 }
