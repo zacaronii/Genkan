@@ -204,6 +204,7 @@ class HomeActivity : ComponentActivity() {
                             onShowReader = { gameDetailsViewModel.details.value?.focus?.game?.let(::openLines) },
                             chips = false,
                             padFocus = true,
+                            lines = libraryViewModel.linesOffered.collectAsStateWithLifecycle().value,
                         )
                     }
                     // Back in Genkan from a game in an emulator app, its play kept going: its reading.
@@ -323,6 +324,8 @@ class HomeActivity : ComponentActivity() {
      * becomes it, as its start would make it (a test play while a device round's switch is on).
      */
     private fun openLines(game: app.genkan.library.GameEntity) {
+        // Never off a live play: the buttons are hidden then, and a late press does nothing.
+        if (!libraryViewModel.linesOffered.value) return
         nowPlaying.started(game.id, game.name, game.platformSlug, test = testMode.active())
         appViewModel.openLines(game.name)
     }

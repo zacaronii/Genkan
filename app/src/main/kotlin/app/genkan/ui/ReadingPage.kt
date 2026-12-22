@@ -67,6 +67,13 @@ object LinesPlace {
     val hints = listOf(ButtonHint(PadButton.B, "Back"))
 
     fun header(title: String) = "Lines: $title"
+
+    /**
+     * Whether a game's lines are offered from the library: on one screen ([oneScreen]), and while
+     * no play is open, kept in an emulator app ([keptPlay]) or held in the built-in player
+     * ([builtInHeld]). Opening them makes the game what's playing, which mustn't move off a live play.
+     */
+    fun offered(oneScreen: Boolean, keptPlay: Boolean, builtInHeld: Boolean): Boolean = oneScreen && !keptPlay && !builtInHeld
 }
 
 /** The reader as a page of its own: [header] above it, [hints] below. */
