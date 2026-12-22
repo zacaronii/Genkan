@@ -3,6 +3,7 @@ package app.genkan.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -68,10 +69,13 @@ fun ButtonGlyph(button: PadButton, modifier: Modifier = Modifier) {
     }
 }
 
-/** A row of hints, each its glyphs then its action, as every screen shows what the pad does. */
+/**
+ * A row of hints, each its glyphs then its action, as every screen shows what the pad does. With
+ * [wrap], hints that don't fit go on to another line.
+ */
 @Composable
-fun HintRow(hints: List<ButtonHint>, modifier: Modifier = Modifier) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+fun HintRow(hints: List<ButtonHint>, modifier: Modifier = Modifier, wrap: Boolean = false) {
+    val each: @Composable () -> Unit = {
         for (hint in hints) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 hint.buttons.forEach { ButtonGlyph(it) }
@@ -83,6 +87,18 @@ fun HintRow(hints: List<ButtonHint>, modifier: Modifier = Modifier) {
                 )
             }
         }
+    }
+    if (wrap) {
+        // Hints that don't fit go on to the next line, each whole, rather than squeezing the
+        // last one down a letter at a time (the cover grid's pane on a 4:3 screen).
+        FlowRow(
+            modifier,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) { each() }
+    } else {
+        Row(modifier, horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) { each() }
     }
 }
 
