@@ -12,11 +12,16 @@ object ScriptScreen {
 
     /**
      * [layouts] on a picture at [bounds] (left, top, right, bottom, as fractions of the view). Only
-     * the upper screen's: a DS's lower one isn't under this overlay.
+     * the upper screen's: a DS's lower one isn't under this overlay, or its touches are the game's.
+     *
+     * With two screens ([core]), [bounds] are the whole stacked frame's, and a layout's space says
+     * which it is on: taller than wide, the whole frame (a script that asked reader.picture(), as
+     * the DS ones do: 256 by 384); else one screen (the default without a space: 256 by 192).
      */
-    fun of(layouts: List<ScriptReader.WindowLayout>, bounds: FloatArray): ScreenText {
-        val (left, top, right, bottom) = bounds.toList()
+    fun of(layouts: List<ScriptReader.WindowLayout>, bounds: FloatArray, core: CoreDef? = null): ScreenText {
         val lines = layouts.filter { it.screen == 0 && it.width > 0 && it.height > 0 }.flatMap { layout ->
+            val oneOfTwo = core?.twoScreens == true && layout.width > layout.height
+            val (left, top, right, bottom) = (if (oneOfTwo) SplitPicture.upper(bounds, core.lowerOnTop) else bounds).toList()
             fun x(v: Float) = left + v / layout.width * (right - left)
             fun y(v: Float) = top + v / layout.height * (bottom - top)
             rows(layout).map { row ->

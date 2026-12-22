@@ -17,10 +17,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
@@ -105,11 +103,10 @@ fun LookPicker(
         found
     }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = (selectedIndex - 2).coerceAtLeast(0))
-    // A frame first: the selected row is a lazy item, laid out (and its requester attached) after this runs.
-    if (focusSelected) LaunchedEffect(Unit) { withFrameNanos {}; runCatching { focus.requestFocus() } }
     Column(
         modifier
             .fillMaxSize()
+            .padSheet(focusSelected, focus)
             // A touch anywhere on the list is the list's: hit here, it never reaches the buttons or chips underneath.
             .pointerInput(Unit) {}
             .backgroundToEdge(colors.background)

@@ -18,6 +18,7 @@ import androidx.lifecycle.lifecycleScope
 import app.genkan.capture.CaptureConsentActivity
 import app.genkan.core.BuiltInPlayer
 import app.genkan.core.ReaderPlace
+import app.genkan.manual.ManualFetch
 import app.genkan.ui.GenkanTheme
 import app.genkan.ui.HeadphonesViewModel
 import app.genkan.ui.PlayManualLayer
@@ -59,6 +60,11 @@ class ReaderPanelActivity : ComponentActivity() {
         setFinishOnTouchOutside(true)
         forManual = savedInstanceState?.getBoolean(EXTRA_MANUAL) ?: intent.getBooleanExtra(EXTRA_MANUAL, false)
         if (savedInstanceState == null && forManual) reader.manual.show()
+        // Made again in a new process, the manual it was opened for is gone: back to the game.
+        else if (ReaderPlace.manualLost(forManual, open = reader.manual.open.value != null, fetching = reader.manual.fetch.value is ManualFetch.Busy)) {
+            finish()
+            return
+        }
         // The whole screen while a manual is open; for one opened from the pause menu, its closing is the panel's.
         lifecycleScope.launch {
             var wasOpen = false
@@ -97,6 +103,12 @@ class ReaderPanelActivity : ComponentActivity() {
     private fun fitTo(manual: Boolean) {
         val height = if (manual) WindowManager.LayoutParams.MATCH_PARENT else (resources.displayMetrics.heightPixels * ReaderPlace.PANEL_SHARE).toInt()
         window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, height)
+    }
+
+    /** However it closes, the manual closes with it: left open, the next Reader would show it instead. */
+    override fun finish() {
+        reader.manual.hide()
+        super.finish()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

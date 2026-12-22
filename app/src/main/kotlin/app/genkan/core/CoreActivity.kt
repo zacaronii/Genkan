@@ -823,7 +823,7 @@ class CoreActivity : ComponentActivity() {
             val h = ICoreHost.Stub.asInterface(binder)
             host = h
             try {
-                h.attach(session, romId, core.id, look.name)
+                h.attach(session, romId, core.id, look.name, core.splitScreens)
             } catch (e: RemoteException) {
                 Log.w(TAG, "Reader unreachable: $e")
             }

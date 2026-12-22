@@ -1,5 +1,18 @@
 package app.genkan.ui
 
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.Key
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -25,11 +38,25 @@ import app.genkan.cheevos.RaAchievement
  * running game): earned ones starred, each with its points and progress. Close or Back closes it.
  */
 @Composable
-fun AchievementsSheet(title: String, achievements: List<RaAchievement>, onClose: () -> Unit, modifier: Modifier = Modifier) {
+fun AchievementsSheet(title: String, achievements: List<RaAchievement>, onClose: () -> Unit, modifier: Modifier = Modifier, padFocus: Boolean = false) {
     val colors = MaterialTheme.colorScheme
+    // With the pad, Close has the focus (nothing in the list can), and up and down scroll the list.
+    val close = remember { FocusRequester() }
+    val list = rememberLazyListState()
+    val scrolls = rememberCoroutineScope()
     Column(
         modifier
             .fillMaxSize()
+            .padSheet(padFocus, close)
+            .onPreviewKeyEvent { event ->
+                val by = when (event.key) {
+                    Key.DirectionDown -> ManualKeys.SCROLL_SHARE
+                    Key.DirectionUp -> -ManualKeys.SCROLL_SHARE
+                    else -> return@onPreviewKeyEvent false
+                }
+                if (event.type == KeyEventType.KeyDown) scrolls.launch { list.animateScrollBy(by * list.layoutInfo.viewportSize.height) }
+                true
+            }
             .pointerInput(Unit) {}
             .backgroundToEdge(colors.background)
             .padding(16.dp),
@@ -37,10 +64,10 @@ fun AchievementsSheet(title: String, achievements: List<RaAchievement>, onClose:
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge, color = colors.primary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Chip("Close", onClose)
+            Box(Modifier.focusRequester(close)) { Chip("Close", onClose) }
         }
         Text(AchievementsText.summary(achievements), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+        LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
             items(achievements, key = { it.id }) { a ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     // Its badge: the one kept by the player when there is one, else fetched (and kept by Coil).

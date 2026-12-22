@@ -65,9 +65,10 @@ class GameOverlay @Inject constructor(
         // What the player draws while on: where a Yomikata script says its texts are, while any
         // is up, else OCR's lines; nothing while off. OCR reads a split DS's whole stacked frame,
         // whose places aren't the top display's: there only the script's lines are drawn.
+        // Split or not is the player's own word (CoreGame.core), settled as the game started.
         scope.launch {
-            combine(enabled, ocr.screen, builtIn.scriptScreen, player.game, dualScreen.status) { on, screen, script, game, status ->
-                val ocrFits = game == null || !SplitPicture.split(game.core, status.mode)
+            combine(enabled, ocr.screen, builtIn.scriptScreen, player.game) { on, screen, script, game ->
+                val ocrFits = game == null || !game.core.splitScreens
                 Triple(on, if (script.lines.isNotEmpty()) script else if (ocrFits) screen else ScreenText.EMPTY, game)
             }
                 .distinctUntilChanged()

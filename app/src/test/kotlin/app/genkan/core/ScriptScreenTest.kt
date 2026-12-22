@@ -78,4 +78,50 @@ class ScriptScreenTest {
         assertEquals(text, hit.text)
         assertEquals(text.indexOf('お'), hit.offset)
     }
+
+    /** A cell on a DS, in [width] by [height]. */
+    private fun onDs(width: Float, height: Float, x: Float, y: Float) =
+        ScriptReader.WindowLayout("w", "あ", "dialogue", width, height, listOf(floatArrayOf(x, y, 13f, 14f)), 0)
+
+    private val melonds = CoreCatalog.byId("melonds")!!
+
+    @Test
+    fun `a DS split over two displays has the same row in the same place, by the screen or by the whole picture`() {
+        // The upper screen fills its display's height: the whole frame is twice as tall.
+        val whole = SplitPicture.whole(floatArrayOf(0.125f, 0f, 0.875f, 1f), lowerOnTop = false)
+        // Yomikata's DS size when a script gives none, 256 by 192 for each screen: a row at 150.
+        val byScreen = ScriptScreen.of(listOf(onDs(256f, 192f, 18f, 150f)), whole, melonds).lines.single()
+        // What its DS scripts give, reader.picture(): both screens stacked, 256 by 384.
+        val byPicture = ScriptScreen.of(listOf(onDs(256f, 384f, 18f, 150f)), whole, melonds).lines.single()
+        for (line in listOf(byScreen, byPicture)) {
+            assertEquals(150f / 192f, line.top, 1e-6f)
+            assertEquals(164f / 192f, line.bottom, 1e-6f)
+            assertEquals(0.125f + 18f / 256f * 0.75f, line.left, 1e-6f)
+        }
+    }
+
+    @Test
+    fun `a DS drawn whole on one screen has the row in its upper half, and one on the lower screen in its lower`() {
+        val alone = melonds.asPlayed(split = false)
+        val picture = floatArrayOf(0.3f, 0f, 0.7f, 1f)
+        assertEquals(75f / 192f, ScriptScreen.of(listOf(onDs(256f, 192f, 18f, 150f)), picture, alone).lines.single().top, 1e-6f)
+        assertEquals(75f / 192f, ScriptScreen.of(listOf(onDs(256f, 384f, 18f, 150f)), picture, alone).lines.single().top, 1e-6f)
+        assertEquals(336f / 384f, ScriptScreen.of(listOf(onDs(256f, 384f, 18f, 336f)), picture, alone).lines.single().top, 1e-6f)
+    }
+
+    @Test
+    fun `a 3DS's upper screen is the second half of its swapped frame, and the first once whole`() {
+        val azahar = CoreCatalog.byId("azahar_libretro")!!
+        fun line(core: CoreDef, bounds: FloatArray) = ScriptScreen.of(
+            listOf(ScriptReader.WindowLayout("w", "あ", "dialogue", 400f, 240f, listOf(floatArrayOf(40f, 180f, 20f, 20f)), 0)), bounds, core,
+        ).lines.single()
+        assertEquals(0.75f, line(azahar, SplitPicture.whole(floatArrayOf(0f, 0f, 1f, 1f), lowerOnTop = true)).top, 1e-6f)
+        assertEquals(0.375f, line(azahar.asPlayed(split = false), floatArrayOf(0f, 0f, 1f, 1f)).top, 1e-6f)
+    }
+
+    @Test
+    fun `a console with one screen has the whole picture, wide as its space is`() {
+        val snes = CoreCatalog.byId("snes9x")!!
+        assertEquals(112f / 224f, ScriptScreen.of(listOf(onDs(256f, 224f, 0f, 112f)), floatArrayOf(0f, 0f, 1f, 1f), snes).lines.single().top, 1e-6f)
+    }
 }

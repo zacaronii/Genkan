@@ -1,5 +1,15 @@
 package app.genkan.ui
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.Key
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -110,6 +120,11 @@ fun GameDetailsScreen(
     val details by viewModel.details.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
     val manualFetch by viewModel.manualFetch.collectAsStateWithLifecycle()
+    val pickingLook by viewModel.pickingLook.collectAsStateWithLifecycle()
+    val settingsOpen by viewModel.settingsOpen.collectAsStateWithLifecycle()
+    val achievementsOpen by viewModel.achievementsOpen.collectAsStateWithLifecycle()
+    val achievements by viewModel.achievements.collectAsStateWithLifecycle()
+    val manual by viewModel.manual.collectAsStateWithLifecycle()
     // Each game's details start at the top.
     val scroll = remember(details?.focus?.game?.id) { ScrollState(0) }
     GameDetailsContent(
@@ -124,7 +139,7 @@ fun GameDetailsScreen(
         onLook = viewModel::openLookPicker,
         onResetTuning = viewModel::resetTuning,
         onResolveSave = viewModel::resolveSave,
-        achievements = viewModel.achievements.collectAsStateWithLifecycle().value,
+        achievements = achievements,
         onAchievements = viewModel::openAchievements,
         onSettings = viewModel::openSettings,
         notice = notice,
@@ -133,8 +148,8 @@ fun GameDetailsScreen(
         chips = chips,
         padFocus = padFocus,
         lines = lines,
+        covered = manual != null || (pickingLook && details?.look != null) || (settingsOpen && details?.settings != null) || (achievementsOpen && achievements != null),
     )
-    val pickingLook by viewModel.pickingLook.collectAsStateWithLifecycle()
     details?.look?.takeIf { pickingLook }?.let { look ->
         BottomBackHandler(onBack = viewModel::closeLookPicker)
         LookPicker(
@@ -144,9 +159,9 @@ fun GameDetailsScreen(
             suits = ScreenLook.suiting(details!!.focus.game.platformSlug),
             onPick = viewModel::pickLook,
             onClose = viewModel::closeLookPicker,
+            focusSelected = padFocus,
         )
     }
-    val settingsOpen by viewModel.settingsOpen.collectAsStateWithLifecycle()
     details?.settings?.takeIf { settingsOpen }?.let { settings ->
         BottomBackHandler(onBack = viewModel::closeSettings)
         GameSettingsSheet(
@@ -155,15 +170,13 @@ fun GameDetailsScreen(
             onPress = viewModel::pressSetting,
             onReset = viewModel::resetSettings,
             onClose = viewModel::closeSettings,
+            padFocus = padFocus,
         )
     }
-    val achievementsOpen by viewModel.achievementsOpen.collectAsStateWithLifecycle()
-    val achievements by viewModel.achievements.collectAsStateWithLifecycle()
     achievements?.takeIf { achievementsOpen }?.let { list ->
         BottomBackHandler(onBack = viewModel::closeAchievements)
-        AchievementsSheet(title = "${details!!.focus.game.name}: achievements", achievements = list, onClose = viewModel::closeAchievements)
+        AchievementsSheet(title = "${details!!.focus.game.name}: achievements", achievements = list, onClose = viewModel::closeAchievements, padFocus = padFocus)
     }
-    val manual by viewModel.manual.collectAsStateWithLifecycle()
     manual?.let { file -> manualView(file, viewModel::closeManual) }
 }
 
@@ -205,15 +218,19 @@ fun GameDetailsContent(
     padFocus: Boolean = false,
     /** Whether the page offers the game's lines (only without [chips]). */
     lines: Boolean = true,
+    /** Whether a sheet or the manual is over it: the pad is then that one's ([padPage]). */
+    covered: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val current = details ?: return Box(Modifier.fillMaxSize().backgroundToEdge(colors.background))
     val game = current.focus.game
     var viewing by remember(game.id) { mutableStateOf(initialScreenshot) }
+    val playFocus = remember { FocusRequester() }
+    val memory = remember(game.id) { PadFocusMemory() }
 
     Box(Modifier.fillMaxSize().backgroundToEdge(colors.background)) {
         Box(Modifier.fillMaxSize().toEdge()) { Backdrop(current) }
-        Column(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalPadFocusMemory provides memory.takeIf { padFocus }) { Column(Modifier.fillMaxSize().padPage(padFocus, covered || viewing != null, memory, playFocus)) {
             Row(
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -236,12 +253,12 @@ fun GameDetailsContent(
                 Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                ArtAndActions(current, notice, manualFetch, onPlay, onOpenManual, onDelete, onToggleFavourite, onLook, onResetTuning, onResolveSave, achievements, onAchievements, onSettings, actionsScroll, Modifier.width(176.dp).fillMaxHeight(), padFocus, onLines = onShowReader.takeIf { !chips && lines })
+                ArtAndActions(current, notice, manualFetch, onPlay, onOpenManual, onDelete, onToggleFavourite, onLook, onResetTuning, onResolveSave, achievements, onAchievements, onSettings, actionsScroll, Modifier.width(176.dp).fillMaxHeight(), padFocus, playFocus, onLines = onShowReader.takeIf { !chips && lines })
                 Facts(current, factsScroll, onScreenshot = { viewing = it }, Modifier.weight(1f).fillMaxHeight())
             }
-        }
+        } }
         viewing?.let { start ->
-            ScreenshotViewer(current.art.screenshots, start, onClose = { viewing = null })
+            ScreenshotViewer(current.art.screenshots, start, onClose = { viewing = null }, padFocus)
         }
     }
 }
@@ -291,7 +308,8 @@ private fun ArtAndActions(
     onSettings: () -> Unit,
     scroll: ScrollState,
     modifier: Modifier,
-    padFocus: Boolean = false,
+    padFocus: Boolean,
+    playFocus: FocusRequester,
     /** The game's lines in the reader, as a page of their own (one screen's: chips have the Backlog elsewhere); null: no button. */
     onLines: (() -> Unit)? = null,
 ) {
@@ -300,7 +318,6 @@ private fun ArtAndActions(
     // On a page the pad drives, Play has the focus as each game's details open. Compose won't
     // focus a button in touch mode, which the page may open in (the library was tapped), so it
     // goes to keyboard mode first, as a D-pad press would: the ring shows where the pad is.
-    val playFocus = remember { FocusRequester() }
     val inputMode = LocalInputModeManager.current
     if (padFocus) LaunchedEffect(game.id) {
         inputMode.requestInputMode(InputMode.Keyboard)
@@ -365,14 +382,17 @@ private fun ArtAndActions(
             BusyDetailsButton(GameDetailsFormat.primaryLabel(game, details.download), ButtonStyle.PRIMARY, null, false, onPlay, Modifier.focusRequester(playFocus))
             if (details.art.hasManual) {
                 // A fetch shows on the button itself, in view without scrolling (it's one of the first three).
-                when (manualFetch) {
-                    is ManualFetch.Busy -> BusyDetailsButton(
-                        manualFetch.progress?.let { "Fetching… ${(it * 100).toInt()}%" } ?: "Fetching the manual…",
-                        ButtonStyle.PLAIN, manualFetch.progress, isBusy = true, onClick = onOpenManual,
-                    )
-                    is ManualFetch.Failed -> DetailsButton(manualFetch.message, ButtonStyle.DANGER, onOpenManual)
-                    null -> DetailsButton("Open manual", ButtonStyle.PLAIN, onOpenManual)
-                }
+                // One button throughout, so the pad's focus stays on it.
+                val busy = manualFetch as? ManualFetch.Busy
+                BusyDetailsButton(
+                    when (manualFetch) {
+                        is ManualFetch.Busy -> manualFetch.progress?.let { "Fetching… ${(it * 100).toInt()}%" } ?: "Fetching the manual…"
+                        is ManualFetch.Failed -> manualFetch.message
+                        null -> "Open manual"
+                    },
+                    if (manualFetch is ManualFetch.Failed) ButtonStyle.DANGER else ButtonStyle.PLAIN,
+                    busy?.progress, isBusy = busy != null, onClick = onOpenManual,
+                )
             }
             onLines?.let { DetailsButton("Lines", ButtonStyle.PLAIN, it) }
             if (Favourites.canMark(game)) {
@@ -456,6 +476,7 @@ private fun BusyDetailsButton(label: String, style: ButtonStyle, progress: Float
     }
     Box(
         modifier
+            .remembersPadFocus()
             .fillMaxWidth()
             .height(BUTTON_HEIGHT)
             .bringIntoViewRequester(bringIntoView)
@@ -465,8 +486,9 @@ private fun BusyDetailsButton(label: String, style: ButtonStyle, progress: Float
                 if (focused) Modifier.border(2.dp, if (style == ButtonStyle.PRIMARY) colors.onSurface else colors.primary, shape)
                 else Modifier.border(1.dp, if (style == ButtonStyle.DANGER) colors.error.copy(alpha = 0.5f) else Color.Transparent, shape),
             )
-            // Busy, it takes no presses: one fetch at a time.
-            .clickable(interactionSource = interaction, indication = LocalIndication.current, enabled = !isBusy, onClick = onClick),
+            // Busy, it takes no presses (one fetch at a time) but keeps the pad's focus, which a disabled one would lose.
+            .semantics { if (isBusy) disabled() }
+            .clickable(interactionSource = interaction, indication = LocalIndication.current.takeUnless { isBusy }) { if (!isBusy) onClick() },
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -550,6 +572,7 @@ private fun Facts(details: GameDetails, scroll: ScrollState, onScreenshot: (Int)
                                 .height(80.dp)
                                 .aspectRatio(4f / 3f)
                                 .clip(RoundedCornerShape(8.dp))
+                                .remembersPadFocus()
                                 .clickable { onScreenshot(index) },
                         )
                     }
@@ -590,19 +613,32 @@ private fun ProgressBar(progress: Float) {
 
 /**
  * Screenshots over the whole screen, one at a time: swipe sideways between them. A tap on the
- * picture, the Close button, a swipe down or Back closes it.
+ * picture, the Close button, a swipe down or Back closes it. With the pad ([padFocus]), Close has
+ * the focus, and left and right go between them.
  */
 @Composable
-private fun ScreenshotViewer(screenshots: List<Any>, start: Int, onClose: () -> Unit) {
+private fun ScreenshotViewer(screenshots: List<Any>, start: Int, onClose: () -> Unit, padFocus: Boolean = false) {
     BottomBackHandler(onBack = onClose)
     val pager = rememberPagerState(initialPage = start.coerceIn(0, (screenshots.size - 1).coerceAtLeast(0))) { screenshots.size }
     // How far the screenshot has been pulled down; past the threshold, letting go closes it.
     var pulled by remember { mutableFloatStateOf(0f) }
     val closeAfter = with(LocalDensity.current) { SWIPE_CLOSE_DISTANCE.toPx() }
     val close by rememberUpdatedState(onClose)
+    val closeFocus = remember { FocusRequester() }
+    val turns = rememberCoroutineScope()
     Box(
         Modifier
             .fillMaxSize()
+            .padSheet(padFocus, closeFocus)
+            .onPreviewKeyEvent { event ->
+                val by = when (event.key) {
+                    Key.DirectionRight -> 1
+                    Key.DirectionLeft -> -1
+                    else -> return@onPreviewKeyEvent false
+                }
+                if (event.type == KeyEventType.KeyDown) turns.launch { pager.animateScrollToPage((pager.currentPage + by).coerceIn(0, (screenshots.size - 1).coerceAtLeast(0))) }
+                true
+            }
             .backgroundToEdge(Color.Black)
             // Only a vertical drag gets here: the pager keeps horizontal swipes for itself.
             .pointerInput(closeAfter) {
@@ -630,7 +666,7 @@ private fun ScreenshotViewer(screenshots: List<Any>, start: Int, onClose: () -> 
             color = Color.White,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
         )
-        Box(Modifier.align(Alignment.TopEnd).padding(12.dp)) {
+        Box(Modifier.align(Alignment.TopEnd).padding(12.dp).focusRequester(closeFocus)) {
             Chip("Close", onClose)
         }
     }

@@ -1,6 +1,17 @@
 package app.genkan.ui
 
 import android.app.Application
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
+import app.genkan.core.SettingSource
+import app.genkan.core.SettingRow
+import app.genkan.core.GameSettings
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -83,5 +94,132 @@ class DetailsPageFocusTest {
         compose.waitForIdle()
         compose.onAllNodes(SemanticsMatcher("focused") { it.config.getOrElse(SemanticsProperties.Focused) { false } })
             .fetchSemanticsNodes().let { assertEquals(0, it.size) }
+    }
+
+    private var plays = 0
+    private var deletes = 0
+    private var opened by mutableStateOf<String?>(null)
+    private var rows by mutableStateOf(
+        listOf(
+            SettingRow(GameSettings.GRAPHICS, "Graphics", "GL", SettingSource.GAME),
+            SettingRow("other", "Speed", "Normal", SettingSource.DEFAULT),
+        ),
+    )
+
+    /** The page with its sheets over it, as GameDetailsScreen puts them. */
+    private fun page() {
+        compose.setContent {
+            GameDetailsContent(
+                details = FakeData.fullDetails.copy(look = GameLook(null, ScreenLook.SHARP)),
+                onShowReader = {},
+                onPlay = { plays++ },
+                onDelete = { deletes++ },
+                onOpenManual = { opened = "manual" },
+                onLook = { opened = "look" },
+                chips = false,
+                padFocus = true,
+                covered = opened != null,
+            )
+            val close = { opened = null }
+            when (opened) {
+                "look" -> LookPicker("Look", null, onPick = {}, onClose = close, console = ScreenLook.SHARP, focusSelected = true)
+                "settings" -> GameSettingsSheet("Settings", rows, onPress = {}, onReset = { rows = rows.map { it.copy(source = SettingSource.DEFAULT) } }, onClose = close, padFocus = true)
+                "achievements" -> AchievementsSheet("Achievements", emptyList(), onClose = close, padFocus = true)
+                "manual" -> ManualViewer(FakeManual(pages = 3), onClose = close)
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun press(key: Key) {
+        compose.onRoot().performKeyInput { pressKey(key) }
+        compose.waitForIdle()
+    }
+
+    private val away = listOf(Key.DirectionUp, Key.DirectionUp, Key.DirectionLeft, Key.DirectionLeft, Key.DirectionDown, Key.DirectionDown, Key.DirectionDown, Key.DirectionRight)
+
+    @Test
+    fun `the look list takes the pad and keeps it, and its button has it again after`() {
+        page()
+        press(Key.DirectionDown)
+        press(Key.DirectionDown)
+        press(Key.DirectionDown)
+        press(Key.DirectionDown)
+        assertEquals("Look: console's (Sharp)", focusedLabel())
+        press(Key.DirectionCenter)
+        assertEquals("look", opened)
+        val behind = setOf("Play", "Open manual", "Lines", "Add to favourites", "Look: console's (Sharp)", "Delete download")
+        assertFalse(focusedLabel() in behind)
+        (away + List(ScreenLook.entries.size + 3) { Key.DirectionDown }).forEach {
+            press(it)
+            assertFalse("${focusedLabel()} is behind the list", focusedLabel() in behind)
+        }
+        compose.runOnIdle { opened = null }
+        compose.waitForIdle()
+        assertEquals("Look: console's (Sharp)", focusedLabel())
+        assertEquals(0 to 0, plays to deletes)
+    }
+
+    @Test
+    fun `the settings start on the first row, keep the pad when Reset goes, and give it back`() {
+        page()
+        press(Key.DirectionDown)
+        compose.runOnIdle { opened = "settings" }
+        compose.waitForIdle()
+        assertEquals("Graphics, GL, This game", focusedLabel().replace(SettingSource.GAME.label, "This game"))
+        // To Reset, which goes once pressed.
+        press(Key.DirectionUp)
+        if (focusedLabel() != "Reset") press(Key.DirectionLeft)
+        assertEquals("Reset", focusedLabel())
+        press(Key.DirectionCenter)
+        assertTrue(focusedLabel(), focusedLabel().startsWith("Graphics"))
+        compose.runOnIdle { opened = null }
+        compose.waitForIdle()
+        assertEquals("Open manual", focusedLabel())
+    }
+
+    @Test
+    fun `the achievements keep the pad on Close, which closes them`() {
+        page()
+        compose.runOnIdle { opened = "achievements" }
+        compose.waitForIdle()
+        away.forEach {
+            press(it)
+            assertEquals("Close", focusedLabel())
+        }
+        press(Key.DirectionCenter)
+        assertEquals(null, opened)
+        assertEquals("Play", focusedLabel())
+    }
+
+    @Test
+    fun `after the manual its button has the focus again`() {
+        page()
+        press(Key.DirectionDown)
+        press(Key.DirectionCenter)
+        assertEquals("manual", opened)
+        press(Key.DirectionDown)
+        press(Key.ButtonR1)
+        compose.runOnIdle { opened = null }
+        compose.waitForIdle()
+        assertEquals("Open manual", focusedLabel())
+    }
+
+    @Test
+    fun `a screenshot takes the pad, turns with it, and gives the focus back to the one pressed`() {
+        page()
+        fun shot(n: Int) = compose.onNode(hasContentDescription("Screenshot $n") and hasClickAction() and isFocused())
+        // Right from Play, to the facts' only buttons.
+        press(Key.DirectionRight)
+        shot(1).assertExists()
+        press(Key.DirectionCenter)
+        assertEquals("Close", focusedLabel())
+        press(Key.DirectionDown)
+        press(Key.DirectionUp)
+        press(Key.DirectionRight)
+        compose.onNodeWithText("2 / ${FakeData.fullDetails.art.screenshots.size}").assertExists()
+        compose.onNodeWithText("Close").performClick()
+        compose.waitForIdle()
+        shot(1).assertExists()
     }
 }

@@ -6,8 +6,12 @@ import android.os.ParcelFileDescriptor;
 import app.genkan.core.ICoreSession;
 
 interface ICoreHost {
-    /** A game started in the player; the session lasts until the player's process ends. */
-    void attach(ICoreSession session, long romId, String coreId, String look) = 1;
+    /**
+     * A game started in the player; the session lasts until the player's process ends. [split]:
+     * whether the core's two screens are drawn on two displays, as the player settled at its start
+     * for the whole play (CoreDef.splitScreens; false for a core with one screen).
+     */
+    void attach(ICoreSession session, long romId, String coreId, String look, boolean split) = 1;
 
     /** Mono 16-bit little-endian samples the game just played, the newest at endMs (wall clock). */
     oneway void audio(in byte[] pcm, int sampleRate, long endMs) = 2;

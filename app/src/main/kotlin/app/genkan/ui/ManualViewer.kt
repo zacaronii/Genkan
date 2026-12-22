@@ -129,6 +129,13 @@ object ManualKeys {
     /** The share of the viewer's height one press of up or down scrolls: some of the last stays in sight. */
     const val SCROLL_SHARE = 0.6f
 
+    /**
+     * The page a [Page] move goes to from [shown], whose top is [top] from the viewer's (negative:
+     * scrolled into it), of [count]: back from within a page is to its own top first.
+     */
+    fun target(shown: Int, by: Int, top: Int, count: Int): Int =
+        (if (by < 0 && top < 0) shown else shown + by).coerceIn(0, (count - 1).coerceAtLeast(0))
+
     fun move(key: Key): Move? = when (key) {
         Key.DirectionDown -> Scroll(SCROLL_SHARE)
         Key.DirectionUp -> Scroll(-SCROLL_SHARE)
@@ -225,7 +232,8 @@ fun ManualViewer(
                     when (move) {
                         is ManualKeys.Scroll -> keyMoves.launch { listState.animateScrollBy(move.share * viewerBounds.height / zoom) }
                         is ManualKeys.Page -> keyMoves.launch {
-                            listState.animateScrollToItem((shownPage + move.by).coerceIn(0, (pages.pageSizes.size - 1).coerceAtLeast(0)))
+                            val top = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == shownPage }?.offset ?: 0
+                            listState.animateScrollToItem(ManualKeys.target(shownPage, move.by, top, pages.pageSizes.size))
                         }
                     }
                 }

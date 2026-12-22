@@ -43,8 +43,8 @@ class CoreHostService : Service() {
     private fun piped(script: String) = Piped.send(script.encodeToByteArray(), scope)
 
     private val binder = object : ICoreHost.Stub() {
-        override fun attach(session: ICoreSession, romId: Long, coreId: String, look: String) {
-            val core = CoreCatalog.byId(coreId) ?: return
+        override fun attach(session: ICoreSession, romId: Long, coreId: String, look: String, split: Boolean) {
+            val core = CoreCatalog.byId(coreId)?.asPlayed(split) ?: return
             player.attach(session, romId, core, ScreenLook.of(look))
         }
 
