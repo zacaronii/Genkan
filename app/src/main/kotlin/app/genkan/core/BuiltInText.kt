@@ -272,7 +272,9 @@ class BuiltInText @Inject constructor(
             val layouts = reader.layouts
             scope.launch(Dispatchers.IO) {
                 val bounds = if (layouts.isEmpty()) null else player.pictureBounds()
-                _scriptScreen.value = if (bounds == null || bounds.size < 4) app.genkan.ocr.ScreenText.EMPTY else ScriptScreen.of(layouts, bounds)
+                val screen = if (bounds == null || bounds.size < 4) app.genkan.ocr.ScreenText.EMPTY else ScriptScreen.of(layouts, bounds)
+                if (layouts.isNotEmpty()) Log.d(TAG, "Script layouts: ${layouts.size}, ${screen.lines.size} rows on the picture" + if (bounds == null) " (no picture bounds)" else "")
+                _scriptScreen.value = screen
             }
         }
         if (step.dead) {

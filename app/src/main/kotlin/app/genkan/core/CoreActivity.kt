@@ -957,6 +957,7 @@ class CoreActivity : ComponentActivity() {
 
         override fun showOverlay(screenTextJson: String) {
             val text = runCatching { app.genkan.ocr.ScreenText.fromJson(screenTextJson) }.getOrNull() ?: return
+            Log.d(TAG, "Overlay: ${text.lines.size} lines" + if (overlay == null) ", no overlay here" else "")
             runOnUiThread {
                 overlay?.show(text)
                 // The game's text moved on: the popup goes with its line, unless it's being read (the game holds).

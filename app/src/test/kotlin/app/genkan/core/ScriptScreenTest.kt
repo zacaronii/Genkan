@@ -51,4 +51,31 @@ class ScriptScreenTest {
         assertEquals(listOf(0, 2), line.ends.map { it.first })
         assertTrue(ScriptScreen.of(listOf(layout("あ", cell(0f, 0f), screen = 1)), bounds).lines.isEmpty())
     }
+
+    @Test
+    fun `a handheld's talk page goes from the script's events to a tap on the player`() {
+        // A made-up page as a GBA talk window gives it: a name, then two rows, on the console's 240 by 160,
+        // a cell per code point and none for the line breaks; drawn 16 high from y 112.
+        val text = "なまえ\nあいうえおかきくけこさし\nすせそたちつて"
+        val cells = mutableListOf<String>()
+        listOf(3 to (24f to 98f), 12 to (8f to 112f), 7 to (8f to 128f)).forEachIndexed { row, (count, at) ->
+            if (row > 0) cells += "null"
+            repeat(count) { i -> cells += "[${at.first + 11 * i},${at.second},11,16]" }
+        }
+        val reader = ScriptReader()
+        val events = listOf(
+            ScriptEvents.TEXT to """{"seq":7,"frame":1,"channel":"dialogue","speaker":"","text":"${text.replace("\n", "\\n")}","ruby":[],"id":"p1","meta":{},"window":"message"}""",
+            ScriptEvents.LAYOUT to """{"window":"message","seq":7,"space":[240,160],"box":[8,98,140,46],"glyphs":[${cells.joinToString(",")}]}""",
+        )
+        assertTrue(reader.read(events, 0).layoutsChanged)
+        // The picture across the whole view, a bar above and below (a 3:2 picture on a 4:3 screen).
+        val screen = ScriptScreen.of(reader.layouts, floatArrayOf(0f, 0.0555f, 1f, 0.9445f))
+        // As the player gets it.
+        val there = app.genkan.ocr.ScreenText.fromJson(screen.toJson())
+        assertEquals(3, there.lines.size)
+        // A tap on the first row's fifth character (x 8 + 44 + 5, y 120 on the picture).
+        val hit = there.hit(57f / 240f, 0.0555f + 120f / 160f * 0.889f)!!
+        assertEquals(text, hit.text)
+        assertEquals(text.indexOf('お'), hit.offset)
+    }
 }
