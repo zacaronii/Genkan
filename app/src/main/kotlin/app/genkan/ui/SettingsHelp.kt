@@ -9,8 +9,9 @@ import android.view.KeyEvent
  */
 object SettingsHelp {
 
-    fun of(row: SettingsRow): String? = when (row) {
-        is SettingsRow.Switch -> switches[row.key]
+    /** [oneScreen]: the device has one screen, where what two screens split is said as it is there. */
+    fun of(row: SettingsRow, oneScreen: Boolean = false): String? = when (row) {
+        is SettingsRow.Switch -> oneScreenSwitches[row.key]?.takeIf { oneScreen } ?: switches[row.key]
         is SettingsRow.Button -> buttons[row.action]
         is SettingsRow.Console -> CONSOLE
     }
@@ -57,6 +58,19 @@ object SettingsHelp {
             "Never over a game.",
     )
 
+    /** The switches whose help speaks of the second screen, as they are on a device with one. */
+    private val oneScreenSwitches = mapOf(
+        SwitchKey.BUILT_IN_PLAYER to
+            "Games of the consoles listed under Consoles run inside Genkan: tap a line on the game to look its words up, " +
+            "and the Lines button opens the reader over it. Off, every game starts in its installed emulator app. Each " +
+            "console's page says what plays it where there's a choice (the PS2 can play in ARMSX2 instead).",
+        SwitchKey.HOME to
+            "Genkan answers the Home button. During a game in an emulator app, Home opens its Reading page: A goes back " +
+            "to the game, B ends the play. Switching off opens Android's Home settings to pick another launcher.",
+        SwitchKey.INSERT_ANIMATION to
+            "Starting a game slides its disc or cartridge into the machine first. Any button skips it.",
+    )
+
     private val buttons = mapOf(
         SetupAction.SHIZUKU to
             "Dolphin keeps its saves in its own app folder, which other apps can't open. Shizuku lets Genkan reach " +
@@ -87,10 +101,16 @@ object SettingsHelp {
     )
 
     /** The built-in player's shortcuts, as Settings › Controls lists them: Select held with another button. */
-    val SHORTCUTS: List<Pair<String, String>> = PadChords.DEFAULTS.entries
+    val SHORTCUTS: List<Pair<String, String>> get() = shortcuts(oneScreen = false)
+
+    /**
+     * The shortcuts on a device with [oneScreen] or two: with one, the pause menu is over the game,
+     * and a DS is drawn whole, with no lower screen to swap for the reader.
+     */
+    fun shortcuts(oneScreen: Boolean): List<Pair<String, String>> = PadChords.DEFAULTS.entries
         .sortedBy { PadChords.Shortcut.entries.indexOf(it.value) }
-        .map { (key, shortcut) -> "Select + ${buttonName(key)}" to shortcutName(shortcut) } +
-        ("Stick click" to "On a DS game, swap its lower screen and the reader")
+        .map { (key, shortcut) -> "Select + ${buttonName(key)}" to shortcutName(shortcut, oneScreen) } +
+        listOfNotNull(("Stick click" to "On a DS game, swap its lower screen and the reader").takeIf { !oneScreen })
 
     private fun buttonName(key: Int): String = when (key) {
         KeyEvent.KEYCODE_BUTTON_R1 -> "R1"
@@ -103,13 +123,13 @@ object SettingsHelp {
         else -> KeyEvent.keyCodeToString(key).removePrefix("KEYCODE_")
     }
 
-    private fun shortcutName(shortcut: PadChords.Shortcut): String = when (shortcut) {
+    private fun shortcutName(shortcut: PadChords.Shortcut, oneScreen: Boolean): String = when (shortcut) {
         PadChords.Shortcut.SAVE_STATE -> "Save a state in the slot"
         PadChords.Shortcut.LOAD_STATE -> "Load the slot's state"
         PadChords.Shortcut.NEXT_SLOT -> "Next slot"
         PadChords.Shortcut.PREVIOUS_SLOT -> "Previous slot"
         PadChords.Shortcut.FAST_FORWARD -> "Fast-forward while held"
-        PadChords.Shortcut.MENU -> "Pause menu, on the bottom screen"
+        PadChords.Shortcut.MENU -> if (oneScreen) "Pause menu, over the game" else "Pause menu, on the bottom screen"
         PadChords.Shortcut.QUIT -> "Quit, saving the game"
     }
 }
