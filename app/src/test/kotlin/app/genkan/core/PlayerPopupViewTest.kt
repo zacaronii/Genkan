@@ -1,12 +1,20 @@
 package app.genkan.core
 
 import android.app.Application
+import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import androidx.test.core.app.ApplicationProvider
+import java.lang.reflect.Proxy
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
@@ -20,9 +28,14 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [36])
 class PlayerPopupViewTest {
+    /** The launcher's side: [answer] by what was asked, on the calling thread. */
+    private var answer: (String) -> ParcelFileDescriptor? = { null }
+    private val host = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(ICoreHost::class.java)) { _, method, args ->
+        if (method.name == "popupAction") answer(args[0] as String) else null
+    } as ICoreHost
     private var touched = 0
     private var closed = 0
-    private val popup = PlayerPopupView(ApplicationProvider.getApplicationContext(), { null }, { touched++ }, { closed++ })
+    private val popup = PlayerPopupView(ApplicationProvider.getApplicationContext(), CoroutineScope(Job()), { host }, { touched++ }, { closed++ })
     private val card get() = popup.getChildAt(0) as ViewGroup
     private val page get() = card.getChildAt(0) as WebView
 
@@ -70,5 +83,31 @@ class PlayerPopupViewTest {
         assertFalse(popup.open)
         assertEquals(1, closed)
         assertFalse(popup.back())
+    }
+
+    @Test
+    fun `a card being made holds up neither the page nor its other buttons`() {
+        show()
+        val card = CountDownLatch(1)
+        val marked = CountDownLatch(1)
+        answer = { kind ->
+            if (kind == "mine") card.await(10, TimeUnit.SECONDS)
+            if (kind == "mark") marked.countDown()
+            // Written before it's read (see PipedTest).
+            val job = Job()
+            Piped.send("said('$kind')".encodeToByteArray(), CoroutineScope(job)).also { runBlocking { job.children.forEach { it.join() } } }
+        }
+        val bridge = shadowOf(page).getJavascriptInterface("GenkanPopup")
+        fun press(name: String, arg: String) = bridge.javaClass.getMethod(name, Int::class.java, String::class.java).invoke(bridge, 0, arg)
+        press("mine", "")
+        press("setMark", "KNOWN")
+        assertTrue("the mark waits for the card", marked.await(5, TimeUnit.SECONDS))
+        card.countDown()
+        val until = System.currentTimeMillis() + 5_000
+        while (shadowOf(page).lastEvaluatedJavascript != "said('mine')" && System.currentTimeMillis() < until) {
+            Thread.sleep(10)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertEquals("said('mine')", shadowOf(page).lastEvaluatedJavascript)
     }
 }

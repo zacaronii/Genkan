@@ -55,24 +55,21 @@ class PlayerPopup @Inject constructor(
     /** What the popup shows now: the text looked up, from where, and its entries. */
     private class Shown(val lineId: Long, val lineText: String, val start: Int, val looked: LookupResult, var result: LookupResult)
 
-    private var shown: Shown? = null
+    private val shown = PopupShown<Shown>()
 
     /**
      * Looks the game's text [text] up from [offset], on its backlog line when the backlog has it;
-     * the popup page's script, or null when nothing was found there (no popup).
+     * the popup page's script, or null when nothing was found there (no popup) or a lookup after [turn] came first.
      */
-    suspend fun lookUp(text: String, offset: Int): String? = lock.withLock {
-        if (offset !in text.indices) return null
+    suspend fun lookUp(text: String, offset: Int, turn: Long): String? = lock.withLock {
+        if (!shown.begin(turn) || offset !in text.indices) return null
         val found = lineOnScreen(session.lines.value, text, offset, whole = builtIn.scriptScreen.value.lines.any { it.text == text })
         val (lineId, lineText, at) = found?.let { (line, at) -> Triple(line.id, line.text, at) } ?: Triple(ReaderViewModel.SCREEN_LINE, text, offset)
         // Start on a whole character: never between the halves of a surrogate pair.
         val start = if (at > 0 && lineText[at].isLowSurrogate()) at - 1 else at
         val result = dictionaries.lookup(lineText.substring(start), popupPrefs.prefs.value.maxResults)
-        if (result.hits.isEmpty()) {
-            shown = null
-            return null
-        }
-        shown = Shown(lineId, lineText, start, result, result)
+        if (result.hits.isEmpty()) return null
+        shown.value = Shown(lineId, lineText, start, result, result)
         content(result, record = true).script()
     }
 
@@ -80,19 +77,14 @@ class PlayerPopup @Inject constructor(
      * What the page asked for ([kind]: "mine", "mark", "kanji" or "word"), on hit [index] with
      * [arg]; the script that shows the outcome, or null when nothing changes.
      */
-    suspend fun act(kind: String, index: Int, arg: String): String? = lock.withLock {
-        val now = shown ?: return null
+    suspend fun act(kind: String, index: Int, arg: String): String? = if (kind == "mine") makeCard(index, arg) else lock.withLock {
+        val now = shown.value ?: return null
         when (kind) {
             "mark" -> {
                 val hit = now.result.hits.getOrNull(index) ?: return null
                 val mark = runCatching { WordStatus.valueOf(arg) }.getOrNull() ?: return null
                 words.toggle(hit.expression, mark)
                 "genkanSetMarks(${marksJson(now.result)})"
-            }
-            "mine" -> {
-                val hit = now.result.hits.getOrNull(index) ?: return null
-                mine(now, hit, arg)
-                "genkanSetStates(${statesJson(now.result.hits.map { it.expression })})"
             }
             "kanji" -> PopupContent.Kanji(arg, dictionaries.kanjiJson(arg)).script()
             "word" -> {
@@ -111,8 +103,21 @@ class PlayerPopup @Inject constructor(
         return dictionaries.media(path.substring(0, slash), path.substring(slash + 1))
     }
 
-    fun closed() {
-        scope.launch { lock.withLock { shown = null } }
+    /** The popup of lookup [turn] closed. */
+    fun closed(turn: Long) {
+        scope.launch { lock.withLock { shown.closed(turn) } }
+    }
+
+    /** A card of hit [index]: its pictures take seconds, so other lookups and marks don't wait for it. */
+    private suspend fun makeCard(index: Int, furiganaPlain: String): String? {
+        val (now, result) = lock.withLock { shown.value?.let { it to it.result } } ?: return null
+        val hit = result.hits.getOrNull(index) ?: return null
+        mine(now, result, hit, furiganaPlain)
+        // The badges are for the entries they were made for: the popup may show others by now.
+        return lock.withLock {
+            if (shown.value !== now || now.result !== result) null
+            else "genkanSetStates(${statesJson(result.hits.map { it.expression })})"
+        }
     }
 
     /** The page's content for [result]; a first showing ([record]) counts, as the reader's popup does. */
@@ -120,7 +125,7 @@ class PlayerPopup @Inject constructor(
         val prefs = popupPrefs.prefs.value
         val first = result.hits.firstOrNull()
         val count = if (record && first != null && prefs.counts) counts.record(first.expression, first.reading) else 0
-        val game = lookupGameKey(shown?.lineId, null, session.game.value.key)
+        val game = lookupGameKey(shown.value?.lineId, null, session.game.value.key)
         if (record && first != null && game != null) {
             WordStatuses.key(first.expression).takeIf { it.isNotEmpty() }?.let { term ->
                 gameLookups.record(game, term, WordStatuses.key(first.reading), System.currentTimeMillis())
@@ -137,14 +142,14 @@ class PlayerPopup @Inject constructor(
         return PopupContent.Terms(result.json, dictionaries.stylesJson(), statesJson(expressions), marksJson(result), count, summary)
     }
 
-    private suspend fun mine(now: Shown, hit: app.genkan.dictionary.TermHit, furiganaPlain: String) {
+    private suspend fun mine(now: Shown, result: LookupResult, hit: app.genkan.dictionary.TermHit, furiganaPlain: String) {
         val game = session.game.value
         miner.mine(
             MineSource(
                 hit = hit,
                 sentence = now.lineText,
                 matchStart = now.start,
-                matchLength = if (now.result === now.looked) hit.matched.length else 0,
+                matchLength = if (result === now.looked) hit.matched.length else 0,
                 furiganaPlain = furiganaPlain,
                 gameTitle = game.title,
                 platformName = game.platform?.let { library.platformName(it) },
