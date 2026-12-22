@@ -503,6 +503,17 @@ class CoreActivity : ComponentActivity() {
             // Its memory map is in by its first frame: RetroAchievements can look at it now.
             startAchievements(game.absolutePath)
         }
+        // The popup's page, made ahead of the first word once the game runs, when the main thread
+        // has nothing else to do: the first lookup then doesn't wait for WebView to start.
+        lifecycleScope.launch {
+            retroView.getGLRetroEvents().first { it == GLRetroEvents.FrameRendered }
+            kotlinx.coroutines.delay(PopupWarm.AFTER_FIRST_FRAME_MS)
+            if (!PopupWarm.wanted(popup != null, readerHere, core.splitScreens)) return@launch
+            android.os.Looper.myQueue().addIdleHandler {
+                if (!isFinishing && !isDestroyed) popup?.warm()
+                false
+            }
+        }
         logOutputs()
         watchSound()
         if (switches.frameRate) {
@@ -2015,6 +2026,12 @@ class CoreActivity : ComponentActivity() {
         save(pausing = true)
         paused = true
         super.onPause()
+    }
+
+    /** Memory runs short (or the game left the screen): the popup's page goes if it isn't showing. */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (PopupWarm.drops(level) && popup?.dropIfIdle() == true) Log.i(TAG, "Popup page let go (trim level $level)")
     }
 
     override fun onDestroy() {

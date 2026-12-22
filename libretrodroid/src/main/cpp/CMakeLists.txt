@@ -5,6 +5,10 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++17 -Wall")
 
 add_definitions("-DVFS_FRONTEND -DHAVE_STRL")
 
+# Genkan: optimised in debug builds too, as Genkan's own native code is (app/src/main/cpp): the debug APK
+# is the one played, and this is the player's every frame (drawing, the split screens, OCR's copy, audio).
+add_compile_options("$<$<CONFIG:Debug>:-O2>")
+
 # Oboe from its prefab package (Genkan: instead of a submodule).
 find_package (oboe REQUIRED CONFIG)
 
