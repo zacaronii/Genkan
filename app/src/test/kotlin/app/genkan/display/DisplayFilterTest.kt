@@ -52,4 +52,12 @@ class DisplayFilterTest {
         assertNull(DisplayFilter.secondaryDisplayId(listOf(top, display(2, DisplayFilter.TYPE_BUILT_IN, on = false))))
         assertNull(DisplayFilter.secondaryDisplayId(listOf(top)))
     }
+
+    @Test
+    fun `a second screen counts as hardware while it's off, an app's virtual display never does`() {
+        assertEquals(true, DisplayFilter.hasSecondScreen(DisplayFilter.screens(listOf(top, bottom.copy(isOn = false)), own)))
+        val capture = display(6, DisplayFilter.TYPE_VIRTUAL, owner = own)
+        val azahar = display(5, DisplayFilter.TYPE_VIRTUAL, owner = "io.github.lime3ds.android")
+        assertEquals(false, DisplayFilter.hasSecondScreen(DisplayFilter.screens(listOf(top, capture, azahar), own)))
+    }
 }

@@ -88,4 +88,25 @@ class DualScreenReducerTest {
         // On a moment later (the display listener's refresh): started there.
         assertEquals(4, DualScreenReducer.companionTarget(seen(secondary = 4)))
     }
+
+    @Test
+    fun `a two-screen device stays one with its lower screen asleep or the companion not placed yet`() {
+        // A fresh process: nothing placed; the bottom panel asleep, so not the companion's display.
+        val asleep = DualScreenReducer.withEnvironment(
+            DualScreenStatus(), isDefaultHome = true, homeAliasEnabled = true, companionEnabled = true,
+            secondaryDisplayId = null, secondScreenPresent = true,
+        )
+        assertEquals(ScreenMode.SINGLE, asleep.mode)
+        assertTrue(asleep.secondScreenPresent)
+        val awake = DualScreenReducer.withEnvironment(
+            DualScreenStatus(), isDefaultHome = true, homeAliasEnabled = true, companionEnabled = true,
+            secondaryDisplayId = 2, secondScreenPresent = true,
+        )
+        assertTrue(awake.secondScreenPresent)
+        val oneScreen = DualScreenReducer.withEnvironment(
+            DualScreenStatus(), isDefaultHome = true, homeAliasEnabled = true, companionEnabled = true,
+            secondaryDisplayId = null, secondScreenPresent = false,
+        )
+        assertFalse(oneScreen.secondScreenPresent)
+    }
 }
