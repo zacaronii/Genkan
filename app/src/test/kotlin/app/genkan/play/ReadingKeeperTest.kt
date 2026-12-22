@@ -1,6 +1,10 @@
 package app.genkan.play
 
 import app.genkan.reader.NowPlaying
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,7 +19,13 @@ class ReadingKeeperTest {
     /** One open play at most, as the database holds it; [stale] is what staleEnd answers. */
     private class FakePlays(var open: PlaySessionEntity?, var stale: Long? = null) : OpenPlays {
         val ends = mutableListOf<Long?>()
-        override suspend fun openPlay() = open
+        /** Holds a read after it's made, as a slow database would. */
+        var gate: CompletableDeferred<Unit>? = null
+        override suspend fun openPlay(): PlaySessionEntity? {
+            val read = open
+            gate?.await()
+            return read
+        }
         override suspend fun staleEnd(open: PlaySessionEntity) = stale
         override suspend fun endOpen(endBy: Long?): Boolean {
             if (open == null) return false
@@ -121,5 +131,25 @@ class ReadingKeeperTest {
         assertEquals(ReadingKeeper.Resumed.ENDED, keeper.onResume(oneScreen = true))
         assertNull(keeper.reading.value)
         assertEquals(listOf<Long?>(5_000L), plays.ends)
+    }
+
+    @Test
+    fun `B during a resume's read ends the play for good, the page never coming back`() = runTest {
+        val plays = FakePlays(play())
+        val keeper = keeper(plays)
+        keeper.onResume(oneScreen = true)
+        // Another resume (a wake) reads the play, still open, and is slow to go on.
+        val gate = CompletableDeferred<Unit>()
+        plays.gate = gate
+        launch { keeper.onResume(oneScreen = true) }
+        runCurrent()
+        // B, meanwhile: it waits for the resume, then ends the play.
+        launch { keeper.endPlay() }
+        runCurrent()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertNull(keeper.reading.value)
+        assertEquals(1, plays.ends.size)
+        assertNull(plays.open)
     }
 }

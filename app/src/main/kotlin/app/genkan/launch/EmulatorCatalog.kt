@@ -69,7 +69,6 @@ object EmulatorCatalog {
 
     private val RETROARCH_PLATFORMS = setOf("nes", "snes", "gb", "gbc", "gba", "n64")
 
-    /** Ordered by preference: the first installed one for a platform is used. */
     /**
      * Whether a game launched in [packageName] keeps running when Genkan comes to the front: launched
      * with its file as data (ACTION_VIEW). The others (RetroArch's, and recipes with the file in
@@ -79,6 +78,7 @@ object EmulatorCatalog {
     fun keepsRunning(packageName: String): Boolean =
         emulators.firstOrNull { it.packageName == packageName }?.recipe.let { it is Recipe.Custom && it.action == Intent.ACTION_VIEW }
 
+    /** Ordered by preference: the first installed one for a platform is used. */
     val emulators: List<EmulatorDef> = listOf(
         EmulatorDef(
             id = "retroarch_64", packageName = "com.retroarch.aarch64", displayName = "RetroArch (64-bit)",

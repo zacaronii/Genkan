@@ -48,19 +48,33 @@ class SessionTracker @Inject constructor(
             Log.i(TAG, "A test play of rom $romId: not recorded")
             return
         }
-        dao.insert(PlaySessionEntity(romId = romId, emulatorPackage = emulatorPackage, startedAt = System.currentTimeMillis()))
+        val startedAt = System.currentTimeMillis()
+        dao.insert(PlaySessionEntity(romId = romId, emulatorPackage = emulatorPackage, startedAt = startedAt))
+        // The boot it started in: a reboot is then told by the count, which no clock change moves.
+        bootCount()?.let { boots.edit().putLong(BOOT_STARTED_AT, startedAt).putInt(BOOT_COUNT, it).apply() }
     }
+
+    private val boots get() = context.getSharedPreferences(BOOTS_FILE, Context.MODE_PRIVATE)
+
+    private fun bootCount(): Int? =
+        runCatching { android.provider.Settings.Global.getInt(context.contentResolver, android.provider.Settings.Global.BOOT_COUNT) }.getOrNull()
 
     /** The play still open, if any: a test play opens none. */
     override suspend fun openPlay(): PlaySessionEntity? = dao.open()
 
     override suspend fun staleEnd(open: PlaySessionEntity): Long? {
         val now = System.currentTimeMillis()
-        val bootAt = now - android.os.SystemClock.elapsedRealtime()
+        val rebootedAt = PlayKeep.rebootedAt(
+            open.startedAt,
+            startedBoot = boots.getInt(BOOT_COUNT, -1).takeIf { boots.getLong(BOOT_STARTED_AT, -1) == open.startedAt },
+            bootNow = bootCount(),
+            now = now,
+            sinceBootMs = android.os.SystemClock.elapsedRealtime(),
+        )
         // Without usage access there are no events, and nothing to say when the game was last in front.
-        val lastSeen = usageEvents(open.startedAt - LOOK_BACK_MS, now)
-            ?.let { PlayTime.measure(open.startedAt, now, open.emulatorPackage, it).endedAt }
-        return PlayKeep.staleEnd(open.startedAt, now, bootAt, lastSeen)
+        val lastSeen = PlayKeep.lastSeen(usageEvents(open.startedAt - LOOK_BACK_MS, now)
+            ?.let { PlayTime.measure(open.startedAt, now, open.emulatorPackage, it) })
+        return PlayKeep.staleEnd(open.startedAt, now, rebootedAt, lastSeen)
     }
 
     override suspend fun endOpen(endBy: Long?): Boolean {
@@ -169,6 +183,10 @@ class SessionTracker @Inject constructor(
     private companion object {
         const val TAG = "SessionTracker"
         const val MIN_SESSION_MS = 10_000L
+        /** The boot the open play started in (Settings.Global.BOOT_COUNT) and that play's start, to match it. */
+        const val BOOTS_FILE = "play_boot"
+        const val BOOT_COUNT = "boot"
+        const val BOOT_STARTED_AT = "startedAt"
         /** How far before a session's start to read what was already in front (the launch takes seconds). */
         const val LOOK_BACK_MS = 60_000L
         /** RomM's ingest limit per request. */

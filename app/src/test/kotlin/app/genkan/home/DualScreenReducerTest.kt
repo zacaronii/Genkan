@@ -99,7 +99,8 @@ class DualScreenReducerTest {
         assertEquals(ScreenMode.SINGLE, asleep.mode)
         assertTrue(asleep.secondScreenPresent)
         val awake = DualScreenReducer.withEnvironment(
-            DualScreenStatus(), isDefaultHome = true, homeAliasEnabled = true, companionEnabled = true, secondaryDisplayId = 2,
+            DualScreenStatus(), isDefaultHome = true, homeAliasEnabled = true, companionEnabled = true,
+            secondaryDisplayId = 2, secondScreenPresent = true,
         )
         assertTrue(awake.secondScreenPresent)
         val oneScreen = DualScreenReducer.withEnvironment(

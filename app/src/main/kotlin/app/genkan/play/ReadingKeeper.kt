@@ -72,18 +72,22 @@ class ReadingKeeper internal constructor(
                 _reading.value = Reading(open.romId, open.emulatorPackage, restore(open.romId), emulatorName(open.emulatorPackage))
                 return@withLock Resumed.KEPT
             }
+            val ended = plays.endOpen(endedBy)
             _reading.value = null
-            return@withLock if (plays.endOpen(endedBy)) Resumed.ENDED else Resumed.NONE
+            return@withLock if (ended) Resumed.ENDED else Resumed.NONE
         }
+        val ended = plays.endOpen(null)
         _reading.value = null
-        if (plays.endOpen(null)) Resumed.ENDED else Resumed.NONE
+        if (ended) Resumed.ENDED else Resumed.NONE
     }
 
     /** The page's B, or the game gone: the play ends. True when one was ended. */
     suspend fun endPlay(): Boolean = lock.withLock {
         if (_reading.value == null) return@withLock false
+        // The page goes once the play has: cancelled in between, the page stays with its open play.
+        val ended = plays.endOpen(null)
         _reading.value = null
-        plays.endOpen(null)
+        ended
     }
 
     /** A second screen came while the page was up: the reader is its again, and the play ends as there. */
