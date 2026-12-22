@@ -18,6 +18,8 @@ class CoreHostService : Service() {
     @Inject lateinit var player: BuiltInPlayer
     @Inject lateinit var audio: GameAudioRecorder
     @Inject lateinit var manual: PlayManual
+    @Inject lateinit var dualScreen: app.genkan.home.DualScreenState
+    @Inject lateinit var popup: PlayerPopup
 
     private val binder = object : ICoreHost.Stub() {
         override fun attach(session: ICoreSession, romId: Long, coreId: String, look: String) {
@@ -52,6 +54,19 @@ class CoreHostService : Service() {
 
         override fun setManual(open: Boolean) {
             runBlocking(Dispatchers.Main) { if (open) manual.show() else manual.hide() }
+        }
+
+        override fun readerOnPlayer(): Boolean = ReaderPlace.onPlayer(dualScreen.status.value.mode)
+
+        // Binder threads, not the main one: waiting for the dictionaries here holds nothing else up.
+        override fun popupLookup(text: String, offset: Int): String? = runBlocking { popup.lookUp(text, offset) }
+
+        override fun popupAction(kind: String, index: Int, arg: String): String? = runBlocking { popup.act(kind, index, arg) }
+
+        override fun popupMedia(path: String): ByteArray? = runBlocking { popup.media(path) }
+
+        override fun popupClosed() {
+            popup.closed()
         }
 
         // The bottom screen's viewers live on the main thread, as BottomBack wants.

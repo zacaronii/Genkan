@@ -444,15 +444,17 @@ fun statusLines(state: SetupState): List<StatusLine> = listOf(
         is ReadingLogStatus.Failed -> StatusLine("kechimochi", "Unreachable: ${l.reason}", attention = true)
         ReadingLogStatus.NotSet -> StatusLine("kechimochi", "No server set")
     },
-    StatusLine("Second screen", state.status.secondaryDisplayId?.let { "Display $it" } ?: "Not found", attention = state.status.secondaryDisplayId == null),
+    // One screen is how a single-screen device is made, not a fault: said plainly, not marked.
+    StatusLine("Second screen", state.status.secondaryDisplayId?.let { "Display $it" } ?: "One screen"),
     StatusLine("Companion", with(state.status) {
         when {
+            secondaryDisplayId == null -> "Not used"
             !secondaryUsable -> "Refused by the system"
             lowerDisplayId != null -> "Running"
             !companionEnabled -> "Released"
             else -> "Not running"
         }
-    }, attention = !state.status.secondaryUsable),
+    }, attention = state.status.secondaryDisplayId != null && !state.status.secondaryUsable),
 )
 
 /** AnkiConnect's line before Settings has asked it: what the last send found. */

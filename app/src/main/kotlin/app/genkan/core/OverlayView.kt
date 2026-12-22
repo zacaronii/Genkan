@@ -28,6 +28,16 @@ class OverlayView(context: Context, private val onTap: (ScreenText.Hit) -> Unit)
         color = Color.argb(170, 255, 255, 255)
     }
 
+    /**
+     * Whether each line's box is drawn. Off where the reader opens over the game ([ReaderPlace]):
+     * the lines are there to tap all the same, and only the one pressed shows, while it's pressed.
+     */
+    var boxesShown = true
+        set(value) {
+            field = value
+            invalidate()
+        }
+
     private var panel: OverlayPanel? = null
     private var panelGeometry: PanelGeometry? = null
     private val panelBox = RectF()
@@ -69,7 +79,8 @@ class OverlayView(context: Context, private val onTap: (ScreenText.Hit) -> Unit)
     override fun onDraw(canvas: Canvas) {
         val pad = 3 * density
         val corner = 6 * density
-        for (line in screen.lines) {
+        val drawn = if (boxesShown) screen.lines else listOfNotNull(pressed?.line)
+        for (line in drawn) {
             box.set(line.left * width - pad, line.top * height - pad, line.right * width + pad, line.bottom * height + pad)
             canvas.drawRoundRect(box, corner, corner, fill)
             canvas.drawRoundRect(box, corner, corner, stroke)
@@ -99,13 +110,18 @@ class OverlayView(context: Context, private val onTap: (ScreenText.Hit) -> Unit)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 pressed = panelHit(event.x, event.y) ?: screen.hit(event.x / width, event.y / height)
+                if (!boxesShown) invalidate()
                 return pressed != null
             }
             MotionEvent.ACTION_UP -> {
                 pressed?.let(onTap)
                 pressed = null
+                if (!boxesShown) invalidate()
             }
-            MotionEvent.ACTION_CANCEL -> pressed = null
+            MotionEvent.ACTION_CANCEL -> {
+                pressed = null
+                if (!boxesShown) invalidate()
+            }
         }
         return true
     }

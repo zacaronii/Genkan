@@ -534,7 +534,7 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
-    private companion object {
+    internal companion object {
         /** How much of the game a card's animated picture shows, up to the moment it's mined. */
         const val ANIMATED_PICTURE_MS = 2_500
         /** The line id of a lookup from the overlay whose text isn't in the backlog. */

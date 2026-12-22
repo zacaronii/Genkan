@@ -22,6 +22,8 @@ object PauseMenu {
         data object Hardcore : Action
         data object Graphics : Action
         data object PlaysWith : Action
+        /** Opens the reader over the game ([Info.readerHere]). */
+        data object Reader : Action
         data object Quit : Action
     }
 
@@ -54,11 +56,14 @@ object PauseMenu {
         val hardcoreRules: Boolean = false,
         /** The states from before a newer save that couldn't be copied aside ([SaveStates.before]): not loaded in this play. */
         val held: Set<Int> = emptySet(),
+        /** Whether the reader opens over the game ([ReaderPlace]): it has no screen of its own. */
+        val readerHere: Boolean = false,
     )
 
     fun rows(page: Page, info: Info, clock: (Long) -> String): List<Row> = when (page) {
         Page.MAIN -> buildList {
             add(Row("Continue", action = Action.Continue))
+            if (info.readerHere) add(Row("Reader", "Lines, lookups and the manual, over the game", Action.Reader))
             add(Row("Save a state", action = Action.OpenSave))
             add(Row("Load a state", if (info.hardcoreRules) OFF_IN_HARDCORE else null, Action.OpenLoad, enabled = !info.hardcoreRules))
             info.achievements?.takeIf { it.isNotEmpty() }?.let { list ->
@@ -128,5 +133,5 @@ object PauseMenu {
 
     /** Whether [action] closes the menu (the game goes on, or ends). */
     fun closes(action: Action): Boolean =
-        action == Action.Continue || action == Action.Quit || action is Action.Load
+        action == Action.Continue || action == Action.Quit || action == Action.Reader || action is Action.Load
 }
