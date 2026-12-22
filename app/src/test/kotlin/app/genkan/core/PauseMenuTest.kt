@@ -41,6 +41,18 @@ class PauseMenuTest {
     }
 
     @Test
+    fun `the manual's row is there only where the reader opens over the game, for a game with a manual`() {
+        val rows = PauseMenu.rows(PauseMenu.Page.MAIN, PauseMenu.Info(readerHere = true, manual = true), clock)
+        assertEquals(listOf("Continue", "Reader", "Manual", "Save a state", "Load a state", "Fast-forward", "Quit"), rows.map { it.label })
+        assertEquals(PauseMenu.Action.Manual, rows[2].action)
+        assertTrue(PauseMenu.closes(PauseMenu.Action.Manual))
+        assertNull(PauseMenu.pageAfter(PauseMenu.Page.MAIN, PauseMenu.Action.Manual))
+        // No manual, or a screen of its own for the reader: no row.
+        assertFalse(PauseMenu.rows(PauseMenu.Page.MAIN, PauseMenu.Info(readerHere = true), clock).any { it.action == PauseMenu.Action.Manual })
+        assertFalse(PauseMenu.rows(PauseMenu.Page.MAIN, PauseMenu.Info(manual = true), clock).any { it.action == PauseMenu.Action.Manual })
+    }
+
+    @Test
     fun `the reader opens over the game only when it has no screen of its own`() {
         assertTrue(ReaderPlace.onPlayer(app.genkan.home.ScreenMode.SINGLE))
         assertFalse(ReaderPlace.onPlayer(app.genkan.home.ScreenMode.DUAL))

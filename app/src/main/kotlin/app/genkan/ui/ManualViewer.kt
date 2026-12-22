@@ -2,6 +2,15 @@ package app.genkan.ui
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.Key
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -106,6 +115,30 @@ internal object PinchFocus {
 }
 
 /**
+ * What the pad does in a manual, where nothing on it can take the focus: up and down scroll a
+ * share of the screen, left and right or L1 and R1 go a page back or on. Back (B) closes it, as
+ * it does on the bottom screen ([BottomBackHandler]).
+ */
+object ManualKeys {
+    sealed interface Move
+    /** Scroll by this share of the viewer's height, down when positive. */
+    data class Scroll(val share: Float) : Move
+    /** Go this many pages on (back when negative). */
+    data class Page(val by: Int) : Move
+
+    /** The share of the viewer's height one press of up or down scrolls: some of the last stays in sight. */
+    const val SCROLL_SHARE = 0.6f
+
+    fun move(key: Key): Move? = when (key) {
+        Key.DirectionDown -> Scroll(SCROLL_SHARE)
+        Key.DirectionUp -> Scroll(-SCROLL_SHARE)
+        Key.DirectionRight, Key.ButtonR1, Key.PageDown -> Page(1)
+        Key.DirectionLeft, Key.ButtonL1, Key.PageUp -> Page(-1)
+        else -> null
+    }
+}
+
+/**
  * A game's manual over the whole bottom screen: its pages one under the other, as wide as the
  * screen, scrolled with a finger. Pinch or double-tap zooms; "page n / N" shows where you are;
  * the Close button, Back, or pulling down past the first page closes it. With [onTapText], a
@@ -116,6 +149,9 @@ internal object PinchFocus {
  *
  * Only the pages on screen (and the one or two the list lays out ahead) have bitmaps; each is
  * drawn off the main thread when its page comes into view and recycled when it leaves.
+ *
+ * Where a pad drives it (one screen: the details page, the panel over the game) it takes the
+ * focus as it opens, and the keys move it ([ManualKeys]).
  */
 @Composable
 fun ManualViewer(
@@ -147,6 +183,10 @@ fun ManualViewer(
     }
     // Bitmaps are recycled from here, a frame or two after they leave the screen.
     val recycler = rememberCoroutineScope()
+    // The pad's scrolls and page turns, as they animate.
+    val keyMoves = rememberCoroutineScope()
+    val keyFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { withFrameNanos {}; runCatching { keyFocus.requestFocus() } }
 
     // Pulling down at the first page moves the manual down; letting go far enough closes it.
     val pull = remember(closeAfter) {
@@ -173,7 +213,26 @@ fun ManualViewer(
         }
     }
 
-    Column(Modifier.fillMaxSize().backgroundToEdge(Color(0xFF2A2A30)).onGloballyPositioned { viewerBounds = it.boundsInWindow() }) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .backgroundToEdge(Color(0xFF2A2A30))
+            .onGloballyPositioned { viewerBounds = it.boundsInWindow() }
+            .focusRequester(keyFocus)
+            .onPreviewKeyEvent { event ->
+                val move = ManualKeys.move(event.key) ?: return@onPreviewKeyEvent false
+                if (event.type == KeyEventType.KeyDown) {
+                    when (move) {
+                        is ManualKeys.Scroll -> keyMoves.launch { listState.animateScrollBy(move.share * viewerBounds.height / zoom) }
+                        is ManualKeys.Page -> keyMoves.launch {
+                            listState.animateScrollToItem((shownPage + move.by).coerceIn(0, (pages.pageSizes.size - 1).coerceAtLeast(0)))
+                        }
+                    }
+                }
+                true
+            }
+            .focusable(),
+    ) {
         // A bar of its own, so where you are and the way out never sit over a page.
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
