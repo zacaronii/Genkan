@@ -54,4 +54,12 @@ class ReaderPlaceTest {
         settle()
         assertEquals(3, told)
     }
+
+    @Test
+    fun `a panel made again without the manual it was for closes, but not while that is fetched or open`() {
+        assertEquals(true, ReaderPlace.manualLost(forManual = true, open = false, fetching = false))
+        assertEquals(false, ReaderPlace.manualLost(forManual = true, open = true, fetching = false))
+        assertEquals(false, ReaderPlace.manualLost(forManual = true, open = false, fetching = true))
+        assertEquals(false, ReaderPlace.manualLost(forManual = false, open = false, fetching = false))
+    }
 }

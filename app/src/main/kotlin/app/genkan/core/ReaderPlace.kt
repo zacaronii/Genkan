@@ -38,6 +38,9 @@ object ReaderPlace {
             .map { it.first }
             .filterNotNull()
 
+    /** Whether a panel opened [forManual] was made again without it: neither [open] nor [fetching], as after the launcher's process ended. */
+    fun manualLost(forManual: Boolean, open: Boolean, fetching: Boolean): Boolean = forManual && !open && !fetching
+
     /** The share of the screen's height the panel takes, from the top: the game's message window, mostly low, stays in sight. */
     const val PANEL_SHARE = 0.5f
 }

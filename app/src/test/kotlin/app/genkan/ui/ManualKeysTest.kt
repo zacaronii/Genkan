@@ -67,4 +67,26 @@ class ManualKeysTest {
         compose.waitForIdle()
         assertEquals(1, list.firstVisibleItemIndex)
     }
+
+    @Test
+    fun `back from within a page goes to its top first, then a page back`() {
+        val list = LazyListState()
+        compose.setContent { ManualViewer(FakeManual(pages = 6), onClose = {}, listState = list) }
+        compose.waitForIdle()
+        fun press(key: Key) {
+            compose.onRoot().performKeyInput { pressKey(key) }
+            compose.waitForIdle()
+        }
+        press(Key.ButtonR1)
+        press(Key.ButtonR1)
+        press(Key.DirectionDown)
+        assertEquals(2, list.firstVisibleItemIndex)
+        assertTrue(list.firstVisibleItemScrollOffset > 0)
+        press(Key.ButtonL1)
+        assertEquals(2 to 0, list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset)
+        press(Key.ButtonL1)
+        assertEquals(1 to 0, list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset)
+        assertEquals(0, ManualKeys.target(shown = 0, by = -1, top = 0, count = 6))
+        assertEquals(5, ManualKeys.target(shown = 5, by = 1, top = -40, count = 6))
+    }
 }

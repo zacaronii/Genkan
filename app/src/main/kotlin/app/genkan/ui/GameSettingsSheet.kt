@@ -1,5 +1,8 @@
 package app.genkan.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,11 +46,15 @@ fun GameSettingsSheet(
     onReset: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The pad drives it (over a page of its own on one screen): the first row takes the focus. */
+    padFocus: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
+    val first = remember { FocusRequester() }
     Column(
         modifier
             .fillMaxSize()
+            .padSheet(padFocus, first)
             // A touch anywhere on the sheet is the sheet's: it never reaches the buttons underneath.
             .pointerInput(Unit) {}
             .backgroundToEdge(colors.background)
@@ -64,24 +71,26 @@ fun GameSettingsSheet(
                 modifier = Modifier.weight(1f),
             )
             if (rows.any { it.source == SettingSource.GAME }) Chip("Reset", onReset)
-            Chip("Close", onClose)
+            Box(if (rows.isEmpty()) Modifier.focusRequester(first) else Modifier) { Chip("Close", onClose) }
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
-            items(rows, key = { it.key }) { row -> SettingRowView(row) { onPress(row.key) } }
+            items(rows, key = { it.key }) { row ->
+                SettingRowView(row, if (row === rows.first()) Modifier.focusRequester(first) else Modifier) { onPress(row.key) }
+            }
         }
     }
 }
 
 /** A setting's row: its name, its value, and where the value comes from. */
 @Composable
-private fun SettingRowView(row: SettingRow, onClick: () -> Unit) {
+private fun SettingRowView(row: SettingRow, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(10.dp)
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val own = row.source == SettingSource.GAME
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .background(if (own) colors.primary.copy(alpha = 0.18f) else colors.surface, shape)
             .border(2.dp, if (focused) colors.primary else Color.Transparent, shape)

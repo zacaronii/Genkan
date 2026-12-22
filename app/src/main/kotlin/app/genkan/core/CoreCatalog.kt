@@ -59,6 +59,8 @@ data class CoreDef(
     val firmware: Map<String, String> = emptyMap(),
     /** The core stacks two screens in one frame (a DS): the lower one goes to the bottom display. */
     val splitScreens: Boolean = false,
+    /** Its frame stacks two screens, split over two displays or not ([onOneScreen] leaves it). */
+    val twoScreens: Boolean = splitScreens,
     /**
      * The lower screen is the stacked frame's upper half: a GL core (a 3DS) drawn with its screens
      * swapped, so the half its framebuffer has first, from the origin, is the upper screen.
@@ -166,6 +168,9 @@ data class CoreDef(
     fun onOneScreen(): CoreDef =
         if (!splitScreens) this
         else copy(splitScreens = false, lowerOnTop = false, lowerCrop = 0f, variables = variables + oneScreenVariables)
+
+    /** The core as the player runs it: [split] over two displays, or whole on one. */
+    fun asPlayed(split: Boolean): CoreDef = if (split) this else onOneScreen()
 
     /** Whether a file named [name] is one the core plays. */
     fun takes(name: String): Boolean = name.substringAfterLast('.', "").lowercase() in extensions
