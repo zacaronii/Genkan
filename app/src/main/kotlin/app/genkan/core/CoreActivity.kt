@@ -157,7 +157,11 @@ class CoreActivity : ComponentActivity() {
     }
     /** What a Back closes before it quits: the popup over the game, or something on the bottom screen ([closedOnBottom]). */
     private val backPress = BackPress(closedPopup = { menuView == null && popup?.back() == true }, closedOnBottom = ::closedOnBottom) {
-        (menuView != null).also { if (it) menuAction(PauseMenu.Action.Back) }
+        // Still opening, it has no page to go back from: the Back is taken all the same, not a quit.
+        // (Asked before: on its first page, Back closes the menu.)
+        val up = menuView != null
+        if (up) menuAction(PauseMenu.Action.Back)
+        up || menuOpening
     }
     /** Whether the stick clicks step the bottom screen: on consoles whose own pad has none. */
     private var stickCycles = false

@@ -39,8 +39,12 @@ interface ICoreHost {
      * a call's own answer has 1 MB for all of them together.
      */
     ParcelFileDescriptor popupLookup(String text, int offset, long turn) = 13;
-    /** What the popup page asked ("mine", "mark", "kanji", "word") of hit [index]; the script showing it, or null. */
-    ParcelFileDescriptor popupAction(String kind, int index, String arg) = 14;
+    /**
+     * What the popup page asked ("mine", "mark", "kanji", "word") of hit [index] of the entries
+     * numbered [entries] (PopupShown), the ones it showed then; the script showing it, or null,
+     * also when the popup has others by now.
+     */
+    ParcelFileDescriptor popupAction(String kind, int index, String arg, long entries) = 14;
     /** A dictionary's picture for the popup page ("<dictionary>/<file>"), or null. */
     ParcelFileDescriptor popupMedia(String path) = 15;
     /** The player's popup closed, [turn] being its last lookup: one after it stays. */

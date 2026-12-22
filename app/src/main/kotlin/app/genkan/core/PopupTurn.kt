@@ -52,12 +52,17 @@ class PopupTurn(
 }
 
 /**
- * What the popup shows, as the launcher keeps it for its buttons ([value]), by lookup number
- * ([PopupTurn]): a close and the next lookup are separate calls, and can arrive the other way round.
+ * What the popup shows, as the launcher keeps it for its buttons, by lookup number ([PopupTurn]):
+ * a close and the next lookup are separate calls, and can arrive the other way round. Each showing
+ * has a number of its own, which the page learns with its entries ([script]) and gives with every
+ * press: a hit's place in one word's entries is another word's in the next.
  */
-class PopupShown<T : Any> {
+class PopupShown<T : Any>(
+    /** Past every number a launcher before this one gave. */
+    private var entries: Long = SystemClock.elapsedRealtime(),
+) {
     private var turn = Long.MIN_VALUE
-    var value: T? = null
+    private var value: T? = null
 
     /** Lookup [turn] starts, with nothing shown yet; false when a later one already has. */
     fun begin(turn: Long): Boolean {
@@ -67,8 +72,25 @@ class PopupShown<T : Any> {
         return true
     }
 
+    /** The popup shows [value] now; its number. */
+    fun show(value: T): Long {
+        this.value = value
+        return ++entries
+    }
+
+    /** What the popup shows, if that's still showing [entries]. */
+    fun at(entries: Long): T? = value.takeIf { entries == this.entries }
+
     /** The popup closed after lookup [turn]: a later one's stays. */
     fun closed(turn: Long) {
         if (turn >= this.turn) value = null
+    }
+
+    companion object {
+        /** [show] (the page's own call) and, with it, the number of the entries it shows: told to the page's bridge in the order it draws. */
+        fun script(entries: Long, show: String) = "window.genkanEntries = $entries; GenkanPopup.showing('$entries'); $show"
+
+        /** [update] (badges, marks), done only while the page still shows [entries]. */
+        fun update(entries: Long, update: String) = "if (window.genkanEntries === $entries) { $update }"
     }
 }

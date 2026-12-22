@@ -44,18 +44,33 @@ class PopupTurnTest {
 
     @Test
     fun `an old popup's close, arriving late, leaves the new one's word`() {
-        val shown = PopupShown<String>()
+        val shown = PopupShown<String>(entries = 0)
         assertTrue(shown.begin(1))
-        shown.value = "first"
+        val first = shown.show("first")
         assertTrue(shown.begin(2))
-        assertNull(shown.value)
-        shown.value = "second"
+        assertNull(shown.at(first))
+        val second = shown.show("second")
         shown.closed(1)
-        assertEquals("second", shown.value)
+        assertEquals("second", shown.at(second))
         // An older lookup that arrives after it is not looked up at all.
         assertFalse(shown.begin(1))
-        assertEquals("second", shown.value)
+        assertEquals("second", shown.at(second))
         shown.closed(2)
-        assertNull(shown.value)
+        assertNull(shown.at(second))
+    }
+
+    @Test
+    fun `a press on entries the popup no longer shows finds none`() {
+        val shown = PopupShown<String>(entries = 0)
+        shown.begin(1)
+        val first = shown.show("first")
+        // A word in its text looked up, in the same popup.
+        val within = shown.show("within")
+        assertNull(shown.at(first))
+        assertEquals("within", shown.at(within))
+        shown.begin(2)
+        val next = shown.show("next")
+        assertNull(shown.at(within))
+        assertEquals("next", shown.at(next))
     }
 }

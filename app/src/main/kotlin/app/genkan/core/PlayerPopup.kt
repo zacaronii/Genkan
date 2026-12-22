@@ -53,7 +53,9 @@ class PlayerPopup @Inject constructor(
     private val lock = Mutex()
 
     /** What the popup shows now: the text looked up, from where, and its entries. */
-    private class Shown(val lineId: Long, val lineText: String, val start: Int, val looked: LookupResult, var result: LookupResult)
+    private class Shown(val lineId: Long, val lineText: String, val start: Int, val looked: LookupResult, val result: LookupResult) {
+        fun with(result: LookupResult) = Shown(lineId, lineText, start, looked, result)
+    }
 
     private val shown = PopupShown<Shown>()
 
@@ -69,29 +71,25 @@ class PlayerPopup @Inject constructor(
         val start = if (at > 0 && lineText[at].isLowSurrogate()) at - 1 else at
         val result = dictionaries.lookup(lineText.substring(start), popupPrefs.prefs.value.maxResults)
         if (result.hits.isEmpty()) return null
-        shown.value = Shown(lineId, lineText, start, result, result)
-        content(result, record = true).script()
+        show(Shown(lineId, lineText, start, result, result))
     }
 
     /**
      * What the page asked for ([kind]: "mine", "mark", "kanji" or "word"), on hit [index] with
-     * [arg]; the script that shows the outcome, or null when nothing changes.
+     * [arg]; the script that shows the outcome, or null when nothing changes, or the popup no longer
+     * shows [entries] (PopupShown), the ones the page had when it asked.
      */
-    suspend fun act(kind: String, index: Int, arg: String): String? = if (kind == "mine") makeCard(index, arg) else lock.withLock {
-        val now = shown.value ?: return null
+    suspend fun act(kind: String, index: Int, arg: String, entries: Long): String? = if (kind == "mine") makeCard(index, arg, entries) else lock.withLock {
+        val now = shown.at(entries) ?: return null
         when (kind) {
             "mark" -> {
                 val hit = now.result.hits.getOrNull(index) ?: return null
                 val mark = runCatching { WordStatus.valueOf(arg) }.getOrNull() ?: return null
                 words.toggle(hit.expression, mark)
-                "genkanSetMarks(${marksJson(now.result)})"
+                PopupShown.update(entries, "genkanSetMarks(${marksJson(now.result)})")
             }
             "kanji" -> PopupContent.Kanji(arg, dictionaries.kanjiJson(arg)).script()
-            "word" -> {
-                val result = dictionaries.lookup(arg, popupPrefs.prefs.value.maxResults)
-                now.result = result
-                content(result, record = true).script()
-            }
+            "word" -> show(now.with(dictionaries.lookup(arg, popupPrefs.prefs.value.maxResults)))
             else -> null
         }
     }
@@ -108,24 +106,27 @@ class PlayerPopup @Inject constructor(
         scope.launch { lock.withLock { shown.closed(turn) } }
     }
 
-    /** A card of hit [index]: its pictures take seconds, so other lookups and marks don't wait for it. */
-    private suspend fun makeCard(index: Int, furiganaPlain: String): String? {
-        val (now, result) = lock.withLock { shown.value?.let { it to it.result } } ?: return null
-        val hit = result.hits.getOrNull(index) ?: return null
-        mine(now, result, hit, furiganaPlain)
-        // The badges are for the entries they were made for: the popup may show others by now.
-        return lock.withLock {
-            if (shown.value !== now || now.result !== result) null
-            else "genkanSetStates(${statesJson(result.hits.map { it.expression })})"
-        }
+    /** The popup shows [next] from here: the page's script for it. Call under [lock]. */
+    private suspend fun show(next: Shown): String {
+        val entries = shown.show(next)
+        return PopupShown.script(entries, content(next, record = true).script())
     }
 
-    /** The page's content for [result]; a first showing ([record]) counts, as the reader's popup does. */
-    private suspend fun content(result: LookupResult, record: Boolean): PopupContent.Terms {
+    /** A card of hit [index]: its pictures take seconds, so other lookups and marks don't wait for it. */
+    private suspend fun makeCard(index: Int, furiganaPlain: String, entries: Long): String? {
+        val now = lock.withLock { shown.at(entries) } ?: return null
+        val hit = now.result.hits.getOrNull(index) ?: return null
+        mine(now, hit, furiganaPlain)
+        return PopupShown.update(entries, "genkanSetStates(${statesJson(now.result.hits.map { it.expression })})")
+    }
+
+    /** The page's content for [showing]; a first showing ([record]) counts, as the reader's popup does. */
+    private suspend fun content(showing: Shown, record: Boolean): PopupContent.Terms {
+        val result = showing.result
         val prefs = popupPrefs.prefs.value
         val first = result.hits.firstOrNull()
         val count = if (record && first != null && prefs.counts) counts.record(first.expression, first.reading) else 0
-        val game = lookupGameKey(shown.value?.lineId, null, session.game.value.key)
+        val game = lookupGameKey(showing.lineId, null, session.game.value.key)
         if (record && first != null && game != null) {
             WordStatuses.key(first.expression).takeIf { it.isNotEmpty() }?.let { term ->
                 gameLookups.record(game, term, WordStatuses.key(first.reading), System.currentTimeMillis())
@@ -142,14 +143,14 @@ class PlayerPopup @Inject constructor(
         return PopupContent.Terms(result.json, dictionaries.stylesJson(), statesJson(expressions), marksJson(result), count, summary)
     }
 
-    private suspend fun mine(now: Shown, result: LookupResult, hit: app.genkan.dictionary.TermHit, furiganaPlain: String) {
+    private suspend fun mine(now: Shown, hit: app.genkan.dictionary.TermHit, furiganaPlain: String) {
         val game = session.game.value
         miner.mine(
             MineSource(
                 hit = hit,
                 sentence = now.lineText,
                 matchStart = now.start,
-                matchLength = if (result === now.looked) hit.matched.length else 0,
+                matchLength = if (now.result === now.looked) hit.matched.length else 0,
                 furiganaPlain = furiganaPlain,
                 gameTitle = game.title,
                 platformName = game.platform?.let { library.platformName(it) },

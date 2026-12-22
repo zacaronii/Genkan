@@ -52,6 +52,8 @@ class PlayerPopupView(
     private var loaded = false
     private var pending: String? = null
     private var touched = false
+    /** Counts the words shown: an answer to a press on one is not for the next, on the same page. */
+    @Volatile private var showings = 0
 
     /** The line the popup came from, while it shows. */
     var lineText: String? = null
@@ -72,6 +74,7 @@ class PlayerPopupView(
      */
     fun show(script: String, lineText: String, left: Float, top: Float, right: Float, bottom: Float) {
         this.lineText = lineText
+        showings++
         place(left, top, right, bottom)
         visibility = VISIBLE
         val view = page ?: makePage().also { page = it }
@@ -192,10 +195,21 @@ class PlayerPopupView(
 
     /** The page's calls, on a WebView thread that must not wait: asked of the launcher apart, shown on the UI thread. */
     private inner class Bridge(private val view: WebView) {
+        /** The entries the page shows (PopupShown), as it said itself: in order with its presses. */
+        @Volatile private var entries = -1L
+
+        /** The page shows [entries] from here (PopupShown.script). */
+        @JavascriptInterface
+        fun showing(entries: String) {
+            this.entries = entries.toLong()
+        }
+
         private fun ask(kind: String, index: Int, arg: String) {
+            val asked = entries
+            val showing = showings
             scope.launch(if (kind == "mine") mining else asking) {
-                val script = runCatching { host()?.popupAction(kind, index, arg)?.let(Piped::text) }.getOrNull() ?: return@launch
-                withContext(Dispatchers.Main) { if (open && view === page) view.evaluateJavascript(script, null) }
+                val script = runCatching { host()?.popupAction(kind, index, arg, asked)?.let(Piped::text) }.getOrNull() ?: return@launch
+                withContext(Dispatchers.Main) { if (open && view === page && showing == showings) view.evaluateJavascript(script, null) }
             }
         }
 

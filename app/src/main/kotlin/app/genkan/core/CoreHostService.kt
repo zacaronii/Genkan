@@ -82,7 +82,7 @@ class CoreHostService : Service() {
         // Binder threads, not the main one: waiting for the dictionaries here holds nothing else up.
         override fun popupLookup(text: String, offset: Int, turn: Long): ParcelFileDescriptor? = runBlocking { popup.lookUp(text, offset, turn) }?.let(::piped)
 
-        override fun popupAction(kind: String, index: Int, arg: String): ParcelFileDescriptor? = runBlocking { popup.act(kind, index, arg) }?.let(::piped)
+        override fun popupAction(kind: String, index: Int, arg: String, entries: Long): ParcelFileDescriptor? = runBlocking { popup.act(kind, index, arg, entries) }?.let(::piped)
 
         override fun popupMedia(path: String): ParcelFileDescriptor? = runBlocking { popup.media(path) }?.let { Piped.send(it, scope) }
 

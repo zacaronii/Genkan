@@ -1,28 +1,37 @@
 package app.genkan.core
 
+import java.io.InputStream
+import java.nio.channels.Channels
+import java.nio.channels.Pipe
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertArrayEquals
-import org.junit.Assert.assertEquals
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
-@RunWith(RobolectricTestRunner::class)
-@Config(application = android.app.Application::class, sdk = [36])
+/** Through the system's own pipe (Java's), which holds far less than this: Robolectric's is a file. */
 class PipedTest {
-    private val job = Job()
-    private val scope = CoroutineScope(job)
+    private val picture = ByteArray(3_000_000) { (it * 31).toByte() }
 
-    /** Written before it's read: Robolectric's pipe is a file, whose end comes too soon for a reader that's first. */
-    private fun sent(bytes: ByteArray) = Piped.send(bytes, scope).also { runBlocking { job.children.forEach { it.join() } } }
+    private fun sent(scope: CoroutineScope): InputStream {
+        val pipe = Pipe.open()
+        Piped.fill(Channels.newOutputStream(pipe.sink()), picture, scope)
+        return Channels.newInputStream(pipe.source())
+    }
+
+    /** Read to the end, or a failure where a reader would wait for ever. */
+    private fun read(from: InputStream): ByteArray = CompletableFuture.supplyAsync { from.use { it.readBytes() } }.get(10, TimeUnit.SECONDS)
 
     @Test
-    fun `more than a call could answer comes through whole`() {
-        val picture = ByteArray(3_000_000) { (it * 31).toByte() }
-        assertArrayEquals(picture, Piped.stream(sent(picture)).use { it.readBytes() })
-        assertEquals("語「」", Piped.text(sent("語「」".encodeToByteArray())))
+    fun `more than a call could answer comes through whole, read as it's written`() {
+        assertArrayEquals(picture, read(sent(CoroutineScope(Job()))))
+    }
+
+    @Test
+    fun `a service that has ended doesn't leave the reader waiting`() {
+        val ended = CoroutineScope(Job()).also { it.cancel() }
+        assertArrayEquals(picture, read(sent(ended)))
     }
 }
