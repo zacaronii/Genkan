@@ -2,6 +2,7 @@ package app.genkan
 
 import kotlinx.coroutines.launch
 import android.app.Application
+import android.webkit.WebView
 import app.genkan.art.ArtLoaders
 import app.genkan.art.LibraryArtFetch
 import app.genkan.download.DownloadQueue
@@ -46,8 +47,10 @@ class GenkanApp : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        // Before anything can make a WebView: two processes can't share one's data (WebViewProcess).
+        WebViewProcess.suffixFor(getProcessName())?.let(WebView::setDataDirectorySuffix)
         // The built-in player's process runs one game and nothing of the launcher's.
-        if (getProcessName().endsWith(":core")) return
+        if (WebViewProcess.isPlayer(getProcessName())) return
         // What plays each console, as Settings keeps it, for the launcher, the details and the save
         // sync to read without waiting (the player's process is told its core by the launcher).
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default).launch {
