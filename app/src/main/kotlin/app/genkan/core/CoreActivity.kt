@@ -156,7 +156,9 @@ class CoreActivity : ComponentActivity() {
         override fun onActivityDestroyed(activity: android.app.Activity) = Unit
     }
     /** What a Back closes before it quits: the popup over the game, or something on the bottom screen ([closedOnBottom]). */
-    private val backPress = BackPress(closedPopup = { menuView == null && popup?.back() == true }, closedOnBottom = ::closedOnBottom)
+    private val backPress = BackPress(closedPopup = { menuView == null && popup?.back() == true }, closedOnBottom = ::closedOnBottom) {
+        (menuView != null).also { if (it) menuAction(PauseMenu.Action.Back) }
+    }
     /** Whether the stick clicks step the bottom screen: on consoles whose own pad has none. */
     private var stickCycles = false
     private var lowerScreen: LowerScreen? = null
@@ -2310,12 +2312,17 @@ enum class BottomCycle {
  * the system makes from an unhandled pad button (fallback) never ask. A Back with no key of its own
  * (the gesture) comes to [onBack].
  */
-internal class BackPress(private val closedPopup: () -> Boolean, private val closedOnBottom: () -> Boolean) {
+internal class BackPress(
+    private val closedPopup: () -> Boolean,
+    private val closedOnBottom: () -> Boolean,
+    /** The pause menu, when it's up, goes back a page (or closes); its keys come to it by themselves. */
+    private val menuBack: () -> Boolean,
+) {
     private var taken = false
 
-    /** A Back that no key brought, or that [onKey] passed on: the popup closes, else the game does. */
+    /** A Back that no key brought, or that [onKey] passed on: the popup closes, or the menu goes back, else the game closes. */
     fun onBack(quit: () -> Unit) {
-        if (!closedPopup()) quit()
+        if (!closedPopup() && !menuBack()) quit()
     }
 
     /** Whether the Back event ([action], [repeatCount], [fallback]) is taken here; false passes it on (and Back quits). */

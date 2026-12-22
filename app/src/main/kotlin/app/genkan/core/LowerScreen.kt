@@ -16,6 +16,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import com.swordfish.libretrodroid.GenkanTap
+import com.swordfish.libretrodroid.TouchFinger
 import java.nio.ByteBuffer
 
 /**
@@ -57,6 +58,7 @@ class LowerScreen(
     private class ScreenView(context: Context, private val onTop: Boolean, private val crop: Float) : View(context), Choreographer.FrameCallback {
         private var bitmap: Bitmap? = null
         private var pixels: ByteBuffer? = null
+        private val finger = TouchFinger()
         private val target = Rect()
         private val source = Rect()
         private val paint = Paint().apply { isFilterBitmap = false }
@@ -104,15 +106,17 @@ class LowerScreen(
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(event: MotionEvent): Boolean {
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+            // One finger is the stylus until it lifts, as on the player's own view.
+            when (val touch = finger.next(event)) {
+                is TouchFinger.Touch.At -> {
                     if (target.isEmpty) return true
                     // Across the frame's width, the bars included: the core's pointer spans it all.
-                    val x = LowerTouch.frameX((event.x - target.left) / target.width(), crop)
-                    val y = ((event.y - target.top) / target.height()).coerceIn(0f, 1f)
+                    val x = LowerTouch.frameX((touch.x - target.left) / target.width(), crop)
+                    val y = ((touch.y - target.top) / target.height()).coerceIn(0f, 1f)
                     GenkanTap.touchLowerScreen(x, y)
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> GenkanTap.touchLowerScreen(-1f, -1f)
+                TouchFinger.Touch.Lifted -> GenkanTap.touchLowerScreen(-1f, -1f)
+                null -> Unit
             }
             return true
         }
