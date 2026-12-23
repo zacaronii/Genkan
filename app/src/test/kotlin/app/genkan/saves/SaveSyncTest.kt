@@ -36,6 +36,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.mockkConstructor
 import io.mockk.unmockkConstructor
 import kotlinx.coroutines.CoroutineScope
@@ -3477,4 +3478,26 @@ class SaveSyncTest {
         File.createTempFile("romm", null).let { file -> file.writeBytes(bytes); SaveHash.ofUpload(file).also { file.delete() } }
 
     private fun bytesOf(part: MultipartBody.Part): ByteArray = Buffer().also { part.body.writeTo(it) }.readByteArray()
+
+    @Test
+    fun `a resume state kept while the one before goes up is sent at the next sync`() = runBlocking {
+        platform = "psx"
+        builtIn = true
+        val states = statesInRomM()
+        val local = resumeOf("pcsx_rearmed")
+        write(local, "left first")
+        val upload = slot<MultipartBody.Part>()
+        coEvery { api.uploadState(any(), any(), capture(upload)) } answers {
+            val state = State(200, nameOf(upload.captured), said(bytesOf(upload.captured)), tick())
+            states += state
+            // Back in the game and left again, before RomM's answer is here.
+            write(local, "left again")
+            Response.success(app.genkan.romm.RomMSaveState(200, 7, state.name, stateOf(state.text).size.toLong(), state.at.toString(), "genkan-pcsx_rearmed"))
+        }
+        val sync = sync()
+        sync.sync(7, atStart = false)
+        assertEquals("the case", listOf("left first"), states.map { it.text })
+        sync.sync(7, atStart = false)
+        assertEquals(listOf("left again"), states.map { it.text })
+    }
 }
