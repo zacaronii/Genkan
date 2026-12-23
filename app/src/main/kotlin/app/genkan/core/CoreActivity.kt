@@ -1840,8 +1840,9 @@ class CoreActivity : ComponentActivity() {
             is PauseMenu.Action.Load -> if (stateWork?.isActive != true) {
                 closeMenu(release = false)
                 stateWork = lifecycleScope.launch(Dispatchers.IO) {
-                    slot = action.slot
-                    loadState()
+                    // Where the game was left isn't a slot: a state saved next must not go over it.
+                    if (action.slot >= SaveStates.BEFORE_LOAD) slot = action.slot
+                    loadState(action.slot)
                     retroView.setHeld(false)
                 }
             }
@@ -1982,10 +1983,10 @@ class CoreActivity : ComponentActivity() {
     }
 
     /**
-     * Loads the slot picked. The state the game is in goes to [SaveStates.BEFORE_LOAD] first, and the
+     * Loads [slot], the one picked unless said. The state the game is in goes to [SaveStates.BEFORE_LOAD] first, and the
      * battery save is written if the game changed it; a load that fails leaves the game as it was.
      */
-    private fun loadState() {
+    private fun loadState(slot: Int = this.slot) {
         if (!gameLoaded()) return
         // The last guard: every way to a load comes here.
         if (hardcoreRules()) return runOnUiThread { say("Loading a state is off in hardcore", NOTE_MS) }

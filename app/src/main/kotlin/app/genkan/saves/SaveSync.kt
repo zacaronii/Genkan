@@ -427,7 +427,8 @@ class SaveSync @Inject constructor(
         // Recorded after any step, and when the same state is found on both sides with none yet.
         if (action != StateSync.Action.NOTHING || (mark == null && serverAt != null && localAt != null)) {
             val nowServer = synced?.let { StateSync.millis(it.updatedAt) } ?: serverAt ?: 0
-            ledger.setStateMark(scope.ledgerId(romId), SyncLedger.StateMark(nowServer, local.takeIf { it.isFile }?.lastModified() ?: 0, own, (synced ?: server)?.id, (synced ?: server)?.fileSizeBytes))
+            // The time read before it was sent: one kept since then is still to go.
+            ledger.setStateMark(scope.ledgerId(romId), SyncLedger.StateMark(nowServer, localAt ?: 0, own, (synced ?: server)?.id, (synced ?: server)?.fileSizeBytes))
             ledger.setStateAside(scope.ledgerId(romId), core.id, null)
         }
     }
