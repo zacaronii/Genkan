@@ -158,6 +158,22 @@ class PlayerStartTest {
     }
 
     @Test
+    fun `a slot left empty by a kill while saving over it has the state it held again at the next start`() {
+        val before = player(start(first, test = false)).opened { create() }.get().statesTo()
+        before.write(1, byteArrayOf(1))
+        before.write(2, byteArrayOf(2))
+        before.write(2, byteArrayOf(3))
+        // Killed between write's two renames: the state is out of its place, the new one not yet in it.
+        val slot = before.file(1)
+        assertTrue(slot.renameTo(File(slot.path + ".bak")))
+        File(slot.path + ".part").writeBytes(byteArrayOf(9))
+        val after = player(start(first, test = false)).opened { create() }.get().statesTo()
+        assertArrayEquals(byteArrayOf(1), (after.read(1) as? SaveStates.Read.State)?.bytes)
+        assertArrayEquals("a slot in use stays", byteArrayOf(3), (after.read(2) as SaveStates.Read.State).bytes)
+        assertEquals("one never used too", SaveStates.Read.Empty, after.read(3))
+    }
+
+    @Test
     fun `an ended player opened again with no start closes and says so`() {
         val player = ended(start(first, test = true, NewerSave.COPIED)).resume()
         assertTrue(player.get().isFinishing)
