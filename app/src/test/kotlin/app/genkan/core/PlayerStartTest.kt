@@ -12,7 +12,10 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.verify
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -353,5 +356,43 @@ class PlayerStartTest {
         assertTrue(card.path, card.path.startsWith(File(app.filesDir, TestSaves.FOLDER).path))
         assertEquals(Ps2Card.SIZE.toLong(), card.length())
         assertFalse(Ps2Card.hasSaves(card.readBytes()))
+    }
+
+    private fun CoreActivity.shortcut(shortcut: PadChords.Shortcut) = stateWork {
+        CoreActivity::class.java.getDeclaredMethod("startShortcut", PadChords.Shortcut::class.java).apply { isAccessible = true }.invoke(this, shortcut)
+    }
+
+    /** Presses [action]'s row in the pause menu, which is up. */
+    private fun CoreActivity.menu(action: PauseMenu.Action) = stateWork {
+        put("menuOverlay", PauseMenuView(this))
+        CoreActivity::class.java.getDeclaredMethod("menuAction", PauseMenu.Action::class.java).apply { isAccessible = true }.invoke(this, action)
+    }
+
+    /** Does [ask], and waits for the state it saves or loads. */
+    private fun CoreActivity.stateWork(ask: () -> Unit) {
+        ask()
+        runBlocking { withTimeout(10_000) { field<Job>("stateWork").join() } }
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun SaveStates.held(slot: Int) = (read(slot) as? SaveStates.Read.State)?.bytes?.toList()
+
+    @Test
+    fun `after a state where the game was left is loaded, saving a state still goes into the slot`() {
+        val game = player(start(first, test = true)).opened { create() }.start().resume().get()
+        loaded(game, byteArrayOf(1), byteArrayOf(9))
+        every { game.field<GLRetroView>("retroView").unserializeState(any()) } returns true
+        val states = game.statesTo()
+        for (left in listOf(SaveStates.RESUME, SaveStates.RESUME_BEFORE, SaveStates.RESUME_BEFORE_THAT)) {
+            // Three plays' ends, the newest last; the slots are empty.
+            for (n in 1..3) states.write(SaveStates.RESUME, byteArrayOf(n.toByte()))
+            (1..SaveStates.SLOTS).forEach { states.file(it).delete() }
+            game.menu(PauseMenu.Action.Load(left))
+            game.shortcut(PadChords.Shortcut.SAVE_STATE)
+            assertEquals(
+                "after loading $left", listOf(listOf<Byte>(3), listOf<Byte>(2), listOf<Byte>(1), listOf<Byte>(9)),
+                listOf(SaveStates.RESUME, SaveStates.RESUME_BEFORE, SaveStates.RESUME_BEFORE_THAT, 1).map { states.held(it) },
+            )
+        }
     }
 }
