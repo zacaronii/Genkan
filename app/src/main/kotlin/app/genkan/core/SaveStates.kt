@@ -126,6 +126,15 @@ class SaveStates(private val dir: File, private val core: String, private val di
     }
 
     /**
+     * Puts a slot's `.bak` back where the slot is empty: a kill between [write]'s two renames leaves
+     * it so. Only as the player starts, before anything is saved: during a save it looks the same.
+     */
+    fun restoreSlots() = (1..SLOTS).map(::file).filter { !it.exists() }.forEach { slot ->
+        val bak = File(dir, slot.name + ".bak")
+        if (bak.isFile) bak.renameTo(slot)
+    }
+
+    /**
      * The newest resume state ([part], written whole) takes its place, the last three kept: the one
      * before goes to [RESUME_BEFORE], that one to [RESUME_BEFORE_THAT], the oldest is let go. A choice
      * of Start by mistake can't lose a long session: it's still among them. A rename that fails puts

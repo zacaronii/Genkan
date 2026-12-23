@@ -325,6 +325,7 @@ class CoreActivity : ComponentActivity() {
         saveFile = paths.saveFile
         savesFolder = paths.savesDirectory
         states = SaveStates(paths.statesDirectory, def.id, ::countDiscs)
+        states.restoreSlots()
         // Registered after the lifecycle's own watcher, so it's told first of a pause (Android
         // tells an activity's watchers of a pause in reverse): the game still runs then.
         registerActivityLifecycleCallbacks(pauseWatch)
