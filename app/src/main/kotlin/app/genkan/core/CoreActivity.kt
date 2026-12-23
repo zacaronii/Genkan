@@ -1453,9 +1453,9 @@ class CoreActivity : ComponentActivity() {
             return
         }
         stateWork = lifecycleScope.launch(Dispatchers.IO) {
-            val note = when (val loaded = mover.hand(SaveStates.RESUME)) {
+            val note = when (val loaded = overSave { mover.hand(SaveStates.RESUME) }) {
+                null -> "Couldn't continue: ${unwritten()}"
                 is StateMover.Loaded.Done -> {
-                    saver.stateLoaded()
                     scriptStateLoaded = true
                     continuedThisPlay = true
                     loadedThisPlay = true
@@ -1983,6 +1983,25 @@ class CoreActivity : ComponentActivity() {
     }
 
     /**
+     * Runs [load], which puts a state's save RAM in place of the game's; null, with nothing given to
+     * the core, when the game's couldn't be written: it's nowhere else, and would be lost.
+     */
+    private fun overSave(load: () -> StateMover.Loaded): StateMover.Loaded? = saver.whileLoading {
+        if (saver.problem != null) null
+        // A state can have the cartridge's clock in it too.
+        else clockSaver.whileLoading {
+            load().also {
+                if (it is StateMover.Loaded.Done) {
+                    saver.stateLoaded()
+                    clockSaver.stateLoaded()
+                }
+            }
+        }
+    }
+
+    private fun unwritten() = "the game's own save isn't written yet" + saver.problem?.let { " ($it)" }.orEmpty()
+
+    /**
      * Loads [slot], the one picked unless said. The state the game is in goes to [SaveStates.BEFORE_LOAD] first, and the
      * battery save is written if the game changed it; a load that fails leaves the game as it was.
      */
@@ -1999,9 +2018,9 @@ class CoreActivity : ComponentActivity() {
             is SaveStates.Read.Unreadable -> "Couldn't load $name: ${peeked.reason}"
             else -> {
                 save()
-                when (val loaded = mover.load(slot)) {
+                when (val loaded = overSave { mover.load(slot) }) {
+                    null -> "Couldn't load $name: ${unwritten()}"
                     is StateMover.Loaded.Done -> {
-                        saver.stateLoaded()
                         // Where it was left, loaded from the menu: this play carries on from it.
                         if (slot == SaveStates.RESUME) continuedThisPlay = true
                         loadedThisPlay = true

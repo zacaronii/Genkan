@@ -112,6 +112,7 @@ class PlayerStartTest {
         every { view.serializeState(any()) } returns state
         player.put("retroView", view)
         player.put("saver", SramSaver(player.savesTo(), loaded = { true }, read = { save }))
+        player.put("clockSaver", SramSaver(CoreSaves.clockFor(player.savesTo()), loaded = { true }, read = { ByteArray(0) }))
         player.put("playStartedAt", -120_000L)
         player.host = host
     }
@@ -394,5 +395,138 @@ class PlayerStartTest {
                 listOf(SaveStates.RESUME, SaveStates.RESUME_BEFORE, SaveStates.RESUME_BEFORE_THAT, 1).map { states.held(it) },
             )
         }
+    }
+
+    /** The core of [game] with [sram] as its save RAM, which a state's load sets to [then]; [during] runs just after, before the load is over. */
+    private fun savingCore(game: CoreActivity, sram: ByteArray, then: ByteArray, during: () -> Unit = {}) {
+        var now = sram
+        loaded(game, sram, byteArrayOf(4))
+        game.put("saver", SramSaver(game.savesTo(), loaded = { true }, read = { now }))
+        every { game.field<GLRetroView>("retroView").unserializeState(any()) } answers {
+            now = then
+            during()
+            true
+        }
+    }
+
+    /** Whether every [tick] was over in time, not held up by a load. */
+    @Volatile private var ticked = true
+
+    /** The 30-second tick, on its own thread. */
+    private fun CoreActivity.tick() = Thread {
+        CoreActivity::class.java.getDeclaredMethod("save", Boolean::class.java).apply { isAccessible = true }.invoke(this, false)
+    }.run {
+        start()
+        join(5_000)
+        if (isAlive) ticked = false
+    }
+
+    @Test
+    fun `a save tick while a state loads doesn't write the state's old save over the game's`() {
+        val game = player(start(first, test = true)).opened { create() }.start().resume().get()
+        savingCore(game, sram = byteArrayOf(2, 2), then = byteArrayOf(1, 1)) { game.tick() }
+        game.statesTo().write(1, byteArrayOf(5))
+        game.shortcut(PadChords.Shortcut.LOAD_STATE)
+        verify(exactly = 1) { game.field<GLRetroView>("retroView").unserializeState(any()) }
+        assertArrayEquals(byteArrayOf(2, 2), game.savesTo().readBytes())
+        game.tick()
+        assertArrayEquals("nor after", byteArrayOf(2, 2), game.savesTo().readBytes())
+        assertTrue("the tick waited for the load", ticked)
+    }
+
+    @Test
+    fun `nor while the player continues where they left off`() {
+        val game = player(start(first, test = true)).opened { create() }.start().resume().get()
+        savingCore(game, sram = byteArrayOf(2, 2), then = byteArrayOf(1, 1)) { game.tick() }
+        game.tick()
+        game.statesTo().write(SaveStates.RESUME, byteArrayOf(5))
+        game.put("resumeAsking", true)
+        game.stateWork {
+            CoreActivity::class.java.getDeclaredMethod("answerResume", Resume.Choice::class.java).apply { isAccessible = true }.invoke(game, Resume.Choice.CONTINUE)
+        }
+        verify(exactly = 1) { game.field<GLRetroView>("retroView").unserializeState(any()) }
+        assertArrayEquals(byteArrayOf(2, 2), game.savesTo().readBytes())
+        assertTrue("the tick waited for the load", ticked)
+    }
+
+    @Test
+    fun `a state isn't loaded over a save that couldn't be written`() {
+        val game = player(start(first, test = true)).opened { create() }.start().resume().get()
+        savingCore(game, sram = byteArrayOf(2, 2), then = byteArrayOf(1, 1))
+        game.statesTo().write(1, byteArrayOf(5))
+        // Something where the save is first written: no write goes through.
+        val inTheWay = File(game.savesTo().path + ".genkan-part/in the way").apply { mkdirs() }
+        game.shortcut(PadChords.Shortcut.LOAD_STATE)
+        inTheWay.parentFile!!.deleteRecursively()
+        game.tick()
+        assertArrayEquals("the game's save, once it can be written", byteArrayOf(2, 2), game.savesTo().readBytes())
+        // And then the state loads.
+        game.shortcut(PadChords.Shortcut.LOAD_STATE)
+        verify(exactly = 1) { game.field<GLRetroView>("retroView").unserializeState(any()) }
+    }
+
+    @Test
+    fun `nor is where the player left off, when the game saved behind the question`() {
+        val game = player(start(first, test = true)).opened { create() }.start().resume().get()
+        savingCore(game, sram = byteArrayOf(2, 2), then = byteArrayOf(1, 1))
+        game.statesTo().write(SaveStates.RESUME, byteArrayOf(5))
+        val inTheWay = File(game.savesTo().path + ".genkan-part/in the way").apply { mkdirs() }
+        // The game runs on behind the question, and its save fails.
+        game.put("resumeAsking", true)
+        game.tick()
+        game.stateWork {
+            CoreActivity::class.java.getDeclaredMethod("answerResume", Resume.Choice::class.java).apply { isAccessible = true }.invoke(game, Resume.Choice.CONTINUE)
+        }
+        verify(exactly = 0) { game.field<GLRetroView>("retroView").unserializeState(any()) }
+        assertFalse("the question is over", game.field("resumeAsking"))
+        inTheWay.parentFile!!.deleteRecursively()
+        game.tick()
+        assertArrayEquals(byteArrayOf(2, 2), game.savesTo().readBytes())
+    }
+
+    @Test
+    fun `nor a save that fails just before the load`() {
+        val game = player(start(first, test = true)).opened { create() }.start().resume().get()
+        savingCore(game, sram = byteArrayOf(2, 2), then = byteArrayOf(1, 1))
+        game.statesTo().write(1, byteArrayOf(5))
+        val inTheWay = File(game.savesTo().path + ".genkan-part/in the way")
+        // The load's own save goes through; the game saves again, and the tick's write fails.
+        var now = byteArrayOf(2, 2)
+        val saver = SramSaver(game.savesTo(), loaded = { true }, read = { now })
+        game.put("saver", io.mockk.spyk(saver) {
+            every { whileLoading<StateMover.Loaded?>(any()) } answers {
+                now = byteArrayOf(3, 3)
+                inTheWay.mkdirs()
+                save()
+                callOriginal()
+            }
+        })
+        game.shortcut(PadChords.Shortcut.LOAD_STATE)
+        verify(exactly = 0) { game.field<GLRetroView>("retroView").unserializeState(any()) }
+        inTheWay.parentFile!!.deleteRecursively()
+        game.tick()
+        assertArrayEquals(byteArrayOf(3, 3), game.savesTo().readBytes())
+    }
+
+    @Test
+    fun `a loaded state's old clock isn't written over the cartridge's`() {
+        val game = player(start(first, test = true)).opened { create() }.start().resume().get()
+        val clock = CoreSaves.clockFor(game.savesTo())
+        // Set by the player since the state was saved: a state has the clock in it (Snes9x's do).
+        var now = byteArrayOf(8, 8)
+        savingCore(game, sram = byteArrayOf(2, 2), then = byteArrayOf(1, 1)) {
+            now = byteArrayOf(7, 7)
+            game.tick()
+        }
+        game.put("clockSaver", SramSaver(clock, loaded = { true }, read = { now }))
+        game.statesTo().write(1, byteArrayOf(5))
+        game.shortcut(PadChords.Shortcut.LOAD_STATE)
+        assertArrayEquals("while it loads", byteArrayOf(8, 8), clock.readBytes())
+        game.tick()
+        assertArrayEquals("nor after", byteArrayOf(8, 8), clock.readBytes())
+        // The game moves the clock on from there: that is written.
+        now = byteArrayOf(7, 9)
+        game.tick()
+        assertArrayEquals(byteArrayOf(7, 9), clock.readBytes())
     }
 }

@@ -35,11 +35,12 @@ class SramSaver(
     /** The save the game started with, for the size check before the first write. */
     private val startedWith: ByteArray? = last
     private var written = false
+    private var loadingState = false
 
     /** Writes the save if a game is loaded and it changed; true when it wrote. */
     @Synchronized
     fun save(): Boolean {
-        if (!loaded()) return false
+        if (!loaded() || loadingState) return false
         val sram = try {
             read()
         } catch (e: Exception) {
@@ -69,6 +70,21 @@ class SramSaver(
         last = sram
         Log.i(TAG, "Saved ${sram.size} bytes to $file")
         return true
+    }
+
+    /**
+     * Runs [load], which gives the core a save state and says so ([stateLoaded]): [save], from any
+     * thread, writes nothing until it's over, and doesn't wait for it. In between, the save RAM is
+     * already the state's and would go over the battery save.
+     */
+    fun <T> whileLoading(load: () -> T): T {
+        // Waits for a save already on its way: it read the game's own.
+        synchronized(this) { loadingState = true }
+        return try {
+            load()
+        } finally {
+            synchronized(this) { loadingState = false }
+        }
     }
 
     /**
