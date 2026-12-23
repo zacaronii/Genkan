@@ -1453,9 +1453,9 @@ class CoreActivity : ComponentActivity() {
             return
         }
         stateWork = lifecycleScope.launch(Dispatchers.IO) {
-            val note = when (val loaded = mover.hand(SaveStates.RESUME)) {
+            val given = saver.whileLoading { mover.hand(SaveStates.RESUME).also { if (it is StateMover.Loaded.Done) saver.stateLoaded() } }
+            val note = when (val loaded = given) {
                 is StateMover.Loaded.Done -> {
-                    saver.stateLoaded()
                     scriptStateLoaded = true
                     continuedThisPlay = true
                     loadedThisPlay = true
@@ -1999,9 +1999,9 @@ class CoreActivity : ComponentActivity() {
             is SaveStates.Read.Unreadable -> "Couldn't load $name: ${peeked.reason}"
             else -> {
                 save()
-                when (val loaded = mover.load(slot)) {
+                val given = saver.whileLoading { mover.load(slot).also { if (it is StateMover.Loaded.Done) saver.stateLoaded() } }
+                when (val loaded = given) {
                     is StateMover.Loaded.Done -> {
-                        saver.stateLoaded()
                         // Where it was left, loaded from the menu: this play carries on from it.
                         if (slot == SaveStates.RESUME) continuedThisPlay = true
                         loadedThisPlay = true

@@ -395,4 +395,47 @@ class PlayerStartTest {
             )
         }
     }
+
+    /** The core of [game] with [sram] as its save RAM, which a state's load sets to [then]; [during] runs just after, before the load is over. */
+    private fun savingCore(game: CoreActivity, sram: ByteArray, then: ByteArray, during: () -> Unit = {}) {
+        var now = sram
+        loaded(game, sram, byteArrayOf(4))
+        game.put("saver", SramSaver(game.savesTo(), loaded = { true }, read = { now }))
+        every { game.field<GLRetroView>("retroView").unserializeState(any()) } answers {
+            now = then
+            during()
+            true
+        }
+    }
+
+    /** The 30-second tick, on its own thread. */
+    private fun CoreActivity.tick() = Thread {
+        CoreActivity::class.java.getDeclaredMethod("save", Boolean::class.java).apply { isAccessible = true }.invoke(this, false)
+    }.apply { start(); join(10_000) }
+
+    @Test
+    fun `a save tick while a state loads doesn't write the state's old save over the game's`() {
+        val game = player(start(first, test = true)).opened { create() }.start().resume().get()
+        savingCore(game, sram = byteArrayOf(2, 2), then = byteArrayOf(1, 1)) { game.tick() }
+        game.statesTo().write(1, byteArrayOf(5))
+        game.shortcut(PadChords.Shortcut.LOAD_STATE)
+        verify(exactly = 1) { game.field<GLRetroView>("retroView").unserializeState(any()) }
+        assertArrayEquals(byteArrayOf(2, 2), game.savesTo().readBytes())
+        game.tick()
+        assertArrayEquals("nor after", byteArrayOf(2, 2), game.savesTo().readBytes())
+    }
+
+    @Test
+    fun `nor while the player continues where they left off`() {
+        val game = player(start(first, test = true)).opened { create() }.start().resume().get()
+        savingCore(game, sram = byteArrayOf(2, 2), then = byteArrayOf(1, 1)) { game.tick() }
+        game.tick()
+        game.statesTo().write(SaveStates.RESUME, byteArrayOf(5))
+        game.put("resumeAsking", true)
+        game.stateWork {
+            CoreActivity::class.java.getDeclaredMethod("answerResume", Resume.Choice::class.java).apply { isAccessible = true }.invoke(game, Resume.Choice.CONTINUE)
+        }
+        verify(exactly = 1) { game.field<GLRetroView>("retroView").unserializeState(any()) }
+        assertArrayEquals(byteArrayOf(2, 2), game.savesTo().readBytes())
+    }
 }
