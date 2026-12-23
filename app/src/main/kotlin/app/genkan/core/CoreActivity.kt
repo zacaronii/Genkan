@@ -1984,14 +1984,14 @@ class CoreActivity : ComponentActivity() {
     }
 
     /**
-     * Runs [load], which puts a state's save RAM in place of the game's; null, with nothing given to
-     * the core, when the game's couldn't be written: it's nowhere else, and would be lost.
+     * Runs [load], which puts a state's save RAM, and the cartridge's clock when it has one, in place
+     * of the game's; null, with nothing given to the core, when the game's couldn't be written: it's
+     * nowhere else, and would be lost.
      */
     private fun overSave(load: () -> StateMover.Loaded): StateMover.Loaded? = saver.whileLoading {
-        if (saver.problem != null) null
-        // A state can have the cartridge's clock in it too.
-        else clockSaver.whileLoading {
-            load().also {
+        clockSaver.whileLoading {
+            if (saver.problem != null || clockSaver.problem != null) null
+            else load().also {
                 if (it is StateMover.Loaded.Done) {
                     saver.stateLoaded()
                     clockSaver.stateLoaded()
@@ -2000,7 +2000,7 @@ class CoreActivity : ComponentActivity() {
         }
     }
 
-    private fun unwritten() = "the game's own save isn't written yet" + saver.problem?.let { " ($it)" }.orEmpty()
+    private fun unwritten() = "the game's own save isn't written yet" + (saver.problem ?: clockSaver.problem)?.let { " ($it)" }.orEmpty()
 
     /**
      * Loads [slot], the one picked unless said. The state the game is in goes to [SaveStates.BEFORE_LOAD] first, and the

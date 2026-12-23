@@ -545,4 +545,25 @@ class PlayerStartTest {
         game.tick()
         assertArrayEquals(byteArrayOf(7, 9), clock.readBytes())
     }
+
+    @Test
+    fun `a state isn't loaded over a clock that couldn't be written`() {
+        val game = player(start(first, test = true)).opened { create() }.start().resume().get()
+        val clock = CoreSaves.clockFor(game.savesTo())
+        var now = byteArrayOf(8, 8)
+        savingCore(game, sram = byteArrayOf(2, 2), then = byteArrayOf(1, 1)) { now = byteArrayOf(7, 7) }
+        game.put("clockSaver", SramSaver(clock, loaded = { true }, read = { now }))
+        game.statesTo().write(1, byteArrayOf(5))
+        // Something where the clock is first written: only its write fails.
+        val inTheWay = File(clock.path + ".genkan-part/in the way").apply { mkdirs() }
+        game.shortcut(PadChords.Shortcut.LOAD_STATE)
+        assertArrayEquals("the case", byteArrayOf(2, 2), game.savesTo().readBytes())
+        assertEquals("Couldn't load Slot 1: the game's own save isn't written yet (the save file couldn't be written)", game.field<android.widget.TextView>("notice").text.toString())
+        inTheWay.parentFile!!.deleteRecursively()
+        game.tick()
+        assertArrayEquals(byteArrayOf(8, 8), clock.readBytes())
+        // And then the state loads.
+        game.shortcut(PadChords.Shortcut.LOAD_STATE)
+        verify(exactly = 1) { game.field<GLRetroView>("retroView").unserializeState(any()) }
+    }
 }
