@@ -463,4 +463,47 @@ class PlayerStartTest {
         game.shortcut(PadChords.Shortcut.LOAD_STATE)
         verify(exactly = 1) { game.field<GLRetroView>("retroView").unserializeState(any()) }
     }
+
+    @Test
+    fun `nor is where the player left off, when the game saved behind the question`() {
+        val game = player(start(first, test = true)).opened { create() }.start().resume().get()
+        savingCore(game, sram = byteArrayOf(2, 2), then = byteArrayOf(1, 1))
+        game.statesTo().write(SaveStates.RESUME, byteArrayOf(5))
+        val inTheWay = File(game.savesTo().path + ".genkan-part/in the way").apply { mkdirs() }
+        // The game runs on behind the question, and its save fails.
+        game.put("resumeAsking", true)
+        game.tick()
+        game.stateWork {
+            CoreActivity::class.java.getDeclaredMethod("answerResume", Resume.Choice::class.java).apply { isAccessible = true }.invoke(game, Resume.Choice.CONTINUE)
+        }
+        verify(exactly = 0) { game.field<GLRetroView>("retroView").unserializeState(any()) }
+        assertFalse("the question is over", game.field("resumeAsking"))
+        inTheWay.parentFile!!.deleteRecursively()
+        game.tick()
+        assertArrayEquals(byteArrayOf(2, 2), game.savesTo().readBytes())
+    }
+
+    @Test
+    fun `nor a save that fails just before the load`() {
+        val game = player(start(first, test = true)).opened { create() }.start().resume().get()
+        savingCore(game, sram = byteArrayOf(2, 2), then = byteArrayOf(1, 1))
+        game.statesTo().write(1, byteArrayOf(5))
+        val inTheWay = File(game.savesTo().path + ".genkan-part/in the way")
+        // The load's own save goes through; the game saves again, and the tick's write fails.
+        var now = byteArrayOf(2, 2)
+        val saver = SramSaver(game.savesTo(), loaded = { true }, read = { now })
+        game.put("saver", io.mockk.spyk(saver) {
+            every { whileLoading<StateMover.Loaded?>(any()) } answers {
+                now = byteArrayOf(3, 3)
+                inTheWay.mkdirs()
+                save()
+                callOriginal()
+            }
+        })
+        game.shortcut(PadChords.Shortcut.LOAD_STATE)
+        verify(exactly = 0) { game.field<GLRetroView>("retroView").unserializeState(any()) }
+        inTheWay.parentFile!!.deleteRecursively()
+        game.tick()
+        assertArrayEquals(byteArrayOf(3, 3), game.savesTo().readBytes())
+    }
 }
