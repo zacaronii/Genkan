@@ -136,6 +136,8 @@ class SessionTracker @Inject constructor(
                 UsageEvents.Event.ACTIVITY_PAUSED -> UsageKind.PAUSED
                 UsageEvents.Event.ACTIVITY_STOPPED -> UsageKind.STOPPED
                 UsageEvents.Event.SCREEN_NON_INTERACTIVE -> UsageKind.SCREEN_OFF
+                // Put in by Android as it starts again: whatever was open stopped by then, with no event of its own.
+                UsageEvents.Event.DEVICE_SHUTDOWN -> UsageKind.SCREEN_OFF
                 else -> null
             } ?: continue
             samples += UsageSample(event.timeStamp, kind, event.packageName, event.className)
