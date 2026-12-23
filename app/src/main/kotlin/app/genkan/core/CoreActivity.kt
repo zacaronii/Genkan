@@ -1988,7 +1988,15 @@ class CoreActivity : ComponentActivity() {
      */
     private fun overSave(load: () -> StateMover.Loaded): StateMover.Loaded? = saver.whileLoading {
         if (saver.problem != null) null
-        else load().also { if (it is StateMover.Loaded.Done) saver.stateLoaded() }
+        // A state can have the cartridge's clock in it too.
+        else clockSaver.whileLoading {
+            load().also {
+                if (it is StateMover.Loaded.Done) {
+                    saver.stateLoaded()
+                    clockSaver.stateLoaded()
+                }
+            }
+        }
     }
 
     private fun unwritten() = "the game's own save isn't written yet" + saver.problem?.let { " ($it)" }.orEmpty()

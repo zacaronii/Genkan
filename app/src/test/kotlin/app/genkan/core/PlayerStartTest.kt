@@ -112,6 +112,7 @@ class PlayerStartTest {
         every { view.serializeState(any()) } returns state
         player.put("retroView", view)
         player.put("saver", SramSaver(player.savesTo(), loaded = { true }, read = { save }))
+        player.put("clockSaver", SramSaver(CoreSaves.clockFor(player.savesTo()), loaded = { true }, read = { ByteArray(0) }))
         player.put("playStartedAt", -120_000L)
         player.host = host
     }
@@ -505,5 +506,27 @@ class PlayerStartTest {
         inTheWay.parentFile!!.deleteRecursively()
         game.tick()
         assertArrayEquals(byteArrayOf(3, 3), game.savesTo().readBytes())
+    }
+
+    @Test
+    fun `a loaded state's old clock isn't written over the cartridge's`() {
+        val game = player(start(first, test = true)).opened { create() }.start().resume().get()
+        val clock = CoreSaves.clockFor(game.savesTo())
+        // Set by the player since the state was saved: a state has the clock in it (Snes9x's do).
+        var now = byteArrayOf(8, 8)
+        savingCore(game, sram = byteArrayOf(2, 2), then = byteArrayOf(1, 1)) {
+            now = byteArrayOf(7, 7)
+            game.tick()
+        }
+        game.put("clockSaver", SramSaver(clock, loaded = { true }, read = { now }))
+        game.statesTo().write(1, byteArrayOf(5))
+        game.shortcut(PadChords.Shortcut.LOAD_STATE)
+        assertArrayEquals("while it loads", byteArrayOf(8, 8), clock.readBytes())
+        game.tick()
+        assertArrayEquals("nor after", byteArrayOf(8, 8), clock.readBytes())
+        // The game moves the clock on from there: that is written.
+        now = byteArrayOf(7, 9)
+        game.tick()
+        assertArrayEquals(byteArrayOf(7, 9), clock.readBytes())
     }
 }
