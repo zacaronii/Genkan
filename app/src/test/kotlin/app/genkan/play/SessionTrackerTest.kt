@@ -1,8 +1,13 @@
 package app.genkan.play
 
+import android.app.AppOpsManager
 import android.app.Application
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
+import android.content.Context
+import android.os.Process
+import android.os.SystemClock
+import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.genkan.core.CoreActivity
@@ -10,17 +15,22 @@ import app.genkan.library.GameEntity
 import app.genkan.romm.RomMSession
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.shadows.ShadowUsageStatsManager
+import java.time.Duration
 
 /** How long a play lasts, from Android's usage events, once the launcher is back. */
 @RunWith(AndroidJUnit4::class)
@@ -131,6 +141,59 @@ class SessionTrackerTest {
             assertEquals(start + 3_600_000, dao.rows.single().endedAt)
         }
         assertEquals(3_600_000L, dao.rows.single().durationMs)
+    }
+
+    private fun boot(count: Int) = Settings.Global.putInt(context.contentResolver, Settings.Global.BOOT_COUNT, count)
+
+    /** The open play's start moved [ms] back, and with it the note of the boot it started in. */
+    private fun backdateBoth(ms: Long) {
+        dao.backdate(ms)
+        context.getSharedPreferences("play_boot", Context.MODE_PRIVATE).edit().putLong("startedAt", dao.rows.last().startedAt).commit()
+    }
+
+    /** A play started 9 hours ago; the device came back on 2 hours ago, and Genkan is opened now. Its length. */
+    private fun rebooted(): Long = runBlocking {
+        val hour = 3_600_000L
+        boot(1)
+        tracker.begin(7, "org.example.emulator")
+        backdateBoth(9 * hour)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(2 * hour - SystemClock.elapsedRealtime()))
+        boot(2)
+        usage("org.example.emulator", "Game", dao.open()!!.startedAt, UsageEvents.Event.ACTIVITY_RESUMED)
+        assertTrue(tracker.onLauncherResumed())
+        dao.rows.single().durationMs!!
+    }
+
+    @Test
+    fun `a play isn't timed past a reboot, on a device that notes no shutdown`() {
+        assertEquals(7 * 3_600_000.0, rebooted().toDouble(), 60_000.0)
+    }
+
+    @Test
+    fun `nor without usage access`() {
+        shadowOf(context.getSystemService(AppOpsManager::class.java))
+            .setMode(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName, AppOpsManager.MODE_IGNORED)
+        assertFalse("the case", tracker.hasUsageAccess())
+        assertEquals(7 * 3_600_000.0, rebooted().toDouble(), 60_000.0)
+    }
+
+    @Test
+    fun `a play too short to be one, with no reboot in it, is told as no play`() = runBlocking {
+        val told = mutableListOf<String>()
+        val watching = listOf(
+            launch(Dispatchers.Unconfined) { tracker.ended.collect { told += "ended ${it.romId}" } },
+            launch(Dispatchers.Unconfined) { tracker.dropped.collect { told += "dropped $it" } },
+        )
+        boot(1)
+        tracker.begin(7, "org.example.emulator")
+        backdateBoth(80_000)
+        val start = dao.open()!!.startedAt
+        usage("org.example.emulator", "Game", start, UsageEvents.Event.ACTIVITY_RESUMED)
+        usage("org.example.emulator", "Game", start + 6_000, UsageEvents.Event.ACTIVITY_PAUSED)
+        assertTrue(tracker.onLauncherResumed())
+        assertTrue(dao.rows.isEmpty())
+        assertEquals(listOf("dropped 7"), told)
+        watching.forEach { it.cancel() }
     }
 
     @Test

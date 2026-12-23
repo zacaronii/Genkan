@@ -106,9 +106,11 @@ class SessionTracker @Inject constructor(
     /** The game of each session too short to be a play, with no reboot in it. */
     val dropped: SharedFlow<Long> = _dropped.asSharedFlow()
 
-    /** Closes the open session as of [now] (a reboot's time, for one the reboot ended). */
-    private suspend fun endOpenSession(now: Long = System.currentTimeMillis()): Boolean {
+    /** Closes the open session as of [endBy], or as the device came back on when it rebooted before that: no game outlives a reboot. */
+    private suspend fun endOpenSession(endBy: Long = System.currentTimeMillis()): Boolean {
         val open = dao.open() ?: return false
+        val rebootedAt = rebootedAt(open, System.currentTimeMillis())
+        val now = minOf(endBy, rebootedAt ?: endBy)
         // The game is often in front before the session opens: look back for its RESUMED. The
         // built-in player shares Genkan's package, so only its own activity is the game.
         val classes = if (open.emulatorPackage == context.packageName) setOf(CoreActivity::class.java.name) else null
@@ -119,7 +121,7 @@ class SessionTracker @Inject constructor(
             dao.delete(open.id)
             // Cut off by a reboot, it can have been any length: Android loses the last events. Too short
             // to time, but what it saved is still the game's.
-            if (rebootedAt(open, now) != null) _ended.tryEmit(Ended(open.romId, open.emulatorPackage)) else _dropped.tryEmit(open.romId)
+            if (rebootedAt != null) _ended.tryEmit(Ended(open.romId, open.emulatorPackage)) else _dropped.tryEmit(open.romId)
             Log.i(TAG, "Dropped a ${measured.durationMs} ms session of rom ${open.romId}")
         } else {
             dao.close(open.id, measured.endedAt, measured.durationMs)
