@@ -127,7 +127,8 @@ object Hints {
             if (!grid) add(ButtonHint(PadButton.LEFT_RIGHT, "Game"))
             if (game != null && Favourites.canMark(game)) add(ButtonHint(PadButton.X, if (favourite) "Unfavourite" else "Favourite"))
             if (game != null && details) add(ButtonHint(PadButton.Y, "Details"))
-            add(ButtonHint(PadButton.SELECT, "Sort & view"))
+            // Shorter beside Details: one more hint, on the narrower screen that has it.
+            add(ButtonHint(PadButton.SELECT, if (game != null && details) "Sort" else "Sort & view"))
             game?.let { primary(it, download, emulatorFor) }?.let { add(ButtonHint(PadButton.A, it.substringBefore(" in "))) }
         }
 

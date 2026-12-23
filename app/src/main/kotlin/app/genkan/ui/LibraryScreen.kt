@@ -632,7 +632,9 @@ private fun CalmFooter(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        HintRow(Hints.library(game, download, emulatorFor, favourite = favourite, details = Hints.LocalDetailsOnPage.current), Modifier.padding(start = 16.dp, bottom = 2.dp))
+        // One screen has the Details hint too: with large text the row may not fit, and wraps whole.
+        val details = Hints.LocalDetailsOnPage.current
+        HintRow(Hints.library(game, download, emulatorFor, favourite = favourite, details = details), Modifier.padding(bottom = 2.dp), wrap = details)
     }
 }
 
@@ -648,10 +650,12 @@ private fun FooterLayout(modifier: Modifier, content: @Composable () -> Unit) {
         val (text, hints) = measurables
         val width = constraints.maxWidth
         val loose = Constraints(maxWidth = width, maxHeight = constraints.maxHeight)
-        val hintsWidth = hints.maxIntrinsicWidth(constraints.maxHeight).coerceAtMost(width)
+        val beside = FOOTER_HINTS_GAP.roundToPx()
+        val hintsWidth = (hints.maxIntrinsicWidth(constraints.maxHeight) + beside).coerceAtMost(width)
         if (width - hintsWidth >= FOOTER_TEXT_MIN.roundToPx()) {
             val hintsPlaced = hints.measure(loose)
-            val textPlaced = text.measure(loose.copy(minWidth = width - hintsPlaced.width, maxWidth = width - hintsPlaced.width))
+            val textWidth = width - hintsPlaced.width - beside
+            val textPlaced = text.measure(loose.copy(minWidth = textWidth, maxWidth = textWidth))
             val height = maxOf(textPlaced.height, hintsPlaced.height)
             layout(width, height) {
                 textPlaced.place(0, height - textPlaced.height)
@@ -671,6 +675,9 @@ private fun FooterLayout(modifier: Modifier, content: @Composable () -> Unit) {
 
 /** The least the footer's text keeps beside the hints before they go under it. */
 private val FOOTER_TEXT_MIN = 240.dp
+
+/** Between the footer's text and the hints beside it. */
+private val FOOTER_HINTS_GAP = 16.dp
 
 /** Between the footer's text and the hints under it. */
 private val FOOTER_STACK_GAP = 8.dp

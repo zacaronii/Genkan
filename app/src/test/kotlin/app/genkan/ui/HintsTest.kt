@@ -50,8 +50,8 @@ class HintsTest {
 
     @Test
     fun on_one_screen_y_opens_the_details() {
-        assertEquals("▲▼ Console | ◀▶ Game | X Favourite | Y Details | Select Sort & view | A Download", Hints.library(game, null, emulator, details = true).text())
-        assertEquals("L1/R1 Console | X Favourite | Y Details | Select Sort & view | A Download", Hints.library(game, null, emulator, grid = true, details = true).text())
+        assertEquals("▲▼ Console | ◀▶ Game | X Favourite | Y Details | Select Sort | A Download", Hints.library(game, null, emulator, details = true).text())
+        assertEquals("L1/R1 Console | X Favourite | Y Details | Select Sort | A Download", Hints.library(game, null, emulator, grid = true, details = true).text())
         // An empty console has nothing to show the details of.
         assertEquals("▲▼ Console | ◀▶ Game | Select Sort & view", Hints.library(null, null, emulator, details = true).text())
     }
