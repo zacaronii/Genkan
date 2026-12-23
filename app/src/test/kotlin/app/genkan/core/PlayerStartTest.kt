@@ -408,10 +408,17 @@ class PlayerStartTest {
         }
     }
 
+    /** Whether every [tick] was over in time, not held up by a load. */
+    @Volatile private var ticked = true
+
     /** The 30-second tick, on its own thread. */
     private fun CoreActivity.tick() = Thread {
         CoreActivity::class.java.getDeclaredMethod("save", Boolean::class.java).apply { isAccessible = true }.invoke(this, false)
-    }.apply { start(); join(10_000) }
+    }.run {
+        start()
+        join(5_000)
+        if (isAlive) ticked = false
+    }
 
     @Test
     fun `a save tick while a state loads doesn't write the state's old save over the game's`() {
@@ -423,6 +430,7 @@ class PlayerStartTest {
         assertArrayEquals(byteArrayOf(2, 2), game.savesTo().readBytes())
         game.tick()
         assertArrayEquals("nor after", byteArrayOf(2, 2), game.savesTo().readBytes())
+        assertTrue("the tick waited for the load", ticked)
     }
 
     @Test
@@ -437,5 +445,6 @@ class PlayerStartTest {
         }
         verify(exactly = 1) { game.field<GLRetroView>("retroView").unserializeState(any()) }
         assertArrayEquals(byteArrayOf(2, 2), game.savesTo().readBytes())
+        assertTrue("the tick waited for the load", ticked)
     }
 }
