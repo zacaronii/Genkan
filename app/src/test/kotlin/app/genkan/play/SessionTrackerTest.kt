@@ -117,6 +117,23 @@ class SessionTrackerTest {
     }
 
     @Test
+    fun `a play the device shut down under isn't timed on while it was off`() {
+        runBlocking {
+            tracker.begin(7, context.packageName)
+            dao.backdate(9 * 3_600_000)
+            val start = dao.open()!!.startedAt
+            usage(context.packageName, core, start - 2_000, UsageEvents.Event.ACTIVITY_RESUMED)
+            // The battery goes flat after an hour; Android puts its own two events in as it starts again.
+            usage("android", "", start + 3_600_000, UsageEvents.Event.DEVICE_SHUTDOWN)
+            usage("android", "", start + 8 * 3_600_000, UsageEvents.Event.DEVICE_STARTUP)
+            usage(context.packageName, home, start + 8 * 3_600_000 + 20_000, UsageEvents.Event.ACTIVITY_RESUMED)
+            tracker.onLauncherResumed()
+            assertEquals(start + 3_600_000, dao.rows.single().endedAt)
+        }
+        assertEquals(3_600_000L, dao.rows.single().durationMs)
+    }
+
+    @Test
     fun `a play under the 10 s floor is still dropped`() {
         play(context.packageName, core, ago = 80_000, played = 6_000)
         assertTrue(dao.rows.isEmpty())

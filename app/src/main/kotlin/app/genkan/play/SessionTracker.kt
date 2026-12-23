@@ -64,18 +64,21 @@ class SessionTracker @Inject constructor(
 
     override suspend fun staleEnd(open: PlaySessionEntity): Long? {
         val now = System.currentTimeMillis()
-        val rebootedAt = PlayKeep.rebootedAt(
-            open.startedAt,
-            startedBoot = boots.getInt(BOOT_COUNT, -1).takeIf { boots.getLong(BOOT_STARTED_AT, -1) == open.startedAt },
-            bootNow = bootCount(),
-            now = now,
-            sinceBootMs = android.os.SystemClock.elapsedRealtime(),
-        )
+        val rebootedAt = rebootedAt(open, now)
         // Without usage access there are no events, and nothing to say when the game was last in front.
         val lastSeen = PlayKeep.lastSeen(usageEvents(open.startedAt - LOOK_BACK_MS, now)
             ?.let { PlayTime.measure(open.startedAt, now, open.emulatorPackage, it) })
         return PlayKeep.staleEnd(open.startedAt, now, rebootedAt, lastSeen)
     }
+
+    /** When the device rebooted since [open] started, or null (PlayKeep.rebootedAt). */
+    private fun rebootedAt(open: PlaySessionEntity, now: Long): Long? = PlayKeep.rebootedAt(
+        open.startedAt,
+        startedBoot = boots.getInt(BOOT_COUNT, -1).takeIf { boots.getLong(BOOT_STARTED_AT, -1) == open.startedAt },
+        bootNow = bootCount(),
+        now = now,
+        sinceBootMs = android.os.SystemClock.elapsedRealtime(),
+    )
 
     override suspend fun endOpen(endBy: Long?): Boolean {
         val closed = endOpenSession(endBy ?: System.currentTimeMillis())
@@ -96,11 +99,11 @@ class SessionTracker @Inject constructor(
     data class Ended(val romId: Long, val emulatorPackage: String)
 
     private val _ended = MutableSharedFlow<Ended>(extraBufferCapacity = 8)
-    /** Each play that just ended, for the save sync and the bottom-screen check. */
+    /** Each play that just ended, also one a reboot left too little of to time, for the save sync and the bottom-screen check. */
     val ended: SharedFlow<Ended> = _ended.asSharedFlow()
 
     private val _dropped = MutableSharedFlow<Long>(extraBufferCapacity = 8)
-    /** The game of each session too short to be a play. */
+    /** The game of each session too short to be a play, with no reboot in it. */
     val dropped: SharedFlow<Long> = _dropped.asSharedFlow()
 
     /** Closes the open session as of [now] (a reboot's time, for one the reboot ended). */
@@ -114,7 +117,9 @@ class SessionTracker @Inject constructor(
         if (measured.durationMs < MIN_SESSION_MS) {
             // The emulator closed straight away (a missing BIOS, a refused file): not a play.
             dao.delete(open.id)
-            _dropped.tryEmit(open.romId)
+            // Cut off by a reboot, it can have been any length: Android loses the last events. Too short
+            // to time, but what it saved is still the game's.
+            if (rebootedAt(open, now) != null) _ended.tryEmit(Ended(open.romId, open.emulatorPackage)) else _dropped.tryEmit(open.romId)
             Log.i(TAG, "Dropped a ${measured.durationMs} ms session of rom ${open.romId}")
         } else {
             dao.close(open.id, measured.endedAt, measured.durationMs)
@@ -136,6 +141,8 @@ class SessionTracker @Inject constructor(
                 UsageEvents.Event.ACTIVITY_PAUSED -> UsageKind.PAUSED
                 UsageEvents.Event.ACTIVITY_STOPPED -> UsageKind.STOPPED
                 UsageEvents.Event.SCREEN_NON_INTERACTIVE -> UsageKind.SCREEN_OFF
+                // Put in by Android as it starts again: whatever was open stopped by then, with no event of its own.
+                UsageEvents.Event.DEVICE_SHUTDOWN -> UsageKind.SCREEN_OFF
                 else -> null
             } ?: continue
             samples += UsageSample(event.timeStamp, kind, event.packageName, event.className)
