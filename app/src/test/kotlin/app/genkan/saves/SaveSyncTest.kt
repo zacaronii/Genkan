@@ -3500,4 +3500,44 @@ class SaveSyncTest {
         sync.sync(7, atStart = false)
         assertEquals(listOf("left again"), states.map { it.text })
     }
+
+    @Test
+    fun `a save made in a play a flat battery cut off is still sent, however little of the play Android noted`() = runBlocking {
+        val hour = 3_600_000L
+        var open: PlaySessionEntity? = null
+        val dao = mockk<PlaySessionDao>(relaxed = true) {
+            coEvery { open() } answers { open }
+            coEvery { insert(any()) } answers { open = firstArg<PlaySessionEntity>().let { it.copy(id = 1, startedAt = it.startedAt - 9 * hour) }; 1 }
+            coEvery { delete(any()) } answers { open = null }
+            coEvery { close(any(), any(), any()) } answers { open = null }
+        }
+        fun boot(count: Int) = android.provider.Settings.Global.putInt(context.contentResolver, android.provider.Settings.Global.BOOT_COUNT, count)
+        fun usage(pkg: String, at: Long, type: Int) = org.robolectric.Shadows.shadowOf(context.getSystemService(android.app.usage.UsageStatsManager::class.java)).addEvent(
+            org.robolectric.shadows.ShadowUsageStatsManager.EventBuilder.buildEvent().setPackage(pkg).setClass("Game").setTimeStamp(at).setEventType(type).build(),
+        )
+        fun tracker() = SessionTracker(context, dao, mockk<RomMSession> { every { api() } returns null })
+        val emulator = "org.ppsspp.ppsspp"
+        write(save, "before")
+        sync().beforeLaunch(7, platform)
+        boot(1)
+        tracker().begin(7, emulator)
+        val start = open!!.startedAt
+        context.getSharedPreferences("play_boot", android.content.Context.MODE_PRIVATE).edit().putLong("startedAt", start).commit()
+        write(save, "saved an hour in")
+        // Android had last stored its events 4 s into the play when the battery went flat.
+        usage(emulator, start, android.app.usage.UsageEvents.Event.ACTIVITY_RESUMED)
+        usage("android", start + 4_000, android.app.usage.UsageEvents.Event.DEVICE_SHUTDOWN)
+        boot(2)
+        usage("android", start + 8 * hour, android.app.usage.UsageEvents.Event.DEVICE_STARTUP)
+        // The launcher after the reboot, told by its tracker as the app's is.
+        val after = tracker()
+        background.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { after.ended.collect { ended.emit(it) } }
+        background.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { after.dropped.collect { dropped.emit(it) } }
+        val sync = sync().also { it.start() }
+        withTimeout(5_000) { while (minOf(ended.subscriptionCount.value, dropped.subscriptionCount.value) == 0) delay(10) }
+        assertTrue(after.onLauncherResumed())
+        withTimeoutOrNull(5_000) { while (romm.newest() == null || uploads.isEmpty()) delay(10) }
+        assertEquals("${sync.status.value[7]}", mapOf(path to "saved an hour in"), romm.newest()?.let { newest() })
+        coVerify(exactly = 1) { dao.delete(any()) }
+    }
 }
