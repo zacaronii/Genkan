@@ -1999,6 +1999,10 @@ class CoreActivity : ComponentActivity() {
             is SaveStates.Read.Unreadable -> "Couldn't load $name: ${peeked.reason}"
             else -> {
                 save()
+                // The game's save is only in the core: the state's would take its place there.
+                saver.problem?.let { problem ->
+                    return runOnUiThread { say("Couldn't load $name: the game's own save isn't written yet ($problem)", NOTE_MS) }
+                }
                 val given = saver.whileLoading { mover.load(slot).also { if (it is StateMover.Loaded.Done) saver.stateLoaded() } }
                 when (val loaded = given) {
                     is StateMover.Loaded.Done -> {

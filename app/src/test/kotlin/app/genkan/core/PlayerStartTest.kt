@@ -438,4 +438,20 @@ class PlayerStartTest {
         verify(exactly = 1) { game.field<GLRetroView>("retroView").unserializeState(any()) }
         assertArrayEquals(byteArrayOf(2, 2), game.savesTo().readBytes())
     }
+
+    @Test
+    fun `a state isn't loaded over a save that couldn't be written`() {
+        val game = player(start(first, test = true)).opened { create() }.start().resume().get()
+        savingCore(game, sram = byteArrayOf(2, 2), then = byteArrayOf(1, 1))
+        game.statesTo().write(1, byteArrayOf(5))
+        // Something where the save is first written: no write goes through.
+        val inTheWay = File(game.savesTo().path + ".genkan-part/in the way").apply { mkdirs() }
+        game.shortcut(PadChords.Shortcut.LOAD_STATE)
+        inTheWay.parentFile!!.deleteRecursively()
+        game.tick()
+        assertArrayEquals("the game's save, once it can be written", byteArrayOf(2, 2), game.savesTo().readBytes())
+        // And then the state loads.
+        game.shortcut(PadChords.Shortcut.LOAD_STATE)
+        verify(exactly = 1) { game.field<GLRetroView>("retroView").unserializeState(any()) }
+    }
 }
