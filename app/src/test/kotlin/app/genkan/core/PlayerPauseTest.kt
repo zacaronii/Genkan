@@ -288,6 +288,106 @@ class PlayerPauseTest {
         assertTrue(drive.has(1))
     }
 
+    private fun name(key: Int) = when (key) {
+        KeyEvent.KEYCODE_BUTTON_R1 -> "R"
+        KeyEvent.KEYCODE_BUTTON_L1 -> "L"
+        else -> "?"
+    }
+
+    /** The pause menu holds the core as a pause does (LibretroDroid::step returns before retro_run): a press sent then is never seen. */
+    @Test
+    fun `a side change the menu holds the game in the middle of sends nothing to the held core`() {
+        val control = player(start(first)).opened { create() }.start().resume()
+        val game = control.get()
+        val view = loaded(game, byteArrayOf(1), byteArrayOf(2))
+        val drive = FdsDrive(2)
+        game.put("fdsDrive", drive)
+        val heldNow = java.util.concurrent.atomic.AtomicBoolean(false)
+        every { view.setHeld(any()) } answers { heldNow.set(firstArg()) }
+        val running = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val whileHeld = java.util.Collections.synchronizedList(mutableListOf<String>())
+        every { view.sendKeyEvent(KeyEvent.ACTION_DOWN, any(), any()) } answers { (if (heldNow.get()) whileHeld else running) += name(secondArg()) }
+        assertTrue(game.field<ICoreSession>("session").swapDisk(1, 1_000))
+        shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
+        assertEquals("the case: out, and waiting", listOf("R"), running.toList())
+        game.call("openMenu")
+        settled { heldNow.get() && (game.field<Any?>("menuOverlay") != null || game.field<Any?>("menuScreen") != null) }
+        shadowOf(Looper.getMainLooper()).idleFor(3, TimeUnit.SECONDS)
+        assertEquals("drive says side 2 in=${drive.has(1)}; the core saw only ${running.toList()}; sent to the held core", emptyList<String>(), whileHeld.toList())
+    }
+
+    /** Asked back to side A while paused in the middle of a change to side B, and back in the game before that change noticed the pause. */
+    @Test
+    fun `asked back during a change a pause cut short, only the side asked last is put in`() {
+        val control = player(start(first)).opened { create() }.start().resume()
+        val game = control.get()
+        val view = loaded(game, byteArrayOf(1), byteArrayOf(2))
+        // The core, after the first R: side A picked, the drive empty.
+        every { view.serializeState(any()) } returns FdsDriveTest.state(picked = 0, inserted = 0xFF)
+        val drive = FdsDrive(2)
+        game.put("fdsDrive", drive)
+        val keys = java.util.Collections.synchronizedList(mutableListOf<String>())
+        every { view.sendKeyEvent(KeyEvent.ACTION_DOWN, any(), any()) } answers { keys += name(secondArg()) }
+        val session = game.field<ICoreSession>("session")
+        assertTrue(session.swapDisk(1, 1_000))
+        shadowOf(Looper.getMainLooper()).idleFor(300, TimeUnit.MILLISECONDS)
+        assertEquals("the case: out, and waiting", listOf("R"), keys.toList())
+        control.pause()
+        assertTrue(session.swapDisk(0, 0))
+        control.resume()
+        framesRun(game)
+        // The drive was empty on side A: one R puts side A in.
+        assertEquals("keys sent; drive side=${drive.side} in=${drive.has(drive.side)} asked=${game.field<Any?>("discAsked")}", listOf("R", "R"), keys.toList())
+    }
+
+    /** The word popup holds the game as the menu does, from its first touch until it closes. */
+    @Test
+    fun `a side change the popup holds the game in the middle of is finished once it closes`() {
+        val control = player(start(first)).opened { create() }.start().resume()
+        val game = control.get()
+        val view = loaded(game, byteArrayOf(1), byteArrayOf(2))
+        every { view.serializeState(any()) } returns FdsDriveTest.state(picked = 0, inserted = 0xFF)
+        game.put("fdsDrive", FdsDrive(2))
+        val keys = java.util.Collections.synchronizedList(mutableListOf<String>())
+        every { view.sendKeyEvent(KeyEvent.ACTION_DOWN, any(), any()) } answers { keys += name(secondArg()) }
+        assertTrue(game.field<ICoreSession>("session").swapDisk(1, 1_000))
+        shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
+        game.call("popupTouched")
+        settled { game.field("held") }
+        framesRun(game)
+        assertEquals("nothing more is sent to a held core", listOf("R"), keys.toList())
+        game.call("popupClosed")
+        framesRun(game)
+        assertEquals(listOf("R", "L", "R"), keys.toList())
+    }
+
+    /** The case the check for a newer ask must not lose: the same side asked again, before the cut change says so. */
+    @Test
+    fun `the same side asked again during a change a pause cut short is still put in`() {
+        val control = player(start(first)).opened { create() }.start().resume()
+        val game = control.get()
+        val view = loaded(game, byteArrayOf(1), byteArrayOf(2))
+        every { view.serializeState(any()) } returns FdsDriveTest.state(picked = 0, inserted = 0xFF)
+        game.put("fdsDrive", FdsDrive(2))
+        val keys = java.util.Collections.synchronizedList(mutableListOf<String>())
+        every { view.sendKeyEvent(KeyEvent.ACTION_DOWN, any(), any()) } answers { keys += name(secondArg()) }
+        val session = game.field<ICoreSession>("session")
+        assertTrue(session.swapDisk(1, 1_000))
+        shadowOf(Looper.getMainLooper()).idleFor(300, TimeUnit.MILLISECONDS)
+        control.pause()
+        assertTrue(session.swapDisk(1, 0))
+        control.resume()
+        framesRun(game)
+        assertEquals(listOf("R", "L", "R"), keys.toList())
+    }
+
+    /** Eight seconds in which frames run, or a held game's last picture is drawn again. */
+    private fun framesRun(game: CoreActivity) = repeat(40) {
+        game.put("framesRun", game.field<Long>("framesRun") + 5)
+        shadowOf(Looper.getMainLooper()).idleFor(200, TimeUnit.MILLISECONDS)
+        Thread.sleep(20)
+    }
+
     /** As a load picked then: nothing happens, and the menu stays. */
     @Test
     fun `hardcore picked while a state is being saved leaves the menu open`() {
