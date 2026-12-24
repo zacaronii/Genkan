@@ -21,4 +21,19 @@ class BottomBackTest {
         assertFalse(BottomBack.handle())
         assertEquals(listOf("screenshot", "manual"), closed)
     }
+
+    @Test
+    fun `a held B closes the manual and doesn't leave the page too`() {
+        var manualOpen = true
+        var left = 0
+        // As in composition: the viewer's handler goes with it.
+        lateinit var manual: () -> Unit
+        manual = { manualOpen = false; BottomBack.remove(manual) }
+        BottomBack.add(manual)
+        for (repeat in 0..5) BottomBack.onB(repeat) { left++ }
+        assertFalse(manualOpen)
+        assertEquals("the page stays while the B is held", 0, left)
+        BottomBack.onB(0) { left++ }
+        assertEquals("pressed again, it leaves", 1, left)
+    }
 }

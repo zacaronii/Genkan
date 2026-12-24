@@ -14,6 +14,7 @@ import app.genkan.core.NewerSave
 import app.genkan.core.PlayerSettings
 import app.genkan.core.DiscNote
 import app.genkan.core.SaveStates
+import app.genkan.core.TestSaves
 import app.genkan.download.DownloadDao
 import app.genkan.download.DownloadEntity
 import app.genkan.download.DownloadState
@@ -139,15 +140,16 @@ class SaveSyncTest {
 
         private fun add(slot: String?, name: String, bytes: ByteArray) = Kept(70L + saves.size, slot, name, bytes, tick()).also { saves += it }
 
-        fun newest(): Kept? = saves.filter { it.slot == SaveSync.SLOT }.maxByOrNull { it.at }
+        fun newest(slot: String = SaveSync.SLOT): Kept? = saves.filter { it.slot == slot }.maxByOrNull { it.at }
 
         fun negotiate(payload: RomMNegotiatePayload): RomMNegotiateResponse {
             asked += payload
             val mine = payload.saves.singleOrNull()
-            val theirs = newest()
+            val slot = mine?.slot ?: SaveSync.SLOT
+            val theirs = newest(slot)
             val sync = theirs?.let { syncs[it.id] }
             fun op(action: String, why: String) = RomMSyncOperation(
-                action, payload.romIds!!.single(), theirs?.name ?: mine!!.fileName, why, saveId = theirs?.id, slot = SaveSync.SLOT,
+                action, payload.romIds!!.single(), theirs?.name ?: mine!!.fileName, why, saveId = theirs?.id, slot = slot,
                 serverContentHash = theirs?.hash?.takeIf { !untracked }, serverUpdatedAt = theirs?.at?.toString()?.takeIf { !untracked },
             )
             val op = when {
@@ -217,7 +219,7 @@ class SaveSyncTest {
             if (slot == null && refuseArchive) return Response.error(500, "".toResponseBody())
             if (slot == null && name in elsewhere) return Response.error(409, "Save has been updated since your last sync".toResponseBody())
             if (slot == null) saves.removeAll { it.slot == null && it.name == name }
-            val newest = newest()
+            val newest = slot?.let(::newest)
             if (slot != null && overwrite != true && newest != null && (syncs[newest.id]?.at ?: Instant.MIN) < newest.at) {
                 return Response.error(409, "Slot has a newer save since your last sync".toResponseBody())
             }
@@ -3539,5 +3541,88 @@ class SaveSyncTest {
         withTimeoutOrNull(5_000) { while (romm.newest() == null || uploads.isEmpty()) delay(10) }
         assertEquals("${sync.status.value[7]}", mapOf(path to "saved an hour in"), romm.newest()?.let { newest() })
         coVerify(exactly = 1) { dao.delete(any()) }
+    }
+
+    @Test
+    fun `RomM's save that came down to a device with none, then played on, goes up with no question`() = runBlocking {
+        // Another device's save is in RomM; this device never had the game's save (nothing learned).
+        romm.put(zip(path to "another device's"))
+        val sync = sync()
+        val ledger = SyncLedger(File(context.filesDir, SyncLedger.FILE))
+        // The launch, as LibraryViewModel.launch does it: the folders noted, then the start's own sync.
+        sync.beforeLaunch(7, platform)
+        sync.sync(7, atStart = true)
+        assertEquals("another device's", save.readText())
+        assertEquals(listOf(path), rows.paths(7, "ppsspp"))
+        // The play saves on top of RomM's save, and ends.
+        write(save, "another device's, played on")
+        sync.sync(7, atStart = false)
+        assertEquals("status: ${sync.status.value[7]}", null, sync.conflictAt(7))
+        assertEquals(mapOf(path to "another device's, played on"), newest())
+        assertFalse(ledger.startedWithout(7, File(storage, "ppsspp").path))
+    }
+
+    @Test
+    fun `a GameCube save that came down to the built-in player, then played on, goes up with no question`() = runBlocking {
+        platform = "ngc"
+        builtIn = true
+        val gci = "GC/JAP/Card A/01-ABCJ-save.gci"
+        romm.put(zip(gci to "another device's"))
+        val sync = sync()
+        sync.beforeLaunch(7, platform)
+        sync.sync(7, atStart = true)
+        val here = File(storage, "Genkan/saves/dolphin/User/$gci")
+        assertEquals("another device's", here.readText())
+        write(here, "another device's, played on")
+        sync.sync(7, atStart = false)
+        assertEquals("status: ${sync.status.value[7]}", null, sync.conflictAt(7))
+        assertEquals(mapOf(gci to "another device's, played on"), newest())
+    }
+
+    @Test
+    fun `a Super Famicom test play's battery save syncs from where the player keeps it`() = runBlocking {
+        platform = "sfam"
+        builtIn = true
+        romName = "Game.sfc"
+        rom.apply { parentFile!!.mkdirs() }.writeText("rom")
+        val core = CoreCatalog.forGame("sfam", null)!!
+        assertEquals("the case", "snes9x", core.id)
+        val real = TestSaves.Paths(CoreSaves.fileFor("sfam", core, rom), File("x"), File("x"))
+        // As CoreActivity makes them for a test play: by the core's id.
+        val scratch = TestSaves.pathsFor(true, File(context.filesDir, TestSaves.FOLDER), core.id, GameFile.keyFor(7, rom), real)
+        TestMode(context).on(60_000)
+        try {
+            write(scratch.saveFile, "the test play's")
+            sync().sync(7, atStart = false)
+            assertEquals(listOf(SyncScope.TEST to "the test play's"), uploads.map { it.slot to it.bytes.decodeToString() })
+        } finally {
+            TestMode(context).off()
+        }
+    }
+
+    @Test
+    fun `the save that just came down is noted as in step, and the start as not from nothing`() = runBlocking {
+        romm.put(zip(path to "another device's"))
+        val sync = sync()
+        val ledger = SyncLedger(File(context.filesDir, SyncLedger.FILE))
+        val place = File(storage, "ppsspp").path
+        sync.beforeLaunch(7, platform)
+        assertTrue("the case: no save here at the start", ledger.startedWithout(7, place))
+        sync.sync(7, atStart = true)
+        assertEquals("another device's", save.readText())
+        assertEquals("inStep=${ledger.inStep(7, place)} playedFrom=${ledger.playedFrom(7, place)}", false, ledger.startedWithout(7, place))
+    }
+
+    @Test
+    fun `a save of a file already learned, come down and played on, asks nothing`() = runBlocking {
+        rows.claim(listOf(SaveFileEntity("ppsspp", path, 7)))
+        romm.put(zip(path to "another device's"))
+        val sync = sync()
+        sync.beforeLaunch(7, platform)
+        sync.sync(7, atStart = true)
+        write(save, "another device's, played on")
+        sync.sync(7, atStart = false)
+        assertEquals("status: ${sync.status.value[7]}", null, sync.conflictAt(7))
+        assertEquals(mapOf(path to "another device's, played on"), newest())
     }
 }

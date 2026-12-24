@@ -467,7 +467,7 @@ class HomeActivity : ComponentActivity() {
             // The details page: the D-pad moves Compose focus between its buttons, A presses (FORMS);
             // B closes what's open over it (a sheet, the manual, a screenshot), then the page.
             Screen.DETAILS -> when (pad) {
-                PadKey.B -> if (!BottomBack.handle()) appViewModel.closeDetails()
+                PadKey.B -> BottomBack.onB(event.repeatCount) { appViewModel.closeDetails() }
                 PadKey.START -> {
                     viewModel.checkServers()
                     appViewModel.openSettings()
@@ -478,7 +478,7 @@ class HomeActivity : ComponentActivity() {
             // manual, a look list), then ends the play.
             Screen.READING -> when (pad) {
                 PadKey.A -> if (BottomBack.active) return super.dispatchKeyEvent(event) else backToGame()
-                PadKey.B -> if (!BottomBack.handle()) endPlay()
+                PadKey.B -> BottomBack.onB(event.repeatCount) { endPlay() }
                 PadKey.START -> {
                     viewModel.checkServers()
                     appViewModel.openSettings()
@@ -487,7 +487,7 @@ class HomeActivity : ComponentActivity() {
             }
             // A game's lines: B closes what's open over the reader, then the page.
             Screen.LINES -> when (pad) {
-                PadKey.B -> if (!BottomBack.handle()) appViewModel.closeLines()
+                PadKey.B -> BottomBack.onB(event.repeatCount) { appViewModel.closeLines() }
                 PadKey.START -> {
                     viewModel.checkServers()
                     appViewModel.openSettings()
