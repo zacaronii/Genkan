@@ -1528,6 +1528,7 @@ class SaveSync @Inject constructor(
             }
             // Known for this game's before the note of it goes: never in place and unknown.
             claim(romId, watched.emulator, restored, there)
+            learned()
             placements.done(romId)
         }
 
@@ -1554,9 +1555,13 @@ class SaveSync @Inject constructor(
 
         override suspend fun adopt(paths: List<String>): LocalSave? {
             claim(romId, watched.emulator, paths, existing())
-            // A file that is another game's stays that one's.
-            this.paths = saveFiles.paths(romId, watched.emulator).filter(watched::isSave)
+            learned()
             return read()
+        }
+
+        /** This game's files as claimed by now, for the next [read]; a file that is another game's stays that one's. */
+        private suspend fun learned() {
+            paths = saveFiles.paths(romId, watched.emulator).filter(watched::isSave)
         }
 
         override fun incomplete(): Boolean = existing().let { there -> paths.any { it !in there } }
