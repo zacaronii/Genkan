@@ -17,6 +17,7 @@ import kotlinx.coroutines.cancelChildren
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -250,6 +251,44 @@ class PlayerPauseTest {
         goesOn(control)
         settled { runCatching { verify(exactly = 1) { view.insertDisk(1, any()) } }.isSuccess }
         verify(exactly = 1) { view.ejectDisk(any()) }
+    }
+
+    /** A big state takes a while to load, and waits for a disc going in: time enough to open the menu again. */
+    @Test
+    fun `the menu opened while a state loads still holds the game after`() {
+        val control = player(start(first)).opened { create() }.start().resume()
+        val game = control.get()
+        val view = loaded(game, byteArrayOf(1), byteArrayOf(7, 7, 7))
+        val held = java.util.Collections.synchronizedList(mutableListOf<Boolean>())
+        every { view.setHeld(any()) } answers { held += firstArg<Boolean>() }
+        val loads = CountDownLatch(1)
+        val loading = CountDownLatch(1)
+        every { view.unserializeState(any(), any()) } answers {
+            loading.countDown()
+            loads.await(10, TimeUnit.SECONDS)
+            true
+        }
+        game.statesTo().write(1, byteArrayOf(9))
+        val menuOpen = { game.field<Any?>("menuOverlay") != null || game.field<Any?>("menuScreen") != null }
+        game.call("openMenu")
+        settled(menuOpen)
+        game.call("menuAction", PauseMenu.Action.Load(1))
+        settled { loading.count == 0L }
+        assertFalse("the case: closed to load", menuOpen())
+        game.call("openMenu")
+        settled(menuOpen)
+        loads.countDown()
+        settled { game.field<kotlinx.coroutines.Job>("stateWork").isCompleted }
+        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+        Thread.sleep(200)
+        assertEquals("held under the open menu", true, held.last())
+        game.call("menuAction", PauseMenu.Action.Back)
+        settled { !held.last() }
+    }
+
+    private fun CoreActivity.call(name: String, vararg args: Any) {
+        val method = CoreActivity::class.java.declaredMethods.first { it.name == name && it.parameterCount == args.size }
+        method.apply { isAccessible = true }.invoke(this, *args)
     }
 
     /** Runs the main thread until [done]; what other threads do meanwhile counts too. */

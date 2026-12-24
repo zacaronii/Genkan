@@ -1816,6 +1816,11 @@ class CoreActivity : ComponentActivity() {
     /** The states a play started with a newer save that couldn't be copied doesn't load. */
     private fun heldStates(): Set<Int> = if (resumeHeld) SaveStates.before(thisPlay = keptThisPlay) else emptySet()
 
+    /** A load or a restart is done: the game goes on, unless the menu or the popup came up meanwhile and lets it go itself. */
+    private fun letGo() = runOnUiThread {
+        if (menuView == null && !menuOpening && !popupHolds) gameHold.ask(false)
+    }
+
     private fun menuRows() = PauseMenu.rows(menuPage, menuInfo, ::clock)
 
     private fun drawMenu() {
@@ -1903,7 +1908,7 @@ class CoreActivity : ComponentActivity() {
                     // Where the game was left isn't a slot: a state saved next must not go over it.
                     if (action.slot >= SaveStates.BEFORE_LOAD) slot = action.slot
                     loadState(action.slot)
-                    retroView.setHeld(false)
+                    letGo()
                 }
             }
             PauseMenu.Action.Hardcore -> achievements?.takeIf { !it.softcoreOnly }?.let { session ->
@@ -1923,7 +1928,7 @@ class CoreActivity : ComponentActivity() {
                     session.setHardcore(true)
                     retroView.reset()
                     session.gameReset()
-                    retroView.setHeld(false)
+                    letGo()
                     runOnUiThread { say("Hardcore on: the game started again", NOTE_MS) }
                 }
             }
