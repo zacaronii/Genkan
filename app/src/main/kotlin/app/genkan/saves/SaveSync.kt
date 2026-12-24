@@ -306,10 +306,10 @@ class SaveSync @Inject constructor(
     }
 
     /** A test play's scratch battery save (TestSaves), for [real], the built-in player's own. */
-    private fun scratchTarget(romId: Long, real: SaveTarget, rom: File): SaveTarget {
-        val core = real.emulator
+    private fun scratchTarget(romId: Long, real: SaveTarget, rom: File, core: CoreDef): SaveTarget {
+        // By the core's id, as the player makes it: its saves' name can be another (CoreDef.ownSaves).
         val paths = app.genkan.core.TestSaves.redirect(
-            File(context.filesDir, app.genkan.core.TestSaves.FOLDER), core, app.genkan.core.GameFile.keyFor(romId, rom),
+            File(context.filesDir, app.genkan.core.TestSaves.FOLDER), core.id, app.genkan.core.GameFile.keyFor(romId, rom),
             app.genkan.core.TestSaves.Paths(real.path, File(real.path.parentFile, "saves"), File(context.filesDir, "states")),
         )
         return real.copy(path = paths.saveFile)
@@ -789,7 +789,7 @@ class SaveSync @Inject constructor(
     private suspend fun ioOf(romId: Long, platformSlug: String, rom: File, scope: SyncScope, core: CoreDef?): SaveIo? {
         val own = core?.let { CoreSaves.ownTarget(platformSlug, it, rom, File(storage)) }
         if (own != null && !core.batterySave) throw NotSynced("the built-in player keeps this console's saves where Genkan can't sync them yet")
-        if (own != null) return DirectIo(if (scope.test) scratchTarget(romId, own, rom) else own)
+        if (own != null) return DirectIo(if (scope.test) scratchTarget(romId, own, rom, core) else own)
         if (scope.test) return null
         val watched = watchedOf(core, platformSlug) ?: return locator.locate(platformSlug, rom)?.let(::DirectIo)
         if (watched.keepsPrivate) throw NotSynced("${playerNamed(platformSlug, rom, core).name} keeps its saves where other apps can't read them; the built-in player's are synced")
