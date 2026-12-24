@@ -24,6 +24,14 @@ object BottomBack {
         return true
     }
 
+    /**
+     * The pad's B on a page a viewer can be open over: closes the newest viewer, else does [leave].
+     * Only a first press does: held on, the B that closed a viewer would leave the page as well.
+     */
+    fun onB(repeatCount: Int, leave: () -> Unit) {
+        if (repeatCount == 0 && !handle()) leave()
+    }
+
     internal fun add(close: () -> Unit) = closers.addLast(close)
 
     internal fun remove(close: () -> Unit) {
