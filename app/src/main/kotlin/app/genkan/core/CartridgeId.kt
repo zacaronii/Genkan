@@ -4,8 +4,8 @@ import java.io.File
 
 /**
  * A cartridge's id for the Yomikata catalog and its build, both read from the header in its file
- * ([SnesCartridge], [GbaCartridge], [GameBoyCartridge]): the build is the header's CRC-32, as 8
- * lower-case hex digits.
+ * ([SnesCartridge], [GbaCartridge], [GameBoyCartridge], [DsCartridge]): the build is the header's
+ * CRC-32, as 8 lower-case hex digits.
  * A PC Engine CD's is read so too, from its disc's boot block ([PceCdDisc]), and a HuCard's from
  * its ROM ([PceHuCard]), and a Famicom's from its PRG and CHR ([FamicomCartridge]). An N64
  * cartridge's build is its id and version instead ([N64Cartridge]), in [build], as a Disk System
@@ -38,6 +38,7 @@ data class CartridgeId(val id: String, val headerCrc32: String, val build: Strin
             "nes", "famicom" -> FamicomCartridge.of(file)
             "fds" -> FdsDisk.of(file)
             "genesis", "genesis-slash-megadrive", "megadrive" -> MegaDriveCartridge.of(file)
+            "nds" -> DsCartridge.of(file)
             "3ds" -> ThreeDsCartridge.of(file)
             else -> null
         }
