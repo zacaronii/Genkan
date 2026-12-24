@@ -9,17 +9,6 @@ import java.nio.ByteOrder
 
 class FdsDriveTest {
 
-    private fun int(n: Int) = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(n).array()
-    private fun value(name: String, vararg data: Int) = name.toByteArray() + int(data.size) + ByteArray(data.size) { data[it].toByte() }
-    private fun section(kind: Int, vararg values: ByteArray) = values.fold(ByteArray(0)) { all, it -> all + it }.let { byteArrayOf(kind.toByte()) + int(it.size) + it }
-
-    /** A state laid out as FCEUmm's: a header, then sections of named values; the game's memory holds [memory]. */
-    private fun state(picked: Int, inserted: Int, memory: ByteArray = ByteArray(64)) = ByteArrayOutputStream().apply {
-        write("FCS".toByteArray() + byteArrayOf(-1) + ByteArray(12))
-        write(section(1, value("PC", 0, 0).let { "PC\u0000\u0000".toByteArray() + int(2) + byteArrayOf(1, 2) }, "RAM\u0000".toByteArray() + int(memory.size) + memory))
-        write(section(16, value("IRQA", 0), value("SELD", picked), value("INDI", inserted), value("DSKW", 1)))
-    }.toByteArray()
-
     @Test
     fun `a change takes the disk out, turns it and puts it in`() {
         val drive = FdsDrive(4)
@@ -75,5 +64,18 @@ class FdsDriveTest {
             drive.loaded(whole.copyOf(size))
             assertEquals("cut to $size", 1, drive.side)
         }
+    }
+
+    companion object {
+        private fun int(n: Int) = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(n).array()
+        private fun value(name: String, vararg data: Int) = name.toByteArray() + int(data.size) + ByteArray(data.size) { data[it].toByte() }
+        private fun section(kind: Int, vararg values: ByteArray) = values.fold(ByteArray(0)) { all, it -> all + it }.let { byteArrayOf(kind.toByte()) + int(it.size) + it }
+
+        /** A state laid out as FCEUmm's: a header, then sections of named values; the game's memory holds [memory]. */
+        fun state(picked: Int, inserted: Int, memory: ByteArray = ByteArray(64)) = ByteArrayOutputStream().apply {
+            write("FCS".toByteArray() + byteArrayOf(-1) + ByteArray(12))
+            write(section(1, value("PC", 0, 0).let { "PC\u0000\u0000".toByteArray() + int(2) + byteArrayOf(1, 2) }, "RAM\u0000".toByteArray() + int(memory.size) + memory))
+            write(section(16, value("IRQA", 0), value("SELD", picked), value("INDI", inserted), value("DSKW", 1)))
+        }.toByteArray()
     }
 }

@@ -29,7 +29,10 @@ class FdsDrive(val sides: Int) {
         }
     }
 
-    /** The core was given [state]: its drive is as it was then. One that doesn't say leaves this as it is. */
+    /** Whether side [index] is in, not only picked. */
+    fun has(index: Int): Boolean = side == index && !empty
+
+    /** The core was given [state], or gave it just now: its drive is as it says. One that doesn't say leaves this as it is. */
     fun loaded(state: ByteArray) {
         val (picked, inserted) = read(state) ?: return
         if (picked !in 0 until sides) return

@@ -79,7 +79,9 @@ class CoreActivity : ComponentActivity() {
     /** Whether the player was told, as the game closed, that its save couldn't be written. */
     private var saidNotSaved = false
     /** Between onPause and onResume: the game isn't on screen. */
-    private var paused = false
+    @Volatile private var paused = false
+    /** How often it was paused: what was sent to the game across one may never have reached it. */
+    @Volatile private var pauses = 0
     /** A Disk System game's drive, when it has more than one side ([swapFdsSide]); null for any other game. */
     @Volatile private var fdsDrive: FdsDrive? = null
     /** The game couldn't be played: its reason is on screen until the player closes. */
@@ -96,6 +98,13 @@ class CoreActivity : ComponentActivity() {
     /** A disc being changed ([swapDisk] of the session): the drive is open until it's done. */
     @Volatile private var discSwap: kotlinx.coroutines.Job? = null
     @Volatile private var discGoingIn = -1
+    /** Disc or side [index] (from 0) asked for, the drive left empty for [emptyMs]. */
+    private class DiscAsked(val index: Int, val emptyMs: Int)
+    /** Asked for while the game was paused (the reader over it): changed once it runs again ([putAskedDiscIn]). */
+    @Volatile private var discAsked: DiscAsked? = null
+    private var discWait: kotlinx.coroutines.Job? = null
+    /** Over [paused] and [discAsked]: a disc asked for as the game pauses or goes on is never left out. */
+    private val discLock = Any()
     /** The resume state's disc wasn't taken by the core: the state stays as it is, whatever this play does. */
     @Volatile private var resumeDiscNotTaken = false
     /** The player chose to have this play kept over a resume state that waits for its discs ([Resume.Choice.START_KEPT]). */
@@ -171,7 +180,7 @@ class CoreActivity : ComponentActivity() {
      * frame until it says it's done: the frame just drawn and the memory then are one moment.
      */
     /** Frames the game has run, the count a Yomikata script is told. */
-    private var framesRun = 0L
+    @Volatile private var framesRun = 0L
     /** A savestate was loaded: the script is told before its next frame. */
     @Volatile private var scriptStateLoaded = false
     /** The last seconds of the game's picture (see [FrameRing]), for a card's animated Picture. */
@@ -919,26 +928,17 @@ class CoreActivity : ComponentActivity() {
 
         override fun disks(): IntArray {
             if (!gameLoaded()) return IntArray(0)
-            fdsDrive?.let { return intArrayOf(it.sides, it.side) }
+            // One still to be changed counts as in: it is by the time the game goes on.
+            val asked = discAsked?.index
+            fdsDrive?.let { return intArrayOf(it.sides, asked ?: it.side) }
             val count = retroView.getAvailableDisks()
-            return if (count > 1) intArrayOf(count, retroView.getCurrentDisk()) else IntArray(0)
+            return if (count > 1) intArrayOf(count, asked ?: retroView.getCurrentDisk()) else IntArray(0)
         }
 
         override fun swapDisk(index: Int, emptyMs: Int): Boolean {
             if (!gameLoaded()) return false
-            fdsDrive?.let { return swapFdsSide(it, index, emptyMs) }
-            if (index !in 0 until retroView.getAvailableDisks()) return false
-            // The drive stays open a while, as a hand takes one disk out and puts the next in: a game
-            // that waits to see it empty (a Disk System one, before the other side) sees that.
-            if (!retroView.ejectDisk()) return false
-            discGoingIn = index
-            discSwap = lifecycleScope.launch(Dispatchers.Default) {
-                delay(emptyMs.coerceIn(0, MAX_DISK_OUT_MS).toLong())
-                val inserted = retroView.insertDisk(index)
-                discGoingIn = -1
-                Log.i(TAG, "Disk ${index + 1}: ${if (inserted) "in" else "not taken by the core"}")
-            }
-            return true
+            if (index !in 0 until (fdsDrive?.sides ?: retroView.getAvailableDisks())) return false
+            return changeDisc(DiscAsked(index, emptyMs))
         }
 
         override fun unloadScript() {
@@ -1619,22 +1619,80 @@ class CoreActivity : ComponentActivity() {
     }
 
     /**
-     * A Disk System game's side changed as FCEUmm has it done, by its own buttons on the first pad
-     * (libretro-fceumm's input: R takes the disk out or puts it in, L turns to the next side while
-     * it's out): out, the drive left empty for [emptyMs], turned to side [index], in. [drive]
-     * knows the side in.
+     * Changes the disc, or a Disk System disk's side, to the one [asked] for; false when the core
+     * won't. A paused game runs no frame, so it would see neither the drive open nor a button
+     * pressed: the change then waits until it goes on.
      */
-    private fun swapFdsSide(drive: FdsDrive, index: Int, emptyMs: Int): Boolean {
-        val change = drive.change(index) ?: return false
-        // A state loaded meanwhile waits for it, as for any disk ([giveState]).
-        discSwap = lifecycleScope.launch {
-            if (change.out) pressForGame(KeyEvent.KEYCODE_BUTTON_R1)
-            delay(emptyMs.coerceIn(0, MAX_DISK_OUT_MS).toLong())
-            repeat(change.turns) { pressForGame(KeyEvent.KEYCODE_BUTTON_L1) }
-            pressForGame(KeyEvent.KEYCODE_BUTTON_R1)
-            Log.i(TAG, "Disk System: side ${index + 1} of ${drive.sides} in")
+    private fun changeDisc(asked: DiscAsked): Boolean {
+        val drive = fdsDrive
+        val isIn = drive?.has(asked.index) ?: (retroView.getCurrentDisk() == asked.index)
+        val since = synchronized(discLock) {
+            // Asked back to the one in before the game went on: nothing to change.
+            discAsked = if (paused) asked.takeUnless { isIn } else null
+            if (paused) return true
+            pauses
+        }
+        if (drive != null) {
+            swapFdsSide(drive, asked, since)
+            return true
+        }
+        // The drive stays open a while, as a hand takes one disk out and puts the next in: a game
+        // that waits to see it empty (a Disk System one, before the other side) sees that.
+        if (!retroView.ejectDisk()) return false
+        discGoingIn = asked.index
+        discSwap = lifecycleScope.launch(Dispatchers.Default) {
+            delay(asked.emptyMs.coerceIn(0, MAX_DISK_OUT_MS).toLong())
+            val inserted = retroView.insertDisk(asked.index)
+            discGoingIn = -1
+            Log.i(TAG, "Disk ${asked.index + 1}: ${if (inserted) "in" else "not taken by the core"}")
         }
         return true
+    }
+
+    /** Changes the disc asked for while the game was paused, once it runs again with nothing holding it. */
+    private fun putAskedDiscIn() {
+        if (discAsked == null) return
+        discWait?.cancel()
+        discWait = lifecycleScope.launch {
+            val from = framesRun
+            while (framesRun < from + 2 || menuView != null || menuOpening || stateWork?.isActive == true) delay(SELECT_TAP_MS)
+            val asked = discAsked ?: return@launch
+            val changed = kotlinx.coroutines.withContext(Dispatchers.Default) { changeDisc(asked) }
+            if (!changed) say("This game's disk couldn't be changed", NOTE_MS)
+        }
+    }
+
+    /**
+     * A Disk System game's side changed as FCEUmm has it done, by its own buttons on the first pad
+     * (libretro-fceumm's input: R takes the disk out or puts it in, L turns to the next side while
+     * it's out): out, the drive left empty a while, turned to the side [asked] for, in. [drive]
+     * knows the side in. A pause on the way (another since the [since]th) loses presses: the
+     * core's own state then says where the drive is, and the rest is done once the game goes on.
+     */
+    private fun swapFdsSide(drive: FdsDrive, asked: DiscAsked, since: Int) {
+        // A state loaded meanwhile waits for it, as for any disk ([giveState]).
+        discSwap = lifecycleScope.launch {
+            suspend fun press(keyCode: Int): Boolean {
+                if (pauses == since) pressForGame(keyCode)
+                return pauses == since
+            }
+            val change = drive.change(asked.index) ?: return@launch
+            var seen = !change.out || press(KeyEvent.KEYCODE_BUTTON_R1)
+            if (seen) delay(asked.emptyMs.coerceIn(0, MAX_DISK_OUT_MS).toLong())
+            repeat(change.turns) { seen = seen && press(KeyEvent.KEYCODE_BUTTON_L1) }
+            if (seen && press(KeyEvent.KEYCODE_BUTTON_R1)) {
+                Log.i(TAG, "Disk System: side ${asked.index + 1} of ${drive.sides} in")
+                return@launch
+            }
+            drive.loaded(kotlinx.coroutines.withContext(Dispatchers.IO) { retroView.serializeState() })
+            if (drive.has(asked.index)) return@launch
+            Log.i(TAG, "Disk System: paused before side ${asked.index + 1} was in")
+            val goesOn = synchronized(discLock) {
+                if (discAsked == null) discAsked = asked
+                !paused
+            }
+            if (goesOn) putAskedDiscIn()
+        }
     }
 
     /** A press of [keyCode] on the first pad, held a few frames so the core sees it, and let go. */
@@ -1934,10 +1992,14 @@ class CoreActivity : ComponentActivity() {
             if (!retroView.unserializeState(state)) return StateMover.Given.REFUSED
             // The core has the state's side in; its own buttons go on from there.
             fdsDrive?.loaded(state)
+            discAsked = null
             return StateMover.Given.DONE
         }
         return when (retroView.unserializeStateWithDisk(state, disc)) {
-            GLRetroView.StateWithDisk.LOADED -> StateMover.Given.DONE
+            GLRetroView.StateWithDisk.LOADED -> {
+                discAsked = null
+                StateMover.Given.DONE
+            }
             GLRetroView.StateWithDisk.REFUSED -> StateMover.Given.REFUSED
             GLRetroView.StateWithDisk.DISK_NOT_TAKEN -> StateMover.Given.NO_DISC
         }
@@ -2056,7 +2118,7 @@ class CoreActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        paused = false
+        synchronized(discLock) { paused = false }
         // Opened again with no start of its own: the old one's answers can't be used, and only the
         // launcher can look at the saves again.
         if (unsettled) {
@@ -2067,12 +2129,16 @@ class CoreActivity : ComponentActivity() {
         }
         resumedAt = android.os.SystemClock.uptimeMillis()
         if (host != null) checkReaderPlace()
+        putAskedDiscIn()
     }
 
     override fun onPause() {
         popup?.close()
         save(pausing = true)
-        paused = true
+        synchronized(discLock) {
+            paused = true
+            pauses++
+        }
         super.onPause()
     }
 

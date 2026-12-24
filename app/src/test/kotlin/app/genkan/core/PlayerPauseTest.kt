@@ -3,15 +3,19 @@ package app.genkan.core
 import android.app.Application
 import android.content.Intent
 import android.content.res.Configuration
+import android.os.Looper
 import android.os.Process
+import android.view.KeyEvent
 import androidx.lifecycle.lifecycleScope
 import com.swordfish.libretrodroid.GLRetroView
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
+import io.mockk.verify
 import kotlinx.coroutines.cancelChildren
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -21,6 +25,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowProcess
@@ -125,5 +130,135 @@ class PlayerPauseTest {
         assertTrue("the screen made again closes", control.get() !== game && control.get().isFinishing)
         assertEquals(PlayerMessages.START_AGAIN, ShadowToast.getTextOfLatestToast())
         assertNotNull("where the game was is kept for the next start's Continue", states.savedAt(SaveStates.RESUME))
+    }
+
+    private fun presses(view: GLRetroView): () -> Int {
+        var n = 0
+        every { view.sendKeyEvent(any(), any(), any()) } answers { n++ }
+        return { n }
+    }
+
+    /** The control: while the game runs, the side change is three presses (out, turn, in), each down and up. */
+    @Test
+    fun `a side is changed with the core's own buttons while the game runs`() {
+        val control = player(start(first)).opened { create() }.start().resume()
+        val game = control.get()
+        val view = loaded(game, byteArrayOf(1), byteArrayOf(2))
+        val drive = FdsDrive(2)
+        game.put("fdsDrive", drive)
+        val sent = presses(view)
+        assertTrue(game.field<ICoreSession>("session").swapDisk(1, 0))
+        shadowOf(Looper.getMainLooper()).idleFor(3, TimeUnit.SECONDS)
+        assertEquals(6, sent())
+        assertEquals(1, drive.side)
+    }
+
+    /** The game goes on: its screen is in front and frames run again. */
+    private fun goesOn(control: ActivityController<CoreActivity>) {
+        control.resume()
+        shadowOf(Looper.getMainLooper()).idleFor(3, TimeUnit.SECONDS)
+        control.get().put("framesRun", control.get().field<Long>("framesRun") + 5)
+        shadowOf(Looper.getMainLooper()).idleFor(3, TimeUnit.SECONDS)
+    }
+
+    /**
+     * On one screen the reader panel opens over the game and Android pauses the player under it; the
+     * panel has the Disk chip. A paused core runs no frame, and a press is only a key held between
+     * two frames: sent then, it would never be seen.
+     */
+    @Test
+    fun `a side asked for while the game is paused is changed once it goes on`() {
+        val control = player(start(first)).opened { create() }.start().resume()
+        val game = control.get()
+        val view = loaded(game, byteArrayOf(1), byteArrayOf(2))
+        val drive = FdsDrive(2)
+        game.put("fdsDrive", drive)
+        val sent = presses(view)
+        val session = game.field<ICoreSession>("session")
+        control.pause()
+        assertTrue(session.swapDisk(1, 0))
+        shadowOf(Looper.getMainLooper()).idleFor(3, TimeUnit.SECONDS)
+        assertEquals("nothing is sent to a core that doesn't run", 0, sent())
+        assertEquals("the drive is as the game has it", 0, drive.side)
+        assertArrayEquals("the reader shows the side it will be", intArrayOf(2, 1), session.disks())
+        control.resume()
+        shadowOf(Looper.getMainLooper()).idleFor(3, TimeUnit.SECONDS)
+        assertEquals("back in front, but no frame has run yet", 0, sent())
+        goesOn(control.pause())
+        settled { sent() >= 6 }
+        assertEquals(1, drive.side)
+        // Once only.
+        goesOn(control.pause())
+        assertEquals(6, sent())
+    }
+
+    @Test
+    fun `a side asked for and asked back while the game is paused changes nothing`() {
+        val control = player(start(first)).opened { create() }.start().resume()
+        val game = control.get()
+        val view = loaded(game, byteArrayOf(1), byteArrayOf(2))
+        game.put("fdsDrive", FdsDrive(2))
+        val sent = presses(view)
+        val session = game.field<ICoreSession>("session")
+        control.pause()
+        assertTrue(session.swapDisk(1, 0))
+        assertTrue(session.swapDisk(0, 0))
+        goesOn(control)
+        assertEquals(0, sent())
+    }
+
+    /** The disk was out when the game paused, as its own state says: it's only turned and put in after. */
+    @Test
+    fun `a side change the game paused in the middle of is finished once it goes on`() {
+        val control = player(start(first)).opened { create() }.start().resume()
+        val game = control.get()
+        val view = loaded(game, byteArrayOf(1), byteArrayOf(2))
+        every { view.serializeState(any()) } returns FdsDriveTest.state(picked = 0, inserted = 0xFF)
+        val drive = FdsDrive(2)
+        game.put("fdsDrive", drive)
+        val keys = mutableListOf<Int>()
+        every { view.sendKeyEvent(KeyEvent.ACTION_DOWN, any(), any()) } answers { keys += secondArg<Int>() }
+        assertTrue(game.field<ICoreSession>("session").swapDisk(1, 1_000))
+        shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
+        assertEquals("the case: out, and waiting", listOf(KeyEvent.KEYCODE_BUTTON_R1), keys)
+        control.pause()
+        settled { game.field<Any?>("discAsked") != null }
+        shadowOf(Looper.getMainLooper()).idleFor(3, TimeUnit.SECONDS)
+        assertEquals("nothing more is sent while paused", 1, keys.size)
+        goesOn(control)
+        settled { keys.size >= 3 }
+        shadowOf(Looper.getMainLooper()).idleFor(3, TimeUnit.SECONDS)
+        assertEquals(listOf(KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1), keys)
+        assertTrue(drive.has(1))
+    }
+
+    /** With no frame between, a game that looks for the open drive would never see it. */
+    @Test
+    fun `a disc asked for while the game is paused is changed once it goes on`() {
+        val control = player(start(first)).opened { create() }.start().resume()
+        val game = control.get()
+        val view = loaded(game, byteArrayOf(1), byteArrayOf(2))
+        every { view.getAvailableDisks(any()) } returns 2
+        every { view.getCurrentDisk(any()) } returns 0
+        every { view.ejectDisk(any()) } returns true
+        every { view.insertDisk(any(), any()) } returns true
+        control.pause()
+        assertTrue(game.field<ICoreSession>("session").swapDisk(1, 0))
+        shadowOf(Looper.getMainLooper()).idleFor(3, TimeUnit.SECONDS)
+        verify(exactly = 0) { view.ejectDisk(any()) }
+        verify(exactly = 0) { view.insertDisk(any(), any()) }
+        goesOn(control)
+        settled { runCatching { verify(exactly = 1) { view.insertDisk(1, any()) } }.isSuccess }
+        verify(exactly = 1) { view.ejectDisk(any()) }
+    }
+
+    /** Runs the main thread until [done]; what other threads do meanwhile counts too. */
+    private fun settled(done: () -> Boolean) {
+        val end = System.currentTimeMillis() + 10_000
+        while (!done() && System.currentTimeMillis() < end) {
+            shadowOf(Looper.getMainLooper()).idleFor(20, TimeUnit.MILLISECONDS)
+            Thread.sleep(5)
+        }
+        assertTrue("not done in time", done())
     }
 }
