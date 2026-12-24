@@ -1256,7 +1256,8 @@ class CoreActivity : ComponentActivity() {
      * not taken by then is taken when the game runs again, and written then.
      */
     private fun keepResumeBeforePause() {
-        if (isChangingConfigurations || !Resume.keeps(gameLoaded(), resumeAsking, quitting, failed)) return
+        // Also when Android makes the screen again: the process ends with the old one (onDestroy).
+        if (!Resume.keeps(gameLoaded(), resumeAsking, quitting, failed)) return
         // Back in front only a moment (waking, the bottom screen handing the pad back): the state
         // kept as it left is still where it is.
         if (android.os.SystemClock.uptimeMillis() - resumedAt < RESUMED_QUIET_MS) return
