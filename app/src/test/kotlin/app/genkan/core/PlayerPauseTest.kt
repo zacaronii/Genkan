@@ -253,6 +253,39 @@ class PlayerPauseTest {
         verify(exactly = 1) { view.ejectDisk(any()) }
     }
 
+    /** The held core runs no frame either: what is left of the change waits for the menu to close. */
+    @Test
+    fun `a side change the menu opened in the middle of is finished once it closes`() {
+        val control = player(start(first)).opened { create() }.start().resume()
+        val game = control.get()
+        val view = loaded(game, byteArrayOf(1), byteArrayOf(2))
+        every { view.serializeState(any()) } returns FdsDriveTest.state(picked = 0, inserted = 0xFF)
+        val drive = FdsDrive(2)
+        game.put("fdsDrive", drive)
+        val keys = mutableListOf<Int>()
+        every { view.sendKeyEvent(KeyEvent.ACTION_DOWN, any(), any()) } answers { keys += secondArg<Int>() }
+        assertTrue(game.field<ICoreSession>("session").swapDisk(1, 1_000))
+        shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
+        assertEquals("the case: out, and waiting", listOf(KeyEvent.KEYCODE_BUTTON_R1), keys)
+        game.call("openMenu")
+        settled { game.field<Any?>("menuOverlay") != null || game.field<Any?>("menuScreen") != null }
+        repeat(20) {
+            // A held game's last picture is drawn again: frames, but none the core ran.
+            game.put("framesRun", game.field<Long>("framesRun") + 5)
+            shadowOf(Looper.getMainLooper()).idleFor(200, TimeUnit.MILLISECONDS)
+            Thread.sleep(5)
+        }
+        assertEquals("nothing more is sent to a held core", 1, keys.size)
+        game.call("menuAction", PauseMenu.Action.Back)
+        settled {
+            game.put("framesRun", game.field<Long>("framesRun") + 1)
+            keys.size >= 3
+        }
+        shadowOf(Looper.getMainLooper()).idleFor(3, TimeUnit.SECONDS)
+        assertEquals(listOf(KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1), keys)
+        assertTrue(drive.has(1))
+    }
+
     /** A big state takes a while to load, and waits for a disc going in: time enough to open the menu again. */
     @Test
     fun `the menu opened while a state loads still holds the game after`() {
