@@ -23,4 +23,13 @@ class Ps1SerialTest {
     fun `no boot path, no id`() {
         assertNull(TextSamples.ps1Serial(ram("SLPS_011.00 without its device")))
     }
+
+    @Test
+    fun `a boot file inside a folder names the game too`() {
+        assertEquals("SLPS-01001", TextSamples.ps1Serial(ram("cdrom:\\GAME\\SLPS_010.01;1")))
+        assertEquals("SLPS-01001", TextSamples.ps1Serial(ram("cdrom:\\\\GAME\\\\DISC_1\\\\SLPS_010.01;1")))
+        assertEquals("SLPS-01001", RamSnapshots.gameId("psx", ram("BOOT = cdrom:\\GAME\\SLPS_010.01;1\r\nTCB = 4\r\n")))
+        // Another file of the game's, and a serial that isn't this path's: no id.
+        assertNull(TextSamples.ps1Serial(ram("cdrom:\\GAME\\MOVIE.STR;1 SLPS_010.01")))
+    }
 }

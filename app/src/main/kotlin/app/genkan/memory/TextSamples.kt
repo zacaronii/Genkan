@@ -125,9 +125,10 @@ class TextSamples @Inject constructor(private val settings: PlayerSettings) {
 
         /**
          * The PS1 BIOS leaves the boot path in RAM: cdrom:\SLPS_010.01;1 → SLPS-01001. Some games'
-         * SYSTEM.CNF name it with no backslash (cdrom:SLPS_011.00, Tales of Destiny's).
+         * SYSTEM.CNF name it with no backslash (cdrom:SLPS_011.00, Tales of Destiny's), and some
+         * inside a folder (cdrom:\GAME\SLPS_010.01).
          */
-        private val BOOT = Regex("""cdrom:\\{0,2}([A-Z]{4})_(\d{3})\.(\d{2})""", RegexOption.IGNORE_CASE)
+        private val BOOT = Regex("""cdrom:\\{0,2}(?:[A-Z0-9_]{1,31}\\{1,2}){0,8}([A-Z]{4})_(\d{3})\.(\d{2})""", RegexOption.IGNORE_CASE)
 
         internal fun ps1Serial(bytes: ByteArray): String? {
             val ascii = String(bytes, Charsets.ISO_8859_1)
