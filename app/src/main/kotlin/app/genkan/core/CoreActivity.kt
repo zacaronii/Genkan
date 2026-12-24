@@ -1931,6 +1931,8 @@ class CoreActivity : ComponentActivity() {
             }
             PauseMenu.Action.Hardcore -> achievements?.takeIf { !it.softcoreOnly }?.let { session ->
                 val on = !session.hardcore
+                // As a load: not while a state is being saved or loaded, which the restart would have to wait for.
+                if (on && stateWork?.isActive == true) return@let
                 lifecycleScope.launch(Dispatchers.IO) { app.genkan.cheevos.RaSettings(this@CoreActivity).setHardcore(on) }
                 if (!on) {
                     session.setHardcore(false)
@@ -1942,7 +1944,7 @@ class CoreActivity : ComponentActivity() {
                 closeMenu(release = false)
                 fastForwardOn = false
                 applyFastForward()
-                if (stateWork?.isActive != true) stateWork = lifecycleScope.launch(Dispatchers.IO) {
+                stateWork = lifecycleScope.launch(Dispatchers.IO) {
                     session.setHardcore(true)
                     retroView.reset()
                     session.gameReset()

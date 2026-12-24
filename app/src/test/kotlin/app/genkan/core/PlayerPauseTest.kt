@@ -7,6 +7,8 @@ import android.os.Looper
 import android.os.Process
 import android.view.KeyEvent
 import androidx.lifecycle.lifecycleScope
+import app.genkan.cheevos.AchievementsSession
+import app.genkan.cheevos.RaSettings
 import com.swordfish.libretrodroid.GLRetroView
 import io.mockk.every
 import io.mockk.mockk
@@ -284,6 +286,44 @@ class PlayerPauseTest {
         shadowOf(Looper.getMainLooper()).idleFor(3, TimeUnit.SECONDS)
         assertEquals(listOf(KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1), keys)
         assertTrue(drive.has(1))
+    }
+
+    /** As a load picked then: nothing happens, and the menu stays. */
+    @Test
+    fun `hardcore picked while a state is being saved leaves the menu open`() {
+        val control = player(start(first)).opened { create() }.start().resume()
+        val game = control.get()
+        val view = loaded(game, byteArrayOf(1), byteArrayOf(7, 7, 7))
+        val session = mockk<AchievementsSession>(relaxed = true) {
+            every { softcoreOnly } returns false
+            every { hardcore } returns false
+        }
+        game.put("achievements", session)
+        val held = java.util.Collections.synchronizedList(mutableListOf<Boolean>())
+        every { view.setHeld(any()) } answers { held += firstArg<Boolean>() }
+        val menuOpen = { game.field<Any?>("menuOverlay") != null || game.field<Any?>("menuScreen") != null }
+        game.call("openMenu")
+        settled(menuOpen)
+        val saving = CountDownLatch(1)
+        val saves = CountDownLatch(1)
+        every { view.serializeState(any()) } answers {
+            saving.countDown()
+            saves.await(10, TimeUnit.SECONDS)
+            byteArrayOf(7, 7, 7)
+        }
+        game.call("menuAction", PauseMenu.Action.Save(1))
+        settled { saving.count == 0L }
+        game.call("menuAction", PauseMenu.Action.Hardcore)
+        saves.countDown()
+        settled { game.field<kotlinx.coroutines.Job>("stateWork").isCompleted }
+        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+        Thread.sleep(200)
+        assertTrue("menu open ${menuOpen()}, held ${held.last()}: no menu is left to let the game go", menuOpen() || !held.last())
+        assertFalse("not kept as chosen when it didn't happen", RaSettings(game).hardcore())
+        // The save done, it can be picked.
+        game.call("menuAction", PauseMenu.Action.Hardcore)
+        settled { !held.last() }
+        verify(exactly = 1) { session.setHardcore(true) }
     }
 
     /** A big state takes a while to load, and waits for a disc going in: time enough to open the menu again. */
