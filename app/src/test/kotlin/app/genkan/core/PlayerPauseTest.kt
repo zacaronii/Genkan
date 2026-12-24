@@ -381,6 +381,31 @@ class PlayerPauseTest {
         assertEquals(listOf("R", "L", "R"), keys.toList())
     }
 
+    /** A queued change waits for a state being loaded; frames keep running meanwhile. */
+    @Test
+    fun `a queued side change waits for a state being loaded`() {
+        val control = player(start(first)).opened { create() }.start().resume()
+        val game = control.get()
+        val view = loaded(game, byteArrayOf(1), byteArrayOf(2))
+        game.put("fdsDrive", FdsDrive(2))
+        val keys = java.util.Collections.synchronizedList(mutableListOf<String>())
+        every { view.sendKeyEvent(KeyEvent.ACTION_DOWN, any(), any()) } answers { keys += name(secondArg()) }
+        control.pause()
+        assertTrue(game.field<ICoreSession>("session").swapDisk(1, 0))
+        val loading = kotlinx.coroutines.Job()
+        game.put("stateWork", loading)
+        control.resume()
+        repeat(10) {
+            game.put("framesRun", game.field<Long>("framesRun") + 5)
+            shadowOf(Looper.getMainLooper()).idleFor(200, TimeUnit.MILLISECONDS)
+            Thread.sleep(20)
+        }
+        assertEquals("sent while the state was still loading (stateWork active=${loading.isActive})", emptyList<String>(), keys.toList())
+        loading.complete()
+        framesRun(game)
+        assertEquals("once it has loaded", listOf("R", "L", "R"), keys.toList())
+    }
+
     /** Eight seconds in which frames run, or a held game's last picture is drawn again. */
     private fun framesRun(game: CoreActivity) = repeat(40) {
         game.put("framesRun", game.field<Long>("framesRun") + 5)

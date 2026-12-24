@@ -1638,14 +1638,17 @@ class CoreActivity : ComponentActivity() {
      */
     private fun changeDisc(asked: DiscAsked): Boolean {
         val drive = fdsDrive
-        val isIn = drive?.has(asked.index) ?: (retroView.getCurrentDisk() == asked.index)
+        // Asked of the core before the lock: that waits for the emulation thread.
+        val discIn = drive == null && retroView.getCurrentDisk() == asked.index
         val since = synchronized(discLock) {
             // Another was asked for since: that one is put in.
             if (discLatest !== asked) return true
             val stopped = paused || held
+            val settled = discSwap?.isActive != true
+            val isIn = drive?.has(asked.index) ?: discIn
             // Asked back to the one in before the game went on: nothing to change. (With a change
             // on its way, what is in isn't known until that one has ended.)
-            discAsked = if (stopped) asked.takeUnless { isIn && discSwap?.isActive != true } else null
+            discAsked = if (stopped) asked.takeUnless { settled && isIn } else null
             // Going on from a pause, onResume sees to it; from a hold, nothing else does.
             if (stopped) {
                 if (!paused) runOnUiThread { putAskedDiscIn() }
@@ -1682,10 +1685,11 @@ class CoreActivity : ComponentActivity() {
         discWait?.cancel()
         discWait = lifecycleScope.launch {
             var from = framesRun
-            while (framesRun < from + 2) {
+            while (true) {
+                delay(SELECT_TAP_MS)
                 // Held, the last picture is drawn again and counted, but the core doesn't run.
                 if (held || menuOpening || stateWork?.isActive == true) from = framesRun
-                delay(SELECT_TAP_MS)
+                else if (framesRun >= from + 2) break
             }
             val asked = discAsked ?: return@launch
             val changed = kotlinx.coroutines.withContext(Dispatchers.Default) { changeDisc(asked) }
