@@ -96,6 +96,9 @@ class LowerActivity : ComponentActivity() {
         // tap launched a window over the game instead, and PPSSPP paused and redrew for it.
         window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
 
+        // Taps on the text over the game, also while this screen shows a game's details.
+        lifecycleScope.launch { reader.lookUpTaps() }
+
         // While showing: still Genkan's home? Another launcher can take the role as it opens.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
