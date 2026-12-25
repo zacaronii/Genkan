@@ -172,7 +172,6 @@ class ReaderViewModel @Inject constructor(
         // A card queued offline reaching Anki later turns its badge to "In Anki".
         viewModelScope.launch { miner.deliveries.collect { refreshStates() } }
         viewModelScope.launch { words.marks.collect { refreshMarks() } }
-        viewModelScope.launch { overlay.taps.collect { lookUpOnScreen(it.text, it.offset) } }
         viewModelScope.launch {
             combine(session.lines, wordMarks.revision, wordMarks.enabled) { lines, _, on -> lines to on }.collectLatest { (lines, on) ->
                 if (!on) {
@@ -256,6 +255,15 @@ class ReaderViewModel @Inject constructor(
     fun lookUpOnScreen(text: String, offset: Int) {
         val found = lineOnScreen(session.lines.value, text, offset, whole = builtIn.scriptScreen.value.lines.any { it.text == text })
         if (found != null) found.let { (line, at) -> lookUp(line.id, line.text, at) } else lookUp(SCREEN_LINE, text, offset)
+    }
+
+    /**
+     * Looks up each tap on the overlay over the game, for as long as it's collected. Only for the bottom
+     * screen's reader: the player sends taps when that is the one there, and any other reader alive
+     * would look the word up, and count it, once more.
+     */
+    suspend fun lookUpTaps() {
+        overlay.taps.collect { lookUpOnScreen(it.text, it.offset) }
     }
 
     /** Taps on the playing game's manual: each looks the word under it up as a line of its own. */
